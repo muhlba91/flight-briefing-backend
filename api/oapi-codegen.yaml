@@ -1,0 +1,6 @@
+---
+package: api
+generate:
+  echo5-server: true
+  strict-server: true
+  models: true

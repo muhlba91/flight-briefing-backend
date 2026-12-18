@@ -23,6 +23,10 @@ repos:
       - id: check-toml
       - id: check-yaml
       - id: detect-private-key
+  - repo: https://github.com/golangci/golangci-lint
+    rev: v2.16.0
+    hooks:
+      - id: golangci-lint
   - repo: https://github.com/rhysd/actionlint
     rev: v1.7.12
     hooks:
@@ -38,3 +42,8 @@ repos:
         entry: mise exec -- rumdl check
         language: system
         files: ^(.*\.md|llms\.txt)$
+      - id: hadolint
+        name: hadolint
+        entry: mise exec -- hadolint
+        language: system
+        files: ^Containerfile$
