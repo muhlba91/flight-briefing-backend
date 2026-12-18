@@ -1,0 +1,21 @@
+---
+scan:
+  skip-dirs:
+    - work
+    - .mise
+
+license:
+  # allow list: these licenses are accepted, every other one fails the license scan
+  ignored:
+    - Apache-2.0
+    - BSD-2-Clause
+    - BSD-3-Clause
+    - ISC
+    - MIT
+
+severity:
+  - UNKNOWN
+  - LOW
+  - MEDIUM
+  - HIGH
+  - CRITICAL
