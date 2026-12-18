@@ -1,0 +1,7 @@
+# Markdown rules (`make lint-markdown`).
+[global]
+disable = ["MD013", "MD057"] # prose and tables are not wrapped, relative links are not checked
+exclude = ["CHANGELOG.md", "LICENSE.md", "work", ".mise"]
+
+[MD033]
+allowed-elements = ["br", "details", "summary"]
