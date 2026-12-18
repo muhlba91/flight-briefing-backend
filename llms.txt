@@ -1,0 +1,9 @@
+# Flight Briefing Backend
+
+> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; nothing is built yet.
+
+## Start Here
+
+- [`AGENTS.md`](AGENTS.md): layout, safety rules, boundaries, working rules
+- [`README.md`](README.md): purpose, status, advisory notice
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): CLA, checks, commit style
