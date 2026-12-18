@@ -1,0 +1,17 @@
+title = "flight-briefing-backend"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "home-path"
+description = "absolute home directory path"
+regex = '''/(?:Users|home)/[A-Za-z0-9._-]+/'''
+keywords = ["/users/", "/home/"]
+
+  [rules.allowlist]
+  regexTarget = "match"
+  regexes = ['''/(?:Users|home)/(?:alice|example|runner)/''']
+
+[allowlist]
+paths = ['''^mise\.lock$''', '''^\.mise/''', '''^LICENSE\.md$''', '''^work/''', '''^\.rumdl_cache/''']

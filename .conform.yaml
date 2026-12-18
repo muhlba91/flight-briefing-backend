@@ -1,0 +1,29 @@
+---
+policies:
+  - type: commit
+    spec:
+      header:
+        length: 100
+        imperative: true
+        case: lower
+        invalidLastCharacters: .
+      body:
+        required: false
+      dco: false
+      gpg:
+        required: false
+      spellcheck:
+        locale: US
+      maximumOfOneCommit: false
+      conventional:
+        types:
+          - refactor
+          - perf
+          - chore
+          - test
+          - docs
+        scopes:
+          - ^release$
+          - ^deps$
+          - ^ci$
+        descriptionLength: 100
