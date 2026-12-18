@@ -1,6 +1,6 @@
 # Flight Briefing Backend
 
-> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; no application code yet.
+> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; application skeleton without briefing functions.
 
 ## Start Here
 
@@ -8,4 +8,6 @@
 - [`README.md`](README.md): purpose, status, advisory notice
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): CLA, checks, commit style
 - [`docs/README.md`](docs/README.md): documentation index
+- [`docs/architecture.md`](docs/architecture.md): how the service is built
+- [`api/openapi.yaml`](api/openapi.yaml): API contract
 - [`docs/development.md`](docs/development.md): tool setup, checks, releases

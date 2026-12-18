@@ -11,8 +11,12 @@ Install the hooks with `pre-commit install` (setup in `docs/development.md`) and
 Pull requests run these checks:
 
 - commit messages (conform)
+- Go lint, unit tests and build
+- Containerfile (hadolint) and container build
+- generated code is current
+- vulnerabilities (govulncheck, Trivy) and licenses (Trivy)
 - Markdown (rumdl)
-- workflows (actionlint, CodeQL)
+- workflows (actionlint) and code (CodeQL)
 - secrets (gitleaks)
 - dependency review
 

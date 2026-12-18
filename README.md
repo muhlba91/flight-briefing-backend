@@ -16,7 +16,7 @@ This repository is for the backend of a briefing assistant for VFR (visual fligh
 
 ## Status
 
-There is no application code yet: the repository holds tooling and CI. The backend is planned as a Go service with a PostgreSQL database.
+The repository holds an application skeleton: a Go service with a health endpoint and Prometheus metrics. It has no login, database access or briefing function, and nothing is deployed or published. A PostgreSQL database is planned.
 
 ---
 
@@ -26,12 +26,12 @@ There is no application code yet: the repository holds tooling and CI. The backe
 
 ## Continuous Integration and Automations
 
-- GitHub Actions: lints commits, Markdown and workflows, scans for secrets, dependencies and security issues, and prepares releases
-- Renovate Bot: updates tools, hooks and actions
+- GitHub Actions: lints, tests and builds the code and the container image, checks the generated code, scans for secrets, vulnerabilities, licenses and security issues, and prepares releases
+- Renovate Bot: updates Go modules, images, tools, hooks and actions
 
 ## Development
 
-Tool versions (Python, pre-commit, rumdl, actionlint, ShellCheck, gitleaks) are managed with mise: run `mise trust` and `mise install` once, then use `make check`. See `docs/development.md`.
+Tool versions (Go, golangci-lint, actionlint, hadolint, gitleaks, rumdl, Trivy, pre-commit, ShellCheck, Python) are managed with [mise](https://mise.jdx.dev): run `mise trust` and `mise install` once, then use `make check`, `make build` and `make run`. See `docs/development.md`.
 
 ---
 
