@@ -6,7 +6,17 @@ Contributors sign the Contributor License Agreement (CLA) through [CLA assistant
 
 ## Checks
 
-No checks are configured yet.
+Install the hooks with `pre-commit install` (setup in `docs/development.md`) and run `make check` before opening a pull request.
+
+Pull requests run these checks:
+
+- commit messages (conform)
+- Markdown (rumdl)
+- workflows (actionlint, CodeQL)
+- secrets (gitleaks)
+- dependency review
+
+Release pull requests from release-please do not run these checks automatically.
 
 ## Pull Requests and Commits
 
