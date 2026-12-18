@@ -1,12 +1,15 @@
 # Flight Briefing Backend (Read Me First)
 
-The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. Nothing is built yet.
+The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. There is no application code yet.
 
 ## Layout
 
 - `README.md`: purpose, status and the advisory notice
 - `CONTRIBUTING.md`: CLA, checks and commit style
 - `llms.txt`: machine-readable index
+- `docs/`: documentation, indexed in `docs/README.md`
+- `Makefile`, `mise.toml`: check targets and pinned tools
+- `.github/workflows/`: checks, security scans and release-please
 - `work/`: gitignored temporary working data, never committed, reviewed or linted
 
 ## Safety Rules
@@ -25,5 +28,6 @@ The backend of a briefing assistant for VFR (visual flight rules) flights. The r
 ## Working Rules
 
 - Write in the owner's style: use the `style-write` skill, from the style guide, before creating a file or text.
-- Work on a branch; `main` takes changes through pull requests, and the owner merges.
+- Work on a branch; `main` takes changes through pull requests, and the owner merges; only automated dependency updates merge by themselves.
+- Run `make check` when a change is finished.
 - Commit and push only when asked. Commits follow `CONTRIBUTING.md` and carry no attribution.
