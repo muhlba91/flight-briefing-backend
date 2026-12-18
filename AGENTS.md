@@ -1,6 +1,6 @@
 # Flight Briefing Backend (Read Me First)
 
-The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. There is no application code yet.
+The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The code is a skeleton: no login, database access or briefing function yet.
 
 ## Layout
 
@@ -8,7 +8,10 @@ The backend of a briefing assistant for VFR (visual flight rules) flights. The r
 - `CONTRIBUTING.md`: CLA, checks and commit style
 - `llms.txt`: machine-readable index
 - `docs/`: documentation, indexed in `docs/README.md`
-- `Makefile`, `mise.toml`: check targets and pinned tools
+- `api/openapi.yaml`: the API contract; `make generate` writes `internal/api/api.gen.go`
+- `cmd/`, `internal/`: the Go service
+- `Containerfile`, `compose.yaml`: local Podman setup
+- `Makefile`, `mise.toml`: build and check targets, pinned tools
 - `.github/workflows/`: checks, security scans and release-please
 - `work/`: gitignored temporary working data, never committed, reviewed or linted
 
@@ -27,6 +30,9 @@ The backend of a briefing assistant for VFR (visual flight rules) flights. The r
 
 ## Working Rules
 
+- Change `api/openapi.yaml` first, then run `make generate`; never edit generated code.
+- API error responses carry the HTTP status text only and `/metrics` failures a fixed message; details go to the log.
+- Ask the owner before adding a dependency.
 - Write in the owner's style: use the `style-write` skill, from the style guide, before creating a file or text.
 - Work on a branch; `main` takes changes through pull requests, and the owner merges; only automated dependency updates merge by themselves.
 - Run `make check` when a change is finished.

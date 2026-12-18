@@ -1,3 +1,4 @@
 # Documentation
 
-- `development.md`: tool setup, checks and releases
+- `architecture.md`: how the service is built and why
+- `development.md`: tool setup, run, checks and releases
