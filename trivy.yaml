@@ -1,6 +1,7 @@
 ---
 scan:
   skip-dirs:
+    - bin
     - work
     - .mise
 

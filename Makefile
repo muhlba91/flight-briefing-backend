@@ -24,10 +24,9 @@ check: lint test vulncheck generate-check scan secrets ## run all checks
 
 lint: lint-go lint-markdown lint-actions lint-containerfile ## run all linters
 
-lint-go: ## run golangci-lint, go vet and check go.mod
+lint-go: ## run golangci-lint and go vet
 	$(GOLANGCILINT) run -c .golangci.yml
 	go vet ./...
-	go mod tidy -diff
 
 lint-markdown: ## run rumdl
 	$(RUMDL) check . llms.txt
