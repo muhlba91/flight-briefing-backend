@@ -31,7 +31,7 @@ The repository holds an application skeleton: a Go service with a health endpoin
 
 ## Development
 
-Tool versions (Go, golangci-lint, actionlint, hadolint, gitleaks, rumdl, Trivy, pre-commit, ShellCheck, Python) are managed with [mise](https://mise.jdx.dev): run `mise trust` and `mise install` once, then use `make check`, `make build` and `make run`. See `docs/development.md`.
+Tool versions (Go, golangci-lint, actionlint, hadolint, gitleaks, rumdl, Trivy, pre-commit, Python) are managed with [mise](https://mise.jdx.dev): run `mise trust` and `mise install` once, then use `make check`, `make build` and `make run`. See `docs/development.md`.
 
 ---
 

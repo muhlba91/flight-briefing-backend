@@ -61,7 +61,7 @@ pre-commit run --all-files
 
 `make help` lists all targets. [Conform](https://github.com/siderolabs/conform) checks commit messages in the `commit-msg` hook and on pull requests.
 
-`make scan` and the `Trivy` job run [Trivy](https://trivy.dev): they fail on a known vulnerability of any severity, unknown included, on a license missing from the allow list in `trivy.yaml` and on a third-party component without a license in the CycloneDX SBOM. `make scan` writes the SBOM to `bin/`, the job uploads it as a workflow artifact. The license check needs `jq`.
+`make scan` and the `Trivy` job run [Trivy](https://trivy.dev): they fail on a known vulnerability of any severity, unknown included, on a license missing from the allow list in `trivy.yaml` and on a third-party component without a license in the CycloneDX SBOM. `make scan` writes the SBOM to `bin/`, the job uploads it as a workflow artifact. The license check needs `jq`. The `Container Build` job builds the image with Buildx, scans it with Trivy (uploading SARIF and failing on any known vulnerability) and smoke-tests `/api/health` and `/healthz`.
 
 ## Releases
 
