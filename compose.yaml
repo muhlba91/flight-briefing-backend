@@ -15,7 +15,7 @@ services:
         condition: service_healthy
 
   postgres:
-    image: docker.io/library/postgres:19.0-trixie@sha256:20b384dbfbfa8097f8714aac02995252948d22b8592121637f3dac525d031752
+    image: docker.io/library/postgres:19.0-trixie@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
     environment:
       POSTGRES_DB: flight_briefing
       # no password: the port is published on the loopback interface only
