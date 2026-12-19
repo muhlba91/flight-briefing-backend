@@ -9,5 +9,6 @@
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): CLA, checks, commit style
 - [`docs/README.md`](docs/README.md): documentation index
 - [`docs/architecture.md`](docs/architecture.md): how the service is built
+- [`docs/adr/`](docs/adr/): architecture decision records
 - [`api/openapi.yaml`](api/openapi.yaml): API contract
 - [`docs/development.md`](docs/development.md): tool setup, checks, releases
