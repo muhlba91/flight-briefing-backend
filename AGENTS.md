@@ -36,4 +36,6 @@ The backend of a briefing assistant for VFR (visual flight rules) flights. The r
 - Write in the owner's style: use the `style-write` skill, from the style guide, before creating a file or text.
 - Work on a branch; `main` takes changes through pull requests, and the owner merges; only automated dependency updates merge by themselves.
 - Run `make check` when a change is finished.
+- Add a decision record to `docs/adr/` in the same pull request when a choice is costly to reverse and had real alternatives; most changes need none. Follow the format of the existing records.
+- Never rewrite a merged decision record: add a new one and mark the old one as superseded.
 - Commit and push only when asked. Commits follow `CONTRIBUTING.md` and carry no attribution.
