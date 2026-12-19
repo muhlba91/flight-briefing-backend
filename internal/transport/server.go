@@ -95,6 +95,8 @@ func (s *Servers) serve(ctx context.Context, handler http.Handler, listener net.
 		OnShutdownError: func(err error) { shutdownErr = fmt.Errorf("failed to shut down: %w", err) },
 		BeforeServeFunc: func(server *http.Server) error {
 			server.ReadHeaderTimeout = readHeaderTimeout
+			//nolint:godox // reminder for future SSE endpoints (ADR 2)
+			// TODO: clear WriteTimeout per request via http.ResponseController when SSE endpoints are added.
 			server.WriteTimeout = writeTimeout
 			server.IdleTimeout = idleTimeout
 			return nil
