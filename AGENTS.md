@@ -1,6 +1,6 @@
 # Flight Briefing Backend (Read Me First)
 
-The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. The code is a skeleton: no login, database access or briefing function yet.
+The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. It implements the platform foundation (PostgreSQL 19 with embedded SQL migrations and `sqlc`, generic OIDC PKCE authentication with server-side sessions, a reference aerodrome seed loader with a synthetic dev fixture, settings, station pins and revisioned pilot, minima and aircraft profiles); weather ingestion and flight briefing generation are planned.
 
 ## Layout
 
@@ -9,8 +9,10 @@ The backend of a briefing assistant for VFR (visual flight rules) flights. The r
 - `llms.txt`: machine-readable index
 - `docs/`: documentation, indexed in `docs/README.md`
 - `api/openapi.yaml`: the API contract; `make generate` writes `internal/api/api.gen.go`
-- `cmd/`, `internal/`: the Go service
-- `Containerfile`, `compose.yaml`: local Podman setup
+- `internal/db/`: PostgreSQL pool, embedded `goose` SQL migrations, reference seed loader, SQL queries and generated `sqlc` code
+- `deploy/dev/`: local PostgreSQL init SQL, Dex config and synthetic reference seed fixture (`seed-fixture.yaml`)
+- `cmd/`, `internal/`: the Go service (`auth`, `profiles`, `api`, `transport`, `configuration`, `logging`)
+- `Containerfile`, `compose.yaml`: local Podman setup (PostgreSQL, Dex and smoke-test container profile)
 - `Makefile`, `mise.toml`: build and check targets, pinned tools
 - `.github/workflows/`: checks, security scans and release-please
 - `work/`: gitignored temporary working data, never committed, reviewed or linted
@@ -30,8 +32,8 @@ The backend of a briefing assistant for VFR (visual flight rules) flights. The r
 
 ## Working Rules
 
-- Change `api/openapi.yaml` first, then run `make generate`; never edit generated code.
-- API error responses carry the HTTP status text only and `/metrics` failures a fixed message; details go to the log.
+- Change `api/openapi.yaml` and `internal/db/queries/*.sql` first, then run `make generate`; never edit generated code.
+- API error responses carry the HTTP status text only (structured validation messages on 422 and blocking registration names on 409 aircraft type delete conflicts) and `/metrics` failures a fixed message; details go to the log.
 - Ask the owner before adding a dependency.
 - Write in the owner's style: use the `style-write` skill, from the style guide, before creating a file or text.
 - Work on a branch; `main` takes changes through pull requests, and the owner merges; only automated dependency updates merge by themselves.

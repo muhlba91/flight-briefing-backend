@@ -1,19 +1,6 @@
 ---
 # local development with Podman only, not a deployment
 services:
-  backend:
-    build:
-      context: .
-      dockerfile: Containerfile
-    ports:
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:9090:9090"
-    # longer than the 10 s the servers wait for running requests
-    stop_grace_period: 15s
-    depends_on:
-      postgres:
-        condition: service_healthy
-
   postgres:
     image: docker.io/library/postgres:19.0-trixie@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
     environment:
@@ -24,11 +11,61 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres:/var/lib/postgresql
+      - ./deploy/dev/postgres-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "flight_briefing"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    ports:
+      - "127.0.0.1:5556:5556"
+    volumes:
+      - ./deploy/dev/dex-config.yaml:/etc/dex/config.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5556/dex/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # the container profile smoke-tests PostgreSQL, migrate and serve without browser OIDC login;
+  # for full local login run the backend on the host against postgres and dex
+  migrate:
+    profiles:
+      - container
+    build:
+      context: .
+      dockerfile: Containerfile
+    command: ["migrate"]
+    environment:
+      DB_OWNER_URL: postgres://flight_briefing_owner@postgres:5432/flight_briefing?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    profiles:
+      - container
+    build:
+      context: .
+      dockerfile: Containerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9090:9090"
+    environment:
+      DB_APP_URL: postgres://flight_briefing_app@postgres:5432/flight_briefing?sslmode=disable
+      COOKIE_SECURE: "false"
+    # longer than the 10 s the servers wait for running requests
+    stop_grace_period: 15s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   postgres:

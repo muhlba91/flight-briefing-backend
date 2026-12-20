@@ -8,31 +8,702 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
-// Defines values for HealthStatus.
+// Defines values for AerodromeCategory.
 const (
-	Ok HealthStatus = "ok"
+	MIL AerodromeCategory = "MIL"
+	PRI AerodromeCategory = "PRI"
+	SRY AerodromeCategory = "SRY"
 )
 
-// Valid indicates whether the value is a known member of the HealthStatus enum.
-func (e HealthStatus) Valid() bool {
+// Valid indicates whether the value is a known member of the AerodromeCategory enum.
+func (e AerodromeCategory) Valid() bool {
 	switch e {
-	case Ok:
+	case MIL:
+		return true
+	case PRI:
+		return true
+	case SRY:
 		return true
 	default:
 		return false
 	}
 }
 
+// Defines values for AircraftResolutionSource.
+const (
+	LastUsed  AircraftResolutionSource = "last_used"
+	None      AircraftResolutionSource = "none"
+	Preferred AircraftResolutionSource = "preferred"
+)
+
+// Valid indicates whether the value is a known member of the AircraftResolutionSource enum.
+func (e AircraftResolutionSource) Valid() bool {
+	switch e {
+	case LastUsed:
+		return true
+	case None:
+		return true
+	case Preferred:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AltitudeUnit.
+const (
+	Ft AltitudeUnit = "ft"
+	M  AltitudeUnit = "m"
+)
+
+// Valid indicates whether the value is a known member of the AltitudeUnit enum.
+func (e AltitudeUnit) Valid() bool {
+	switch e {
+	case Ft:
+		return true
+	case M:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DefaultSeedStatus.
+const (
+	DefaultSeedStatusExpired         DefaultSeedStatus = "expired"
+	DefaultSeedStatusMissing         DefaultSeedStatus = "missing"
+	DefaultSeedStatusNotYetEffective DefaultSeedStatus = "not_yet_effective"
+	DefaultSeedStatusOk              DefaultSeedStatus = "ok"
+)
+
+// Valid indicates whether the value is a known member of the DefaultSeedStatus enum.
+func (e DefaultSeedStatus) Valid() bool {
+	switch e {
+	case DefaultSeedStatusExpired:
+		return true
+	case DefaultSeedStatusMissing:
+		return true
+	case DefaultSeedStatusNotYetEffective:
+		return true
+	case DefaultSeedStatusOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DistanceUnit.
+const (
+	Km DistanceUnit = "km"
+	Nm DistanceUnit = "nm"
+)
+
+// Valid indicates whether the value is a known member of the DistanceUnit enum.
+func (e DistanceUnit) Valid() bool {
+	switch e {
+	case Km:
+		return true
+	case Nm:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FuelUnit.
+const (
+	L     FuelUnit = "l"
+	Usgal FuelUnit = "usgal"
+)
+
+// Valid indicates whether the value is a known member of the FuelUnit enum.
+func (e FuelUnit) Valid() bool {
+	switch e {
+	case L:
+		return true
+	case Usgal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HeadingSource.
+const (
+	Chart     HeadingSource = "chart"
+	Estimated HeadingSource = "estimated"
+	Published HeadingSource = "published"
+)
+
+// Valid indicates whether the value is a known member of the HeadingSource enum.
+func (e HeadingSource) Valid() bool {
+	switch e {
+	case Chart:
+		return true
+	case Estimated:
+		return true
+	case Published:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HealthStatus.
+const (
+	HealthStatusOk HealthStatus = "ok"
+)
+
+// Valid indicates whether the value is a known member of the HealthStatus enum.
+func (e HealthStatus) Valid() bool {
+	switch e {
+	case HealthStatusOk:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportKind.
+const (
+	AircraftType ImportKind = "aircraft_type"
+	Minima       ImportKind = "minima"
+	Pilot        ImportKind = "pilot"
+	Registration ImportKind = "registration"
+)
+
+// Valid indicates whether the value is a known member of the ImportKind enum.
+func (e ImportKind) Valid() bool {
+	switch e {
+	case AircraftType:
+		return true
+	case Minima:
+		return true
+	case Pilot:
+		return true
+	case Registration:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImportResult.
+const (
+	ImportResultOk       ImportResult = "ok"
+	ImportResultRejected ImportResult = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the ImportResult enum.
+func (e ImportResult) Valid() bool {
+	switch e {
+	case ImportResultOk:
+		return true
+	case ImportResultRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MassUnit.
+const (
+	Kg MassUnit = "kg"
+	Lb MassUnit = "lb"
+)
+
+// Valid indicates whether the value is a known member of the MassUnit enum.
+func (e MassUnit) Valid() bool {
+	switch e {
+	case Kg:
+		return true
+	case Lb:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MessageSeverity.
+const (
+	MessageSeverityError   MessageSeverity = "error"
+	MessageSeverityWarning MessageSeverity = "warning"
+)
+
+// Valid indicates whether the value is a known member of the MessageSeverity enum.
+func (e MessageSeverity) Valid() bool {
+	switch e {
+	case MessageSeverityError:
+		return true
+	case MessageSeverityWarning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RevisionStatus.
+const (
+	Confirmed  RevisionStatus = "confirmed"
+	Unverified RevisionStatus = "unverified"
+)
+
+// Valid indicates whether the value is a known member of the RevisionStatus enum.
+func (e RevisionStatus) Valid() bool {
+	switch e {
+	case Confirmed:
+		return true
+	case Unverified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunwayStatus.
+const (
+	ClosedPermanently RunwayStatus = "closed_permanently"
+	Open              RunwayStatus = "open"
+)
+
+// Valid indicates whether the value is a known member of the RunwayStatus enum.
+func (e RunwayStatus) Valid() bool {
+	switch e {
+	case ClosedPermanently:
+		return true
+	case Open:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunwayUsage.
+const (
+	GliderOnly RunwayUsage = "glider_only"
+	Normal     RunwayUsage = "normal"
+)
+
+// Valid indicates whether the value is a known member of the RunwayUsage enum.
+func (e RunwayUsage) Valid() bool {
+	switch e {
+	case GliderOnly:
+		return true
+	case Normal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SourceHealthStatus.
+const (
+	SourceHealthStatusFailed  SourceHealthStatus = "failed"
+	SourceHealthStatusMissing SourceHealthStatus = "missing"
+	SourceHealthStatusOk      SourceHealthStatus = "ok"
+	SourceHealthStatusRunning SourceHealthStatus = "running"
+	SourceHealthStatusStale   SourceHealthStatus = "stale"
+)
+
+// Valid indicates whether the value is a known member of the SourceHealthStatus enum.
+func (e SourceHealthStatus) Valid() bool {
+	switch e {
+	case SourceHealthStatusFailed:
+		return true
+	case SourceHealthStatusMissing:
+		return true
+	case SourceHealthStatusOk:
+		return true
+	case SourceHealthStatusRunning:
+		return true
+	case SourceHealthStatusStale:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SourceMode.
+const (
+	Auto   SourceMode = "auto"
+	Manual SourceMode = "manual"
+)
+
+// Valid indicates whether the value is a known member of the SourceMode enum.
+func (e SourceMode) Valid() bool {
+	switch e {
+	case Auto:
+		return true
+	case Manual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for StationPinRole.
+const (
+	Own       StationPinRole = "own"
+	Reference StationPinRole = "reference"
+	Taf       StationPinRole = "taf"
+)
+
+// Valid indicates whether the value is a known member of the StationPinRole enum.
+func (e StationPinRole) Valid() bool {
+	switch e {
+	case Own:
+		return true
+	case Reference:
+		return true
+	case Taf:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TemperatureUnit.
+const (
+	DegC TemperatureUnit = "degC"
+	DegF TemperatureUnit = "degF"
+)
+
+// Valid indicates whether the value is a known member of the TemperatureUnit enum.
+func (e TemperatureUnit) Valid() bool {
+	switch e {
+	case DegC:
+		return true
+	case DegF:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for Theme.
+const (
+	Dark   Theme = "dark"
+	Light  Theme = "light"
+	System Theme = "system"
+)
+
+// Valid indicates whether the value is a known member of the Theme enum.
+func (e Theme) Valid() bool {
+	switch e {
+	case Dark:
+		return true
+	case Light:
+		return true
+	case System:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TimeDisplay.
+const (
+	Local TimeDisplay = "local"
+	Utc   TimeDisplay = "utc"
+)
+
+// Valid indicates whether the value is a known member of the TimeDisplay enum.
+func (e TimeDisplay) Valid() bool {
+	switch e {
+	case Local:
+		return true
+	case Utc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WindUnit.
+const (
+	Kmh WindUnit = "kmh"
+	Kt  WindUnit = "kt"
+	Mps WindUnit = "mps"
+)
+
+// Valid indicates whether the value is a known member of the WindUnit enum.
+func (e WindUnit) Valid() bool {
+	switch e {
+	case Kmh:
+		return true
+	case Kt:
+		return true
+	case Mps:
+		return true
+	default:
+		return false
+	}
+}
+
+// AerodromeCategory defines model for AerodromeCategory.
+type AerodromeCategory string
+
+// AerodromeDetail defines model for AerodromeDetail.
+type AerodromeDetail struct {
+	AdCategory         AerodromeCategory  `json:"ad_category"`
+	AtsRemarks         *string            `json:"ats_remarks"`
+	ChartRef           *string            `json:"chart_ref"`
+	Country            string             `json:"country"`
+	ElevationFt        int                `json:"elevation_ft"`
+	FuelGrades         *[]string          `json:"fuel_grades"`
+	Icao               string             `json:"icao"`
+	Lat                float64            `json:"lat"`
+	Lon                float64            `json:"lon"`
+	MagVarDeg          *float64           `json:"mag_var_deg"`
+	MagVarYear         *int               `json:"mag_var_year"`
+	Name               string             `json:"name"`
+	OwnMetar           bool               `json:"own_metar"`
+	OwnTaf             bool               `json:"own_taf"`
+	PrimaryAtsCallsign *string            `json:"primary_ats_callsign"`
+	PrimaryFreqMhz     *string            `json:"primary_freq_mhz"`
+	Reference          ReferenceMetadata  `json:"reference"`
+	Runways            []Runway           `json:"runways"`
+	Stations           []AerodromeStation `json:"stations"`
+}
+
+// AerodromeList defines model for AerodromeList.
+type AerodromeList struct {
+	Items     []AerodromeSummary `json:"items"`
+	Reference ReferenceMetadata  `json:"reference"`
+}
+
+// AerodromeStation defines model for AerodromeStation.
+type AerodromeStation struct {
+	Country      string         `json:"country"`
+	ElevationFt  int            `json:"elevation_ft"`
+	Icao         string         `json:"icao"`
+	Lat          float64        `json:"lat"`
+	Lon          float64        `json:"lon"`
+	Name         string         `json:"name"`
+	Note         *string        `json:"note"`
+	Reports      []string       `json:"reports"`
+	Role         StationPinRole `json:"role"`
+	TafValidityH *int           `json:"taf_validity_h"`
+}
+
+// AerodromeSummary defines model for AerodromeSummary.
+type AerodromeSummary struct {
+	AdCategory         AerodromeCategory `json:"ad_category"`
+	Country            string            `json:"country"`
+	ElevationFt        int               `json:"elevation_ft"`
+	Icao               string            `json:"icao"`
+	Lat                float64           `json:"lat"`
+	Lon                float64           `json:"lon"`
+	Name               string            `json:"name"`
+	OwnMetar           bool              `json:"own_metar"`
+	OwnTaf             bool              `json:"own_taf"`
+	PrimaryAtsCallsign *string           `json:"primary_ats_callsign"`
+	PrimaryFreqMhz     *string           `json:"primary_freq_mhz"`
+}
+
+// AircraftCruiseProfile defines model for AircraftCruiseProfile.
+type AircraftCruiseProfile struct {
+	FuelFlowGph        *float64          `json:"fuel_flow_gph"`
+	FuelFlowLH         *float64          `json:"fuel_flow_l_h"`
+	FuelFlowSkydemonLH *float64          `json:"fuel_flow_skydemon_l_h"`
+	Label              *string           `json:"label"`
+	Mixture            *string           `json:"mixture"`
+	Note               *string           `json:"note"`
+	Points             *[]map[string]any `json:"points,omitempty"`
+	PowerPct           any               `json:"power_pct"`
+}
+
+// AircraftResolutionSource defines model for AircraftResolutionSource.
+type AircraftResolutionSource string
+
+// AircraftTypeCruiseDefault defines model for AircraftTypeCruiseDefault.
+type AircraftTypeCruiseDefault struct {
+	FuelFlowGph            *float64 `json:"fuel_flow_gph"`
+	FuelFlowLH             float64  `json:"fuel_flow_l_h"`
+	MpInHg                 *float64 `json:"mp_in_hg"`
+	Profile                *string  `json:"profile"`
+	ReferencePressureAltFt *float64 `json:"reference_pressure_alt_ft"`
+	Rpm                    *float64 `json:"rpm"`
+	TasKt                  float64  `json:"tas_kt"`
+	TasNote                *string  `json:"tas_note"`
+	WheelFairingsInstalled *bool    `json:"wheel_fairings_installed"`
+}
+
+// AircraftTypeCruiseProfiles defines model for AircraftTypeCruiseProfiles.
+type AircraftTypeCruiseProfiles struct {
+	NonIsaCorrection          any                               `json:"non_isa_correction"`
+	Notes                     any                               `json:"notes"`
+	Profiles                  *map[string]AircraftCruiseProfile `json:"profiles"`
+	WheelFairingsAdjustmentKt any                               `json:"wheel_fairings_adjustment_kt"`
+}
+
+// AircraftTypeData defines model for AircraftTypeData.
+type AircraftTypeData struct {
+	CruiseDefault      AircraftTypeCruiseDefault   `json:"cruise_default"`
+	CruiseProfiles     *AircraftTypeCruiseProfiles `json:"cruise_profiles,omitempty"`
+	Fuel               AircraftTypeFuel            `json:"fuel"`
+	Identity           *AircraftTypeIdentity       `json:"identity,omitempty"`
+	Limitations        AircraftTypeLimitations     `json:"limitations"`
+	Sources            *map[string]any             `json:"sources"`
+	VerificationCaveat *string                     `json:"verification_caveat"`
+}
+
+// AircraftTypeDeleteConflict defines model for AircraftTypeDeleteConflict.
+type AircraftTypeDeleteConflict struct {
+	Message       string   `json:"message"`
+	Registrations []string `json:"registrations"`
+}
+
+// AircraftTypeDetail defines model for AircraftTypeDetail.
+type AircraftTypeDetail struct {
+	Code                  string                `json:"code"`
+	CurrentRevision       AircraftTypeRevision  `json:"current_revision"`
+	DiffFromLastConfirmed []RevisionDiffItem    `json:"diff_from_last_confirmed"`
+	DiffFromPrevious      []RevisionDiffItem    `json:"diff_from_previous"`
+	Id                    openapi_types.UUID    `json:"id"`
+	LastConfirmedRevision *AircraftTypeRevision `json:"last_confirmed_revision,omitempty"`
+	Messages              []PlausibilityMessage `json:"messages"`
+	Name                  string                `json:"name"`
+	PreviousRevision      *AircraftTypeRevision `json:"previous_revision,omitempty"`
+}
+
+// AircraftTypeFuel defines model for AircraftTypeFuel.
+type AircraftTypeFuel struct {
+	AlternateFuel        any      `json:"alternate_fuel"`
+	AlternateFuelNote    *string  `json:"alternate_fuel_note"`
+	FuelDensityKgPerL    *float64 `json:"fuel_density_kg_per_l"`
+	FuelDensityNote      *string  `json:"fuel_density_note"`
+	LandingAllowanceL    *float64 `json:"landing_allowance_l"`
+	LandingAllowanceNote *string  `json:"landing_allowance_note"`
+	PohLandingAllowanceL *float64 `json:"poh_landing_allowance_l"`
+	PohTaxiFuelL         *float64 `json:"poh_taxi_fuel_l"`
+	PrimaryFuel          *string  `json:"primary_fuel"`
+	PrimaryFuelNote      *string  `json:"primary_fuel_note"`
+	TaxiFuelL            *float64 `json:"taxi_fuel_l"`
+	TaxiFuelNativeLb     *float64 `json:"taxi_fuel_native_lb"`
+	TaxiFuelNote         *string  `json:"taxi_fuel_note"`
+	TotalL               float64  `json:"total_l"`
+	TotalNativeGal       *float64 `json:"total_native_gal"`
+	TotalPerTankL        *float64 `json:"total_per_tank_l"`
+	UnusableL            float64  `json:"unusable_l"`
+	UnusableNativeGal    *float64 `json:"unusable_native_gal"`
+	UnusablePerTankL     *float64 `json:"unusable_per_tank_l"`
+	UsableL              float64  `json:"usable_l"`
+	UsableNativeGal      *float64 `json:"usable_native_gal"`
+	UsablePerTankL       *float64 `json:"usable_per_tank_l"`
+}
+
+// AircraftTypeIdentity defines model for AircraftTypeIdentity.
+type AircraftTypeIdentity struct {
+	Carburetted           *bool   `json:"carburetted"`
+	CarburettedNote       *string `json:"carburetted_note"`
+	Code                  *string `json:"code"`
+	EngineModel           *string `json:"engine_model"`
+	Fiki                  *bool   `json:"fiki"`
+	IcaoTypeDesignator    *string `json:"icao_type_designator"`
+	IcaoTypeNote          *string `json:"icao_type_note"`
+	Name                  *string `json:"name"`
+	PohRef                any     `json:"poh_ref"`
+	PropellerModel        *string `json:"propeller_model"`
+	VariantCruiseVerified any     `json:"variant_cruise_verified"`
+	VariantsNote          *string `json:"variants_note"`
+	Wtc                   *string `json:"wtc"`
+}
+
+// AircraftTypeLimitations defines model for AircraftTypeLimitations.
+type AircraftTypeLimitations struct {
+	AbsoluteCeilingFt          *int            `json:"absolute_ceiling_ft"`
+	MaxBaggageKg               *float64        `json:"max_baggage_kg"`
+	MaxBaggageNativeLb         *float64        `json:"max_baggage_native_lb"`
+	MaxDemonstratedCrosswindKt float64         `json:"max_demonstrated_crosswind_kt"`
+	MaxLandingKg               *float64        `json:"max_landing_kg"`
+	MaxOperatingAltitudeFt     *int            `json:"max_operating_altitude_ft"`
+	MaxOperatingAltitudeNote   *string         `json:"max_operating_altitude_note"`
+	MaxRampKg                  *float64        `json:"max_ramp_kg"`
+	MaxRampNativeLb            *float64        `json:"max_ramp_native_lb"`
+	MtowKg                     float64         `json:"mtow_kg"`
+	MtowNativeKg               *float64        `json:"mtow_native_kg"`
+	MtowNativeLb               *float64        `json:"mtow_native_lb"`
+	ServiceCeilingFt           *int            `json:"service_ceiling_ft"`
+	VSpeeds                    *map[string]any `json:"v_speeds"`
+}
+
+// AircraftTypeList defines model for AircraftTypeList.
+type AircraftTypeList struct {
+	Items []AircraftTypeDetail `json:"items"`
+}
+
+// AircraftTypeRevision defines model for AircraftTypeRevision.
+type AircraftTypeRevision struct {
+	Code        *string             `json:"code,omitempty"`
+	ConfirmedAt *time.Time          `json:"confirmed_at"`
+	CreatedAt   time.Time           `json:"created_at"`
+	Data        AircraftTypeData    `json:"data"`
+	DataHash    string              `json:"data_hash"`
+	Id          openapi_types.UUID  `json:"id"`
+	ImportId    *openapi_types.UUID `json:"import_id"`
+	Name        *string             `json:"name,omitempty"`
+	RevNo       int                 `json:"rev_no"`
+	Status      RevisionStatus      `json:"status"`
+}
+
+// AircraftTypeUpdate defines model for AircraftTypeUpdate.
+type AircraftTypeUpdate struct {
+	BaseRevNo int              `json:"base_rev_no"`
+	Code      string           `json:"code"`
+	Data      AircraftTypeData `json:"data"`
+	Name      string           `json:"name"`
+}
+
+// AircraftTypeUpsert defines model for AircraftTypeUpsert.
+type AircraftTypeUpsert struct {
+	Code string           `json:"code"`
+	Data AircraftTypeData `json:"data"`
+	Name string           `json:"name"`
+}
+
+// AltitudeUnit defines model for AltitudeUnit.
+type AltitudeUnit string
+
+// DeclaredDistances defines model for DeclaredDistances.
+type DeclaredDistances struct {
+	Asda *int `json:"asda"`
+	Lda  *int `json:"lda"`
+	Toda *int `json:"toda"`
+	Tora *int `json:"tora"`
+}
+
+// DefaultSeedStatus defines model for DefaultSeedStatus.
+type DefaultSeedStatus string
+
+// DistanceUnit defines model for DistanceUnit.
+type DistanceUnit string
+
 // Error defines model for Error.
 type Error struct {
 	// Message the HTTP status text, without internal details
 	Message string `json:"message"`
 }
+
+// FuelMargins defines model for FuelMargins.
+type FuelMargins struct {
+	ContingencyPct  float64 `json:"contingency_pct"`
+	ExtraMarginMin  int     `json:"extra_margin_min"`
+	FinalReserveMin int     `json:"final_reserve_min"`
+}
+
+// FuelUnit defines model for FuelUnit.
+type FuelUnit string
+
+// HeadingSource defines model for HeadingSource.
+type HeadingSource string
 
 // Health defines model for Health.
 type Health struct {
@@ -42,16 +713,798 @@ type Health struct {
 // HealthStatus defines model for Health.Status.
 type HealthStatus string
 
+// ImportKind defines model for ImportKind.
+type ImportKind string
+
+// ImportRequest defines model for ImportRequest.
+type ImportRequest struct {
+	// Document UTF-8 YAML or JSON document to import
+	Document string     `json:"document"`
+	Kind     ImportKind `json:"kind"`
+}
+
+// ImportResponse defines model for ImportResponse.
+type ImportResponse struct {
+	DiffFromPrevious []RevisionDiffItem     `json:"diff_from_previous"`
+	FileSha256       string                 `json:"file_sha256"`
+	ImportId         openapi_types.UUID     `json:"import_id"`
+	Kind             ImportKind             `json:"kind"`
+	Messages         []PlausibilityMessage  `json:"messages"`
+	Result           ImportResult           `json:"result"`
+	Revision         *ImportRevisionSummary `json:"revision,omitempty"`
+}
+
+// ImportResult defines model for ImportResult.
+type ImportResult string
+
+// ImportRevisionSummary defines model for ImportRevisionSummary.
+type ImportRevisionSummary struct {
+	ConfirmedAt *time.Time          `json:"confirmed_at"`
+	DataHash    string              `json:"data_hash"`
+	EntityId    *openapi_types.UUID `json:"entity_id"`
+	Id          openapi_types.UUID  `json:"id"`
+	RevNo       int                 `json:"rev_no"`
+	Status      *RevisionStatus     `json:"status,omitempty"`
+}
+
+// MassUnit defines model for MassUnit.
+type MassUnit string
+
+// MeResponse defines model for MeResponse.
+type MeResponse struct {
+	CsrfToken               string              `json:"csrf_token"`
+	DefaultSeedEdition      *string             `json:"default_seed_edition"`
+	DefaultSeedStatus       DefaultSeedStatus   `json:"default_seed_status"`
+	DefaultSeedValidFrom    *openapi_types.Date `json:"default_seed_valid_from"`
+	DefaultSeedValidTo      *openapi_types.Date `json:"default_seed_valid_to"`
+	Email                   string              `json:"email"`
+	HasUnverifiedAircraft   bool                `json:"has_unverified_aircraft"`
+	PreferredRegistrationId *openapi_types.UUID `json:"preferred_registration_id"`
+	Settings                Settings            `json:"settings"`
+	UserId                  openapi_types.UUID  `json:"user_id"`
+}
+
+// MessageSeverity defines model for MessageSeverity.
+type MessageSeverity string
+
+// PersonalMinimaData defines model for PersonalMinimaData.
+type PersonalMinimaData struct {
+	FuelMargins    FuelMargins              `json:"fuel_margins"`
+	PersonalMinima PersonalMinimaThresholds `json:"personal_minima"`
+}
+
+// PersonalMinimaResponse defines model for PersonalMinimaResponse.
+type PersonalMinimaResponse struct {
+	Current          PersonalMinimaRevision  `json:"current"`
+	DiffFromPrevious []RevisionDiffItem      `json:"diff_from_previous"`
+	Messages         []PlausibilityMessage   `json:"messages"`
+	Previous         *PersonalMinimaRevision `json:"previous,omitempty"`
+}
+
+// PersonalMinimaRevision defines model for PersonalMinimaRevision.
+type PersonalMinimaRevision struct {
+	CreatedAt time.Time           `json:"created_at"`
+	Data      PersonalMinimaData  `json:"data"`
+	DataHash  string              `json:"data_hash"`
+	Id        openapi_types.UUID  `json:"id"`
+	ImportId  *openapi_types.UUID `json:"import_id"`
+	RevNo     int                 `json:"rev_no"`
+}
+
+// PersonalMinimaThresholds defines model for PersonalMinimaThresholds.
+type PersonalMinimaThresholds struct {
+	CeilingAalGreenMinFt        int     `json:"ceiling_aal_green_min_ft"`
+	CloudClearanceMarginFt      *int    `json:"cloud_clearance_margin_ft"`
+	CrosswindGreenMaxKt         int     `json:"crosswind_green_max_kt"`
+	GustSpreadGreenMaxKt        int     `json:"gust_spread_green_max_kt"`
+	HeadwindEnrouteGreenMaxKt   *int    `json:"headwind_enroute_green_max_kt"`
+	SurfaceWindGreenMaxKt       int     `json:"surface_wind_green_max_kt"`
+	TailwindGreenMaxKt          int     `json:"tailwind_green_max_kt"`
+	TempDewpointSpreadGreenMinC float64 `json:"temp_dewpoint_spread_green_min_c"`
+	VisibilityGreenMinKm        float64 `json:"visibility_green_min_km"`
+}
+
+// PersonalMinimaUpdate defines model for PersonalMinimaUpdate.
+type PersonalMinimaUpdate struct {
+	BaseRevNo      int                      `json:"base_rev_no"`
+	FuelMargins    FuelMargins              `json:"fuel_margins"`
+	PersonalMinima PersonalMinimaThresholds `json:"personal_minima"`
+}
+
+// PilotProfileData defines model for PilotProfileData.
+type PilotProfileData struct {
+	HomeBase          *string `json:"home_base"`
+	NightVfrPrivilege bool    `json:"night_vfr_privilege"`
+}
+
+// PilotProfileResponse defines model for PilotProfileResponse.
+type PilotProfileResponse struct {
+	CreatedAt time.Time             `json:"created_at"`
+	Data      PilotProfileData      `json:"data"`
+	DataHash  string                `json:"data_hash"`
+	Id        openapi_types.UUID    `json:"id"`
+	ImportId  *openapi_types.UUID   `json:"import_id"`
+	Messages  []PlausibilityMessage `json:"messages"`
+	RevNo     int                   `json:"rev_no"`
+}
+
+// PilotProfileUpdate defines model for PilotProfileUpdate.
+type PilotProfileUpdate struct {
+	BaseRevNo         int     `json:"base_rev_no"`
+	HomeBase          *string `json:"home_base"`
+	NightVfrPrivilege bool    `json:"night_vfr_privilege"`
+}
+
+// PlausibilityMessage defines model for PlausibilityMessage.
+type PlausibilityMessage struct {
+	Code     string          `json:"code"`
+	Field    *string         `json:"field"`
+	Message  string          `json:"message"`
+	Severity MessageSeverity `json:"severity"`
+}
+
+// ReferenceMetadata defines model for ReferenceMetadata.
+type ReferenceMetadata struct {
+	DefaultSeedStatus DefaultSeedStatus   `json:"default_seed_status"`
+	Edition           string              `json:"edition"`
+	Expired           bool                `json:"expired"`
+	Source            string              `json:"source"`
+	ValidFrom         *openapi_types.Date `json:"valid_from"`
+	ValidTo           *openapi_types.Date `json:"valid_to"`
+}
+
+// RegistrationData defines model for RegistrationData.
+type RegistrationData struct {
+	FplFields                *map[string]any              `json:"fpl_fields"`
+	FuelFlowFactorPct        *float64                     `json:"fuel_flow_factor_pct"`
+	InstalledAvionicsNotes   *[]string                    `json:"installed_avionics_notes"`
+	Operator                 *string                      `json:"operator"`
+	SerialNumber             *string                      `json:"serial_number"`
+	Sources                  *map[string]any              `json:"sources"`
+	TypePohApplicabilityNote *string                      `json:"type_poh_applicability_note"`
+	Variant                  *string                      `json:"variant"`
+	VerificationCaveat       *string                      `json:"verification_caveat"`
+	WeightAndBalance         RegistrationWeightAndBalance `json:"weight_and_balance"`
+}
+
+// RegistrationDetail defines model for RegistrationDetail.
+type RegistrationDetail struct {
+	Active                bool                  `json:"active"`
+	CurrentRevision       RegistrationRevision  `json:"current_revision"`
+	DiffFromLastConfirmed []RevisionDiffItem    `json:"diff_from_last_confirmed"`
+	DiffFromPrevious      []RevisionDiffItem    `json:"diff_from_previous"`
+	Id                    openapi_types.UUID    `json:"id"`
+	IsPreferred           bool                  `json:"is_preferred"`
+	LastConfirmedRevision *RegistrationRevision `json:"last_confirmed_revision,omitempty"`
+	Messages              []PlausibilityMessage `json:"messages"`
+	PreviousRevision      *RegistrationRevision `json:"previous_revision,omitempty"`
+	Registration          string                `json:"registration"`
+	TypeCode              string                `json:"type_code"`
+	TypeId                openapi_types.UUID    `json:"type_id"`
+	TypeName              string                `json:"type_name"`
+}
+
+// RegistrationList defines model for RegistrationList.
+type RegistrationList struct {
+	Items                   []RegistrationDetail     `json:"items"`
+	PreferredInactive       bool                     `json:"preferred_inactive"`
+	PreferredRegistrationId *openapi_types.UUID      `json:"preferred_registration_id"`
+	ResolutionSource        AircraftResolutionSource `json:"resolution_source"`
+	ResolvedRegistrationId  *openapi_types.UUID      `json:"resolved_registration_id"`
+}
+
+// RegistrationRevision defines model for RegistrationRevision.
+type RegistrationRevision struct {
+	Active       *bool               `json:"active,omitempty"`
+	ConfirmedAt  *time.Time          `json:"confirmed_at"`
+	CreatedAt    time.Time           `json:"created_at"`
+	Data         RegistrationData    `json:"data"`
+	DataHash     string              `json:"data_hash"`
+	Id           openapi_types.UUID  `json:"id"`
+	ImportId     *openapi_types.UUID `json:"import_id"`
+	Registration *string             `json:"registration,omitempty"`
+	RevNo        int                 `json:"rev_no"`
+	Status       RevisionStatus      `json:"status"`
+	TypeCode     *string             `json:"type_code,omitempty"`
+	TypeId       *openapi_types.UUID `json:"type_id,omitempty"`
+}
+
+// RegistrationUpdate defines model for RegistrationUpdate.
+type RegistrationUpdate struct {
+	Active       bool               `json:"active"`
+	BaseRevNo    int                `json:"base_rev_no"`
+	Data         RegistrationData   `json:"data"`
+	Registration string             `json:"registration"`
+	TypeId       openapi_types.UUID `json:"type_id"`
+}
+
+// RegistrationUpsert defines model for RegistrationUpsert.
+type RegistrationUpsert struct {
+	Active       bool               `json:"active"`
+	Data         RegistrationData   `json:"data"`
+	Registration string             `json:"registration"`
+	TypeId       openapi_types.UUID `json:"type_id"`
+}
+
+// RegistrationWeightAndBalance defines model for RegistrationWeightAndBalance.
+type RegistrationWeightAndBalance struct {
+	EmptyArmComputedIn     *float64 `json:"empty_arm_computed_in"`
+	EmptyArmComputedM      *float64 `json:"empty_arm_computed_m"`
+	EmptyArmIn             *float64 `json:"empty_arm_in"`
+	EmptyArmM              float64  `json:"empty_arm_m"`
+	EmptyMassKg            float64  `json:"empty_mass_kg"`
+	EmptyMassLb            *float64 `json:"empty_mass_lb"`
+	EmptyMomentInLb        *float64 `json:"empty_moment_in_lb"`
+	EmptyMomentKgM         *float64 `json:"empty_moment_kg_m"`
+	SkydemonCrosscheck     any      `json:"skydemon_crosscheck"`
+	WbExcelCrosscheck      any      `json:"wb_excel_crosscheck"`
+	WeighingDate           *string  `json:"weighing_date"`
+	WeighingDoc            any      `json:"weighing_doc"`
+	WeighingReportInInputs *bool    `json:"weighing_report_in_inputs"`
+}
+
+// RevisionDiffItem defines model for RevisionDiffItem.
+type RevisionDiffItem struct {
+	NewValue any    `json:"new_value"`
+	OldValue any    `json:"old_value"`
+	Path     string `json:"path"`
+}
+
+// RevisionStatus defines model for RevisionStatus.
+type RevisionStatus string
+
+// Runway defines model for Runway.
+type Runway struct {
+	DeclaredDistancesM   *DeclaredDistances `json:"declared_distances_m,omitempty"`
+	Designator           string             `json:"designator"`
+	DisplacedThresholdM  *int               `json:"displaced_threshold_m"`
+	EligibleForPowered   bool               `json:"eligible_for_powered"`
+	HasDeclaredDistances bool               `json:"has_declared_distances"`
+	HeadingBandDeg       int                `json:"heading_band_deg"`
+	HeadingSource        *HeadingSource     `json:"heading_source,omitempty"`
+	LengthM              *int               `json:"length_m"`
+	Remarks              *string            `json:"remarks"`
+	Status               RunwayStatus       `json:"status"`
+	Surface              string             `json:"surface"`
+	ThresholdElevationFt *int               `json:"threshold_elevation_ft"`
+	TrueHeading          *float64           `json:"true_heading"`
+	Usage                RunwayUsage        `json:"usage"`
+	WidthM               *int               `json:"width_m"`
+}
+
+// RunwayStatus defines model for RunwayStatus.
+type RunwayStatus string
+
+// RunwayUsage defines model for RunwayUsage.
+type RunwayUsage string
+
+// Settings defines model for Settings.
+type Settings struct {
+	DisplayName             *string             `json:"display_name"`
+	EtdAfterMinDefault      *int                `json:"etd_after_min_default"`
+	EtdBeforeMinDefault     *int                `json:"etd_before_min_default"`
+	EtdDefaultRule          *string             `json:"etd_default_rule"`
+	PreferredRegistrationId *openapi_types.UUID `json:"preferred_registration_id"`
+	Theme                   Theme               `json:"theme"`
+	TimeDisplay             TimeDisplay         `json:"time_display"`
+	Units                   Units               `json:"units"`
+}
+
+// SettingsPatch defines model for SettingsPatch.
+type SettingsPatch struct {
+	ClearEtdAfterMinDefault    *bool               `json:"clear_etd_after_min_default,omitempty"`
+	ClearEtdBeforeMinDefault   *bool               `json:"clear_etd_before_min_default,omitempty"`
+	ClearPreferredRegistration *bool               `json:"clear_preferred_registration,omitempty"`
+	DisplayName                *string             `json:"display_name"`
+	EtdAfterMinDefault         *int                `json:"etd_after_min_default"`
+	EtdBeforeMinDefault        *int                `json:"etd_before_min_default"`
+	EtdDefaultRule             *string             `json:"etd_default_rule"`
+	PreferredRegistrationId    *openapi_types.UUID `json:"preferred_registration_id"`
+	Theme                      *Theme              `json:"theme,omitempty"`
+	TimeDisplay                *TimeDisplay        `json:"time_display,omitempty"`
+	Units                      *Units              `json:"units,omitempty"`
+}
+
+// SourceHealthStatus defines model for SourceHealthStatus.
+type SourceHealthStatus string
+
+// SourceMode defines model for SourceMode.
+type SourceMode string
+
+// SourceStatus defines model for SourceStatus.
+type SourceStatus struct {
+	Edition   *string             `json:"edition"`
+	Enabled   bool                `json:"enabled"`
+	Expired   bool                `json:"expired"`
+	Hash      *string             `json:"hash"`
+	LastOkAt  *time.Time          `json:"last_ok_at"`
+	Mode      SourceMode          `json:"mode"`
+	Source    string              `json:"source"`
+	Status    SourceHealthStatus  `json:"status"`
+	ValidFrom *openapi_types.Date `json:"valid_from"`
+	ValidTo   *openapi_types.Date `json:"valid_to"`
+}
+
+// StationPin defines model for StationPin.
+type StationPin struct {
+	AerodromeIcao string             `json:"aerodrome_icao"`
+	Id            openapi_types.UUID `json:"id"`
+	Note          *string            `json:"note"`
+	Role          StationPinRole     `json:"role"`
+	StationIcao   string             `json:"station_icao"`
+}
+
+// StationPinList defines model for StationPinList.
+type StationPinList struct {
+	Items []StationPin `json:"items"`
+}
+
+// StationPinRole defines model for StationPinRole.
+type StationPinRole string
+
+// SystemStatusResponse defines model for SystemStatusResponse.
+type SystemStatusResponse struct {
+	Seed SourceStatus `json:"seed"`
+}
+
+// TemperatureUnit defines model for TemperatureUnit.
+type TemperatureUnit string
+
+// Theme defines model for Theme.
+type Theme string
+
+// TimeDisplay defines model for TimeDisplay.
+type TimeDisplay string
+
+// Units defines model for Units.
+type Units struct {
+	Altitude    AltitudeUnit    `json:"altitude"`
+	Distance    DistanceUnit    `json:"distance"`
+	Fuel        FuelUnit        `json:"fuel"`
+	Mass        MassUnit        `json:"mass"`
+	Temperature TemperatureUnit `json:"temperature"`
+	Wind        WindUnit        `json:"wind"`
+}
+
+// ValidationError defines model for ValidationError.
+type ValidationError struct {
+	Message  string                `json:"message"`
+	Messages []PlausibilityMessage `json:"messages"`
+}
+
+// WindUnit defines model for WindUnit.
+type WindUnit string
+
+// AircraftTypeDeleteConflictResponse defines model for AircraftTypeDeleteConflictResponse.
+type AircraftTypeDeleteConflictResponse = AircraftTypeDeleteConflict
+
+// ErrorResponse defines model for ErrorResponse.
+type ErrorResponse = Error
+
+// ValidationErrorResponse defines model for ValidationErrorResponse.
+type ValidationErrorResponse = ValidationError
+
+// ListAerodromesParams defines parameters for ListAerodromes.
+type ListAerodromesParams struct {
+	// Q Optional ICAO or name search substring
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// AuthCallbackParams defines parameters for AuthCallback.
+type AuthCallbackParams struct {
+	Code             *string `form:"code,omitempty" json:"code,omitempty"`
+	State            *string `form:"state,omitempty" json:"state,omitempty"`
+	Error            *string `form:"error,omitempty" json:"error,omitempty"`
+	ErrorDescription *string `form:"error_description,omitempty" json:"error_description,omitempty"`
+}
+
+// AuthLoginParams defines parameters for AuthLogin.
+type AuthLoginParams struct {
+	// Next Optional relative path to redirect to after login
+	Next *string `form:"next,omitempty" json:"next,omitempty"`
+}
+
+// ListStationPinsParams defines parameters for ListStationPins.
+type ListStationPinsParams struct {
+	// AerodromeIcao Optional 4-character ICAO filter
+	AerodromeIcao *string `form:"aerodrome_icao,omitempty" json:"aerodrome_icao,omitempty"`
+}
+
+// CreateRegistrationJSONRequestBody defines body for CreateRegistration for application/json ContentType.
+type CreateRegistrationJSONRequestBody = RegistrationUpsert
+
+// UpdateRegistrationJSONRequestBody defines body for UpdateRegistration for application/json ContentType.
+type UpdateRegistrationJSONRequestBody = RegistrationUpdate
+
+// CreateAircraftTypeJSONRequestBody defines body for CreateAircraftType for application/json ContentType.
+type CreateAircraftTypeJSONRequestBody = AircraftTypeUpsert
+
+// UpdateAircraftTypeJSONRequestBody defines body for UpdateAircraftType for application/json ContentType.
+type UpdateAircraftTypeJSONRequestBody = AircraftTypeUpdate
+
+// CreateImportJSONRequestBody defines body for CreateImport for application/json ContentType.
+type CreateImportJSONRequestBody = ImportRequest
+
+// PutPersonalMinimaJSONRequestBody defines body for PutPersonalMinima for application/json ContentType.
+type PutPersonalMinimaJSONRequestBody = PersonalMinimaUpdate
+
+// PutPilotProfileJSONRequestBody defines body for PutPilotProfile for application/json ContentType.
+type PutPilotProfileJSONRequestBody = PilotProfileUpdate
+
+// PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
+type PatchSettingsJSONRequestBody = SettingsPatch
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListAerodromes List aerodromes from the active reference seed
+	// (GET /api/aerodromes)
+	ListAerodromes(ctx *echo.Context, params ListAerodromesParams) error
+	// GetAerodrome Return a single aerodrome with runways, pinned stations and seed metadata
+	// (GET /api/aerodromes/{icao})
+	GetAerodrome(ctx *echo.Context, icao string) error
+	// ListRegistrations List the user's aircraft registrations and preferred aircraft resolution
+	// (GET /api/aircraft/registrations)
+	ListRegistrations(ctx *echo.Context) error
+	// CreateRegistration Create a new aircraft registration with an initial unverified revision
+	// (POST /api/aircraft/registrations)
+	CreateRegistration(ctx *echo.Context) error
+	// DeleteRegistration Delete or soft-delete an aircraft registration
+	// (DELETE /api/aircraft/registrations/{id})
+	DeleteRegistration(ctx *echo.Context, id openapi_types.UUID) error
+	// GetRegistration Return a single aircraft registration with active and previous revisions
+	// (GET /api/aircraft/registrations/{id})
+	GetRegistration(ctx *echo.Context, id openapi_types.UUID) error
+	// UpdateRegistration Update an aircraft registration by appending a new unverified revision
+	// (PUT /api/aircraft/registrations/{id})
+	UpdateRegistration(ctx *echo.Context, id openapi_types.UUID) error
+	// ConfirmRegistrationRevision Confirm the named latest unverified revision of an aircraft registration
+	// (POST /api/aircraft/registrations/{id}/revisions/{rev}/confirm)
+	ConfirmRegistrationRevision(ctx *echo.Context, id openapi_types.UUID, rev int) error
+	// ListAircraftTypes List the user's aircraft types with active revisions
+	// (GET /api/aircraft/types)
+	ListAircraftTypes(ctx *echo.Context) error
+	// CreateAircraftType Create a new aircraft type with an initial unverified revision
+	// (POST /api/aircraft/types)
+	CreateAircraftType(ctx *echo.Context) error
+	// DeleteAircraftType Delete or soft-delete an aircraft type that has no undeleted registrations
+	// (DELETE /api/aircraft/types/{id})
+	DeleteAircraftType(ctx *echo.Context, id openapi_types.UUID) error
+	// GetAircraftType Return a single aircraft type with active and previous revisions
+	// (GET /api/aircraft/types/{id})
+	GetAircraftType(ctx *echo.Context, id openapi_types.UUID) error
+	// UpdateAircraftType Update an aircraft type by appending a new unverified revision
+	// (PUT /api/aircraft/types/{id})
+	UpdateAircraftType(ctx *echo.Context, id openapi_types.UUID) error
+	// ConfirmAircraftTypeRevision Confirm the named latest unverified revision of an aircraft type against the POH
+	// (POST /api/aircraft/types/{id}/revisions/{rev}/confirm)
+	ConfirmAircraftTypeRevision(ctx *echo.Context, id openapi_types.UUID, rev int) error
+	// AuthCallback Complete the OIDC authorization code callback
+	// (GET /api/auth/callback)
+	AuthCallback(ctx *echo.Context, params AuthCallbackParams) error
+	// AuthLogin Start the OIDC authorization code login flow
+	// (GET /api/auth/login)
+	AuthLogin(ctx *echo.Context, params AuthLoginParams) error
+	// AuthLogout Revoke the active session and clear the session cookie
+	// (POST /api/auth/logout)
+	AuthLogout(ctx *echo.Context) error
 	// GetHealth Report that the API answers
 	// (GET /api/health)
 	GetHealth(ctx *echo.Context) error
+	// CreateImport Validate and import a YAML or JSON profile document
+	// (POST /api/imports)
+	CreateImport(ctx *echo.Context) error
+	// GetMe Return the authenticated user session summary
+	// (GET /api/me)
+	GetMe(ctx *echo.Context) error
+	// GetPersonalMinima Return the active personal minima revision and previous revision for diffing
+	// (GET /api/profiles/minima)
+	GetPersonalMinima(ctx *echo.Context) error
+	// PutPersonalMinima Create a new personal minima revision
+	// (PUT /api/profiles/minima)
+	PutPersonalMinima(ctx *echo.Context) error
+	// GetPilotProfile Return the active pilot profile revision
+	// (GET /api/profiles/pilot)
+	GetPilotProfile(ctx *echo.Context) error
+	// PutPilotProfile Create a new pilot profile revision
+	// (PUT /api/profiles/pilot)
+	PutPilotProfile(ctx *echo.Context) error
+	// GetSettings Return the user's application settings
+	// (GET /api/settings)
+	GetSettings(ctx *echo.Context) error
+	// PatchSettings Update the user's application settings
+	// (PATCH /api/settings)
+	PatchSettings(ctx *echo.Context) error
+	// ListStationPins List the user's weather station pins
+	// (GET /api/station-pins)
+	ListStationPins(ctx *echo.Context, params ListStationPinsParams) error
+	// GetSystemStatus Return reference seed manifest and edition status
+	// (GET /api/system/status)
+	GetSystemStatus(ctx *echo.Context) error
 }
 
 // ServerInterfaceWrapper converts echo contexts to parameters.
 type ServerInterfaceWrapper struct {
 	Handler ServerInterface
+}
+
+// ListAerodromes converts echo context to params.
+func (w *ServerInterfaceWrapper) ListAerodromes(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAerodromesParams
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", ctx.QueryParams(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter q: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListAerodromes(ctx, params)
+	return err
+}
+
+// GetAerodrome converts echo context to params.
+func (w *ServerInterfaceWrapper) GetAerodrome(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "icao" -------------
+	var icao string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "icao", ctx.Param("icao"), &icao, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter icao: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetAerodrome(ctx, icao)
+	return err
+}
+
+// ListRegistrations converts echo context to params.
+func (w *ServerInterfaceWrapper) ListRegistrations(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListRegistrations(ctx)
+	return err
+}
+
+// CreateRegistration converts echo context to params.
+func (w *ServerInterfaceWrapper) CreateRegistration(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.CreateRegistration(ctx)
+	return err
+}
+
+// DeleteRegistration converts echo context to params.
+func (w *ServerInterfaceWrapper) DeleteRegistration(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.DeleteRegistration(ctx, id)
+	return err
+}
+
+// GetRegistration converts echo context to params.
+func (w *ServerInterfaceWrapper) GetRegistration(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetRegistration(ctx, id)
+	return err
+}
+
+// UpdateRegistration converts echo context to params.
+func (w *ServerInterfaceWrapper) UpdateRegistration(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.UpdateRegistration(ctx, id)
+	return err
+}
+
+// ConfirmRegistrationRevision converts echo context to params.
+func (w *ServerInterfaceWrapper) ConfirmRegistrationRevision(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// ------------- Path parameter "rev" -------------
+	var rev int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "rev", ctx.Param("rev"), &rev, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter rev: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ConfirmRegistrationRevision(ctx, id, rev)
+	return err
+}
+
+// ListAircraftTypes converts echo context to params.
+func (w *ServerInterfaceWrapper) ListAircraftTypes(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListAircraftTypes(ctx)
+	return err
+}
+
+// CreateAircraftType converts echo context to params.
+func (w *ServerInterfaceWrapper) CreateAircraftType(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.CreateAircraftType(ctx)
+	return err
+}
+
+// DeleteAircraftType converts echo context to params.
+func (w *ServerInterfaceWrapper) DeleteAircraftType(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.DeleteAircraftType(ctx, id)
+	return err
+}
+
+// GetAircraftType converts echo context to params.
+func (w *ServerInterfaceWrapper) GetAircraftType(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetAircraftType(ctx, id)
+	return err
+}
+
+// UpdateAircraftType converts echo context to params.
+func (w *ServerInterfaceWrapper) UpdateAircraftType(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.UpdateAircraftType(ctx, id)
+	return err
+}
+
+// ConfirmAircraftTypeRevision converts echo context to params.
+func (w *ServerInterfaceWrapper) ConfirmAircraftTypeRevision(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// ------------- Path parameter "rev" -------------
+	var rev int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "rev", ctx.Param("rev"), &rev, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter rev: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ConfirmAircraftTypeRevision(ctx, id, rev)
+	return err
+}
+
+// AuthCallback converts echo context to params.
+func (w *ServerInterfaceWrapper) AuthCallback(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AuthCallbackParams
+	// ------------- Optional query parameter "code" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "code", ctx.QueryParams(), &params.Code, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter code: %s", err))
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", ctx.QueryParams(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter state: %s", err))
+	}
+
+	// ------------- Optional query parameter "error" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error", ctx.QueryParams(), &params.Error, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter error: %s", err))
+	}
+
+	// ------------- Optional query parameter "error_description" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "error_description", ctx.QueryParams(), &params.ErrorDescription, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter error_description: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.AuthCallback(ctx, params)
+	return err
+}
+
+// AuthLogin converts echo context to params.
+func (w *ServerInterfaceWrapper) AuthLogin(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AuthLoginParams
+	// ------------- Optional query parameter "next" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "next", ctx.QueryParams(), &params.Next, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter next: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.AuthLogin(ctx, params)
+	return err
+}
+
+// AuthLogout converts echo context to params.
+func (w *ServerInterfaceWrapper) AuthLogout(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.AuthLogout(ctx)
+	return err
 }
 
 // GetHealth converts echo context to params.
@@ -60,6 +1513,105 @@ func (w *ServerInterfaceWrapper) GetHealth(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.GetHealth(ctx)
+	return err
+}
+
+// CreateImport converts echo context to params.
+func (w *ServerInterfaceWrapper) CreateImport(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.CreateImport(ctx)
+	return err
+}
+
+// GetMe converts echo context to params.
+func (w *ServerInterfaceWrapper) GetMe(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetMe(ctx)
+	return err
+}
+
+// GetPersonalMinima converts echo context to params.
+func (w *ServerInterfaceWrapper) GetPersonalMinima(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetPersonalMinima(ctx)
+	return err
+}
+
+// PutPersonalMinima converts echo context to params.
+func (w *ServerInterfaceWrapper) PutPersonalMinima(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.PutPersonalMinima(ctx)
+	return err
+}
+
+// GetPilotProfile converts echo context to params.
+func (w *ServerInterfaceWrapper) GetPilotProfile(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetPilotProfile(ctx)
+	return err
+}
+
+// PutPilotProfile converts echo context to params.
+func (w *ServerInterfaceWrapper) PutPilotProfile(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.PutPilotProfile(ctx)
+	return err
+}
+
+// GetSettings converts echo context to params.
+func (w *ServerInterfaceWrapper) GetSettings(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetSettings(ctx)
+	return err
+}
+
+// PatchSettings converts echo context to params.
+func (w *ServerInterfaceWrapper) PatchSettings(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.PatchSettings(ctx)
+	return err
+}
+
+// ListStationPins converts echo context to params.
+func (w *ServerInterfaceWrapper) ListStationPins(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListStationPinsParams
+	// ------------- Optional query parameter "aerodrome_icao" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "aerodrome_icao", ctx.QueryParams(), &params.AerodromeIcao, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter aerodrome_icao: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListStationPins(ctx, params)
+	return err
+}
+
+// GetSystemStatus converts echo context to params.
+func (w *ServerInterfaceWrapper) GetSystemStatus(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetSystemStatus(ctx)
 	return err
 }
 
@@ -111,7 +1663,1198 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	}
 
 	router.GET(options.BaseURL+"/api/health", wrapper.GetHealth, options.OperationMiddlewares["getHealth"]...)
+	router.GET(options.BaseURL+"/api/auth/login", wrapper.AuthLogin, options.OperationMiddlewares["authLogin"]...)
+	router.GET(options.BaseURL+"/api/auth/callback", wrapper.AuthCallback, options.OperationMiddlewares["authCallback"]...)
+	router.POST(options.BaseURL+"/api/auth/logout", wrapper.AuthLogout, options.OperationMiddlewares["authLogout"]...)
+	router.GET(options.BaseURL+"/api/me", wrapper.GetMe, options.OperationMiddlewares["getMe"]...)
+	router.GET(options.BaseURL+"/api/settings", wrapper.GetSettings, options.OperationMiddlewares["getSettings"]...)
+	router.PATCH(options.BaseURL+"/api/settings", wrapper.PatchSettings, options.OperationMiddlewares["patchSettings"]...)
+	router.GET(options.BaseURL+"/api/station-pins", wrapper.ListStationPins, options.OperationMiddlewares["listStationPins"]...)
+	router.GET(options.BaseURL+"/api/aerodromes", wrapper.ListAerodromes, options.OperationMiddlewares["listAerodromes"]...)
+	router.GET(options.BaseURL+"/api/aerodromes/:icao", wrapper.GetAerodrome, options.OperationMiddlewares["getAerodrome"]...)
+	router.GET(options.BaseURL+"/api/profiles/pilot", wrapper.GetPilotProfile, options.OperationMiddlewares["getPilotProfile"]...)
+	router.PUT(options.BaseURL+"/api/profiles/pilot", wrapper.PutPilotProfile, options.OperationMiddlewares["putPilotProfile"]...)
+	router.GET(options.BaseURL+"/api/profiles/minima", wrapper.GetPersonalMinima, options.OperationMiddlewares["getPersonalMinima"]...)
+	router.PUT(options.BaseURL+"/api/profiles/minima", wrapper.PutPersonalMinima, options.OperationMiddlewares["putPersonalMinima"]...)
+	router.GET(options.BaseURL+"/api/aircraft/types", wrapper.ListAircraftTypes, options.OperationMiddlewares["listAircraftTypes"]...)
+	router.POST(options.BaseURL+"/api/aircraft/types", wrapper.CreateAircraftType, options.OperationMiddlewares["createAircraftType"]...)
+	router.DELETE(options.BaseURL+"/api/aircraft/types/:id", wrapper.DeleteAircraftType, options.OperationMiddlewares["deleteAircraftType"]...)
+	router.GET(options.BaseURL+"/api/aircraft/types/:id", wrapper.GetAircraftType, options.OperationMiddlewares["getAircraftType"]...)
+	router.PUT(options.BaseURL+"/api/aircraft/types/:id", wrapper.UpdateAircraftType, options.OperationMiddlewares["updateAircraftType"]...)
+	router.POST(options.BaseURL+"/api/aircraft/types/:id/revisions/:rev/confirm", wrapper.ConfirmAircraftTypeRevision, options.OperationMiddlewares["confirmAircraftTypeRevision"]...)
+	router.GET(options.BaseURL+"/api/aircraft/registrations", wrapper.ListRegistrations, options.OperationMiddlewares["listRegistrations"]...)
+	router.POST(options.BaseURL+"/api/aircraft/registrations", wrapper.CreateRegistration, options.OperationMiddlewares["createRegistration"]...)
+	router.DELETE(options.BaseURL+"/api/aircraft/registrations/:id", wrapper.DeleteRegistration, options.OperationMiddlewares["deleteRegistration"]...)
+	router.GET(options.BaseURL+"/api/aircraft/registrations/:id", wrapper.GetRegistration, options.OperationMiddlewares["getRegistration"]...)
+	router.PUT(options.BaseURL+"/api/aircraft/registrations/:id", wrapper.UpdateRegistration, options.OperationMiddlewares["updateRegistration"]...)
+	router.POST(options.BaseURL+"/api/aircraft/registrations/:id/revisions/:rev/confirm", wrapper.ConfirmRegistrationRevision, options.OperationMiddlewares["confirmRegistrationRevision"]...)
+	router.POST(options.BaseURL+"/api/imports", wrapper.CreateImport, options.OperationMiddlewares["createImport"]...)
+	router.GET(options.BaseURL+"/api/system/status", wrapper.GetSystemStatus, options.OperationMiddlewares["getSystemStatus"]...)
 
+}
+
+type AircraftTypeDeleteConflictResponseJSONResponse AircraftTypeDeleteConflict
+
+type ErrorResponseJSONResponse Error
+
+type ValidationErrorResponseJSONResponse ValidationError
+
+type ListAerodromesRequestObject struct {
+	Params ListAerodromesParams
+}
+
+type ListAerodromesResponseObject interface {
+	VisitListAerodromesResponse(w http.ResponseWriter) error
+}
+
+type ListAerodromes200JSONResponse AerodromeList
+
+func (response ListAerodromes200JSONResponse) VisitListAerodromesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAerodromes401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response ListAerodromes401JSONResponse) VisitListAerodromesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAerodromesdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListAerodromesdefaultJSONResponse) VisitListAerodromesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAerodromeRequestObject struct {
+	Icao string `json:"icao"`
+}
+
+type GetAerodromeResponseObject interface {
+	VisitGetAerodromeResponse(w http.ResponseWriter) error
+}
+
+type GetAerodrome200JSONResponse AerodromeDetail
+
+func (response GetAerodrome200JSONResponse) VisitGetAerodromeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAerodrome401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetAerodrome401JSONResponse) VisitGetAerodromeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAerodrome404JSONResponse Error
+
+func (response GetAerodrome404JSONResponse) VisitGetAerodromeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAerodromedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetAerodromedefaultJSONResponse) VisitGetAerodromeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistrationsRequestObject struct {
+}
+
+type ListRegistrationsResponseObject interface {
+	VisitListRegistrationsResponse(w http.ResponseWriter) error
+}
+
+type ListRegistrations200JSONResponse RegistrationList
+
+func (response ListRegistrations200JSONResponse) VisitListRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistrations401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response ListRegistrations401JSONResponse) VisitListRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistrationsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListRegistrationsdefaultJSONResponse) VisitListRegistrationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistrationRequestObject struct {
+	Body *CreateRegistrationJSONRequestBody
+}
+
+type CreateRegistrationResponseObject interface {
+	VisitCreateRegistrationResponse(w http.ResponseWriter) error
+}
+
+type CreateRegistration201JSONResponse RegistrationDetail
+
+func (response CreateRegistration201JSONResponse) VisitCreateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistration401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response CreateRegistration401JSONResponse) VisitCreateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistration404JSONResponse Error
+
+func (response CreateRegistration404JSONResponse) VisitCreateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistration409JSONResponse Error
+
+func (response CreateRegistration409JSONResponse) VisitCreateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistration422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response CreateRegistration422JSONResponse) VisitCreateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateRegistrationdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CreateRegistrationdefaultJSONResponse) VisitCreateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteRegistrationRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type DeleteRegistrationResponseObject interface {
+	VisitDeleteRegistrationResponse(w http.ResponseWriter) error
+}
+
+type DeleteRegistration204Response struct {
+}
+
+func (response DeleteRegistration204Response) VisitDeleteRegistrationResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteRegistration401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response DeleteRegistration401JSONResponse) VisitDeleteRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteRegistration404JSONResponse Error
+
+func (response DeleteRegistration404JSONResponse) VisitDeleteRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteRegistrationdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DeleteRegistrationdefaultJSONResponse) VisitDeleteRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistrationRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type GetRegistrationResponseObject interface {
+	VisitGetRegistrationResponse(w http.ResponseWriter) error
+}
+
+type GetRegistration200JSONResponse RegistrationDetail
+
+func (response GetRegistration200JSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistration401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetRegistration401JSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistration404JSONResponse Error
+
+func (response GetRegistration404JSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegistrationdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetRegistrationdefaultJSONResponse) VisitGetRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegistrationRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *UpdateRegistrationJSONRequestBody
+}
+
+type UpdateRegistrationResponseObject interface {
+	VisitUpdateRegistrationResponse(w http.ResponseWriter) error
+}
+
+type UpdateRegistration200JSONResponse RegistrationDetail
+
+func (response UpdateRegistration200JSONResponse) VisitUpdateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegistration401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response UpdateRegistration401JSONResponse) VisitUpdateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegistration404JSONResponse Error
+
+func (response UpdateRegistration404JSONResponse) VisitUpdateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegistration409JSONResponse Error
+
+func (response UpdateRegistration409JSONResponse) VisitUpdateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegistration422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response UpdateRegistration422JSONResponse) VisitUpdateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegistrationdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response UpdateRegistrationdefaultJSONResponse) VisitUpdateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmRegistrationRevisionRequestObject struct {
+	Id  openapi_types.UUID `json:"id"`
+	Rev int                `json:"rev"`
+}
+
+type ConfirmRegistrationRevisionResponseObject interface {
+	VisitConfirmRegistrationRevisionResponse(w http.ResponseWriter) error
+}
+
+type ConfirmRegistrationRevision200JSONResponse RegistrationDetail
+
+func (response ConfirmRegistrationRevision200JSONResponse) VisitConfirmRegistrationRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmRegistrationRevision401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response ConfirmRegistrationRevision401JSONResponse) VisitConfirmRegistrationRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmRegistrationRevision404JSONResponse Error
+
+func (response ConfirmRegistrationRevision404JSONResponse) VisitConfirmRegistrationRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmRegistrationRevision409JSONResponse Error
+
+func (response ConfirmRegistrationRevision409JSONResponse) VisitConfirmRegistrationRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmRegistrationRevisiondefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ConfirmRegistrationRevisiondefaultJSONResponse) VisitConfirmRegistrationRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAircraftTypesRequestObject struct {
+}
+
+type ListAircraftTypesResponseObject interface {
+	VisitListAircraftTypesResponse(w http.ResponseWriter) error
+}
+
+type ListAircraftTypes200JSONResponse AircraftTypeList
+
+func (response ListAircraftTypes200JSONResponse) VisitListAircraftTypesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAircraftTypes401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response ListAircraftTypes401JSONResponse) VisitListAircraftTypesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAircraftTypesdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListAircraftTypesdefaultJSONResponse) VisitListAircraftTypesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAircraftTypeRequestObject struct {
+	Body *CreateAircraftTypeJSONRequestBody
+}
+
+type CreateAircraftTypeResponseObject interface {
+	VisitCreateAircraftTypeResponse(w http.ResponseWriter) error
+}
+
+type CreateAircraftType201JSONResponse AircraftTypeDetail
+
+func (response CreateAircraftType201JSONResponse) VisitCreateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAircraftType401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response CreateAircraftType401JSONResponse) VisitCreateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAircraftType409JSONResponse Error
+
+func (response CreateAircraftType409JSONResponse) VisitCreateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAircraftType422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response CreateAircraftType422JSONResponse) VisitCreateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAircraftTypedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CreateAircraftTypedefaultJSONResponse) VisitCreateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAircraftTypeRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type DeleteAircraftTypeResponseObject interface {
+	VisitDeleteAircraftTypeResponse(w http.ResponseWriter) error
+}
+
+type DeleteAircraftType204Response struct {
+}
+
+func (response DeleteAircraftType204Response) VisitDeleteAircraftTypeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteAircraftType401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response DeleteAircraftType401JSONResponse) VisitDeleteAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAircraftType404JSONResponse Error
+
+func (response DeleteAircraftType404JSONResponse) VisitDeleteAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAircraftType409JSONResponse struct {
+	AircraftTypeDeleteConflictResponseJSONResponse
+}
+
+func (response DeleteAircraftType409JSONResponse) VisitDeleteAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.AircraftTypeDeleteConflictResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAircraftTypedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DeleteAircraftTypedefaultJSONResponse) VisitDeleteAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAircraftTypeRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type GetAircraftTypeResponseObject interface {
+	VisitGetAircraftTypeResponse(w http.ResponseWriter) error
+}
+
+type GetAircraftType200JSONResponse AircraftTypeDetail
+
+func (response GetAircraftType200JSONResponse) VisitGetAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAircraftType401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetAircraftType401JSONResponse) VisitGetAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAircraftType404JSONResponse Error
+
+func (response GetAircraftType404JSONResponse) VisitGetAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAircraftTypedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetAircraftTypedefaultJSONResponse) VisitGetAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAircraftTypeRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *UpdateAircraftTypeJSONRequestBody
+}
+
+type UpdateAircraftTypeResponseObject interface {
+	VisitUpdateAircraftTypeResponse(w http.ResponseWriter) error
+}
+
+type UpdateAircraftType200JSONResponse AircraftTypeDetail
+
+func (response UpdateAircraftType200JSONResponse) VisitUpdateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAircraftType401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response UpdateAircraftType401JSONResponse) VisitUpdateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAircraftType404JSONResponse Error
+
+func (response UpdateAircraftType404JSONResponse) VisitUpdateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAircraftType409JSONResponse Error
+
+func (response UpdateAircraftType409JSONResponse) VisitUpdateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAircraftType422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response UpdateAircraftType422JSONResponse) VisitUpdateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAircraftTypedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response UpdateAircraftTypedefaultJSONResponse) VisitUpdateAircraftTypeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAircraftTypeRevisionRequestObject struct {
+	Id  openapi_types.UUID `json:"id"`
+	Rev int                `json:"rev"`
+}
+
+type ConfirmAircraftTypeRevisionResponseObject interface {
+	VisitConfirmAircraftTypeRevisionResponse(w http.ResponseWriter) error
+}
+
+type ConfirmAircraftTypeRevision200JSONResponse AircraftTypeDetail
+
+func (response ConfirmAircraftTypeRevision200JSONResponse) VisitConfirmAircraftTypeRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAircraftTypeRevision401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response ConfirmAircraftTypeRevision401JSONResponse) VisitConfirmAircraftTypeRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAircraftTypeRevision404JSONResponse Error
+
+func (response ConfirmAircraftTypeRevision404JSONResponse) VisitConfirmAircraftTypeRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAircraftTypeRevision409JSONResponse Error
+
+func (response ConfirmAircraftTypeRevision409JSONResponse) VisitConfirmAircraftTypeRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmAircraftTypeRevisiondefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ConfirmAircraftTypeRevisiondefaultJSONResponse) VisitConfirmAircraftTypeRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AuthCallbackRequestObject struct {
+	Params AuthCallbackParams
+}
+
+type AuthCallbackResponseObject interface {
+	VisitAuthCallbackResponse(w http.ResponseWriter) error
+}
+
+type AuthCallback302ResponseHeaders struct {
+	Location string
+}
+
+type AuthCallback302Response struct {
+	Headers AuthCallback302ResponseHeaders
+}
+
+func (response AuthCallback302Response) VisitAuthCallbackResponse(w http.ResponseWriter) error {
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Location", response.Headers.Location, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Location: %w", err)
+		}
+		w.Header().Set("Location", v)
+	}
+	w.WriteHeader(302)
+	return nil
+}
+
+type AuthCallbackdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AuthCallbackdefaultJSONResponse) VisitAuthCallbackResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AuthLoginRequestObject struct {
+	Params AuthLoginParams
+}
+
+type AuthLoginResponseObject interface {
+	VisitAuthLoginResponse(w http.ResponseWriter) error
+}
+
+type AuthLogin302ResponseHeaders struct {
+	Location string
+}
+
+type AuthLogin302Response struct {
+	Headers AuthLogin302ResponseHeaders
+}
+
+func (response AuthLogin302Response) VisitAuthLoginResponse(w http.ResponseWriter) error {
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Location", response.Headers.Location, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Location: %w", err)
+		}
+		w.Header().Set("Location", v)
+	}
+	w.WriteHeader(302)
+	return nil
+}
+
+type AuthLogindefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AuthLogindefaultJSONResponse) VisitAuthLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AuthLogoutRequestObject struct {
+}
+
+type AuthLogoutResponseObject interface {
+	VisitAuthLogoutResponse(w http.ResponseWriter) error
+}
+
+type AuthLogout204Response struct {
+}
+
+func (response AuthLogout204Response) VisitAuthLogoutResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AuthLogoutdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AuthLogoutdefaultJSONResponse) VisitAuthLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type GetHealthRequestObject struct {
@@ -152,11 +2895,763 @@ func (response GetHealthdefaultJSONResponse) VisitGetHealthResponse(w http.Respo
 	return err
 }
 
+type CreateImportRequestObject struct {
+	Body *CreateImportJSONRequestBody
+}
+
+type CreateImportResponseObject interface {
+	VisitCreateImportResponse(w http.ResponseWriter) error
+}
+
+type CreateImport200JSONResponse ImportResponse
+
+func (response CreateImport200JSONResponse) VisitCreateImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImport400JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response CreateImport400JSONResponse) VisitCreateImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImport401JSONResponse Error
+
+func (response CreateImport401JSONResponse) VisitCreateImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImport409JSONResponse Error
+
+func (response CreateImport409JSONResponse) VisitCreateImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImport422JSONResponse ImportResponse
+
+func (response CreateImport422JSONResponse) VisitCreateImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImportdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CreateImportdefaultJSONResponse) VisitCreateImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMeRequestObject struct {
+}
+
+type GetMeResponseObject interface {
+	VisitGetMeResponse(w http.ResponseWriter) error
+}
+
+type GetMe200JSONResponse MeResponse
+
+func (response GetMe200JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMe401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetMe401JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetMedefaultJSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonalMinimaRequestObject struct {
+}
+
+type GetPersonalMinimaResponseObject interface {
+	VisitGetPersonalMinimaResponse(w http.ResponseWriter) error
+}
+
+type GetPersonalMinima200JSONResponse PersonalMinimaResponse
+
+func (response GetPersonalMinima200JSONResponse) VisitGetPersonalMinimaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonalMinima401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetPersonalMinima401JSONResponse) VisitGetPersonalMinimaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPersonalMinimadefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetPersonalMinimadefaultJSONResponse) VisitGetPersonalMinimaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPersonalMinimaRequestObject struct {
+	Body *PutPersonalMinimaJSONRequestBody
+}
+
+type PutPersonalMinimaResponseObject interface {
+	VisitPutPersonalMinimaResponse(w http.ResponseWriter) error
+}
+
+type PutPersonalMinima200JSONResponse PersonalMinimaResponse
+
+func (response PutPersonalMinima200JSONResponse) VisitPutPersonalMinimaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPersonalMinima401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response PutPersonalMinima401JSONResponse) VisitPutPersonalMinimaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPersonalMinima409JSONResponse Error
+
+func (response PutPersonalMinima409JSONResponse) VisitPutPersonalMinimaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPersonalMinima422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response PutPersonalMinima422JSONResponse) VisitPutPersonalMinimaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPersonalMinimadefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response PutPersonalMinimadefaultJSONResponse) VisitPutPersonalMinimaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPilotProfileRequestObject struct {
+}
+
+type GetPilotProfileResponseObject interface {
+	VisitGetPilotProfileResponse(w http.ResponseWriter) error
+}
+
+type GetPilotProfile200JSONResponse PilotProfileResponse
+
+func (response GetPilotProfile200JSONResponse) VisitGetPilotProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPilotProfile401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetPilotProfile401JSONResponse) VisitGetPilotProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPilotProfiledefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetPilotProfiledefaultJSONResponse) VisitGetPilotProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPilotProfileRequestObject struct {
+	Body *PutPilotProfileJSONRequestBody
+}
+
+type PutPilotProfileResponseObject interface {
+	VisitPutPilotProfileResponse(w http.ResponseWriter) error
+}
+
+type PutPilotProfile200JSONResponse PilotProfileResponse
+
+func (response PutPilotProfile200JSONResponse) VisitPutPilotProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPilotProfile401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response PutPilotProfile401JSONResponse) VisitPutPilotProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPilotProfile409JSONResponse Error
+
+func (response PutPilotProfile409JSONResponse) VisitPutPilotProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPilotProfile422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response PutPilotProfile422JSONResponse) VisitPutPilotProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutPilotProfiledefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response PutPilotProfiledefaultJSONResponse) VisitPutPilotProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSettingsRequestObject struct {
+}
+
+type GetSettingsResponseObject interface {
+	VisitGetSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetSettings200JSONResponse Settings
+
+func (response GetSettings200JSONResponse) VisitGetSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSettings401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetSettings401JSONResponse) VisitGetSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetSettingsdefaultJSONResponse) VisitGetSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchSettingsRequestObject struct {
+	Body *PatchSettingsJSONRequestBody
+}
+
+type PatchSettingsResponseObject interface {
+	VisitPatchSettingsResponse(w http.ResponseWriter) error
+}
+
+type PatchSettings200JSONResponse Settings
+
+func (response PatchSettings200JSONResponse) VisitPatchSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchSettings400JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response PatchSettings400JSONResponse) VisitPatchSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchSettings401JSONResponse Error
+
+func (response PatchSettings401JSONResponse) VisitPatchSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchSettings404JSONResponse Error
+
+func (response PatchSettings404JSONResponse) VisitPatchSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchSettings422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response PatchSettings422JSONResponse) VisitPatchSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response PatchSettingsdefaultJSONResponse) VisitPatchSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListStationPinsRequestObject struct {
+	Params ListStationPinsParams
+}
+
+type ListStationPinsResponseObject interface {
+	VisitListStationPinsResponse(w http.ResponseWriter) error
+}
+
+type ListStationPins200JSONResponse StationPinList
+
+func (response ListStationPins200JSONResponse) VisitListStationPinsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListStationPins401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response ListStationPins401JSONResponse) VisitListStationPinsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListStationPinsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListStationPinsdefaultJSONResponse) VisitListStationPinsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemStatusRequestObject struct {
+}
+
+type GetSystemStatusResponseObject interface {
+	VisitGetSystemStatusResponse(w http.ResponseWriter) error
+}
+
+type GetSystemStatus200JSONResponse SystemStatusResponse
+
+func (response GetSystemStatus200JSONResponse) VisitGetSystemStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemStatus401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetSystemStatus401JSONResponse) VisitGetSystemStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemStatusdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetSystemStatusdefaultJSONResponse) VisitGetSystemStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// ListAerodromes List aerodromes from the active reference seed
+	// (GET /api/aerodromes)
+	ListAerodromes(ctx context.Context, request ListAerodromesRequestObject) (ListAerodromesResponseObject, error)
+	// GetAerodrome Return a single aerodrome with runways, pinned stations and seed metadata
+	// (GET /api/aerodromes/{icao})
+	GetAerodrome(ctx context.Context, request GetAerodromeRequestObject) (GetAerodromeResponseObject, error)
+	// ListRegistrations List the user's aircraft registrations and preferred aircraft resolution
+	// (GET /api/aircraft/registrations)
+	ListRegistrations(ctx context.Context, request ListRegistrationsRequestObject) (ListRegistrationsResponseObject, error)
+	// CreateRegistration Create a new aircraft registration with an initial unverified revision
+	// (POST /api/aircraft/registrations)
+	CreateRegistration(ctx context.Context, request CreateRegistrationRequestObject) (CreateRegistrationResponseObject, error)
+	// DeleteRegistration Delete or soft-delete an aircraft registration
+	// (DELETE /api/aircraft/registrations/{id})
+	DeleteRegistration(ctx context.Context, request DeleteRegistrationRequestObject) (DeleteRegistrationResponseObject, error)
+	// GetRegistration Return a single aircraft registration with active and previous revisions
+	// (GET /api/aircraft/registrations/{id})
+	GetRegistration(ctx context.Context, request GetRegistrationRequestObject) (GetRegistrationResponseObject, error)
+	// UpdateRegistration Update an aircraft registration by appending a new unverified revision
+	// (PUT /api/aircraft/registrations/{id})
+	UpdateRegistration(ctx context.Context, request UpdateRegistrationRequestObject) (UpdateRegistrationResponseObject, error)
+	// ConfirmRegistrationRevision Confirm the named latest unverified revision of an aircraft registration
+	// (POST /api/aircraft/registrations/{id}/revisions/{rev}/confirm)
+	ConfirmRegistrationRevision(ctx context.Context, request ConfirmRegistrationRevisionRequestObject) (ConfirmRegistrationRevisionResponseObject, error)
+	// ListAircraftTypes List the user's aircraft types with active revisions
+	// (GET /api/aircraft/types)
+	ListAircraftTypes(ctx context.Context, request ListAircraftTypesRequestObject) (ListAircraftTypesResponseObject, error)
+	// CreateAircraftType Create a new aircraft type with an initial unverified revision
+	// (POST /api/aircraft/types)
+	CreateAircraftType(ctx context.Context, request CreateAircraftTypeRequestObject) (CreateAircraftTypeResponseObject, error)
+	// DeleteAircraftType Delete or soft-delete an aircraft type that has no undeleted registrations
+	// (DELETE /api/aircraft/types/{id})
+	DeleteAircraftType(ctx context.Context, request DeleteAircraftTypeRequestObject) (DeleteAircraftTypeResponseObject, error)
+	// GetAircraftType Return a single aircraft type with active and previous revisions
+	// (GET /api/aircraft/types/{id})
+	GetAircraftType(ctx context.Context, request GetAircraftTypeRequestObject) (GetAircraftTypeResponseObject, error)
+	// UpdateAircraftType Update an aircraft type by appending a new unverified revision
+	// (PUT /api/aircraft/types/{id})
+	UpdateAircraftType(ctx context.Context, request UpdateAircraftTypeRequestObject) (UpdateAircraftTypeResponseObject, error)
+	// ConfirmAircraftTypeRevision Confirm the named latest unverified revision of an aircraft type against the POH
+	// (POST /api/aircraft/types/{id}/revisions/{rev}/confirm)
+	ConfirmAircraftTypeRevision(ctx context.Context, request ConfirmAircraftTypeRevisionRequestObject) (ConfirmAircraftTypeRevisionResponseObject, error)
+	// AuthCallback Complete the OIDC authorization code callback
+	// (GET /api/auth/callback)
+	AuthCallback(ctx context.Context, request AuthCallbackRequestObject) (AuthCallbackResponseObject, error)
+	// AuthLogin Start the OIDC authorization code login flow
+	// (GET /api/auth/login)
+	AuthLogin(ctx context.Context, request AuthLoginRequestObject) (AuthLoginResponseObject, error)
+	// AuthLogout Revoke the active session and clear the session cookie
+	// (POST /api/auth/logout)
+	AuthLogout(ctx context.Context, request AuthLogoutRequestObject) (AuthLogoutResponseObject, error)
 	// GetHealth Report that the API answers
 	// (GET /api/health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
+	// CreateImport Validate and import a YAML or JSON profile document
+	// (POST /api/imports)
+	CreateImport(ctx context.Context, request CreateImportRequestObject) (CreateImportResponseObject, error)
+	// GetMe Return the authenticated user session summary
+	// (GET /api/me)
+	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// GetPersonalMinima Return the active personal minima revision and previous revision for diffing
+	// (GET /api/profiles/minima)
+	GetPersonalMinima(ctx context.Context, request GetPersonalMinimaRequestObject) (GetPersonalMinimaResponseObject, error)
+	// PutPersonalMinima Create a new personal minima revision
+	// (PUT /api/profiles/minima)
+	PutPersonalMinima(ctx context.Context, request PutPersonalMinimaRequestObject) (PutPersonalMinimaResponseObject, error)
+	// GetPilotProfile Return the active pilot profile revision
+	// (GET /api/profiles/pilot)
+	GetPilotProfile(ctx context.Context, request GetPilotProfileRequestObject) (GetPilotProfileResponseObject, error)
+	// PutPilotProfile Create a new pilot profile revision
+	// (PUT /api/profiles/pilot)
+	PutPilotProfile(ctx context.Context, request PutPilotProfileRequestObject) (PutPilotProfileResponseObject, error)
+	// GetSettings Return the user's application settings
+	// (GET /api/settings)
+	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
+	// PatchSettings Update the user's application settings
+	// (PATCH /api/settings)
+	PatchSettings(ctx context.Context, request PatchSettingsRequestObject) (PatchSettingsResponseObject, error)
+	// ListStationPins List the user's weather station pins
+	// (GET /api/station-pins)
+	ListStationPins(ctx context.Context, request ListStationPinsRequestObject) (ListStationPinsResponseObject, error)
+	// GetSystemStatus Return reference seed manifest and edition status
+	// (GET /api/system/status)
+	GetSystemStatus(ctx context.Context, request GetSystemStatusRequestObject) (GetSystemStatusResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -172,6 +3667,515 @@ func NewStrictHandler(ssi StrictServerInterface, middlewares []StrictMiddlewareF
 type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
+}
+
+// ListAerodromes operation middleware
+func (sh *strictHandler) ListAerodromes(ctx *echo.Context, params ListAerodromesParams) error {
+	var request ListAerodromesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.ListAerodromes(ctx.Request().Context(), request.(ListAerodromesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAerodromes")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(ListAerodromesResponseObject); ok {
+		return validResponse.VisitListAerodromesResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetAerodrome operation middleware
+func (sh *strictHandler) GetAerodrome(ctx *echo.Context, icao string) error {
+	var request GetAerodromeRequestObject
+
+	request.Icao = icao
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetAerodrome(ctx.Request().Context(), request.(GetAerodromeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAerodrome")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetAerodromeResponseObject); ok {
+		return validResponse.VisitGetAerodromeResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// ListRegistrations operation middleware
+func (sh *strictHandler) ListRegistrations(ctx *echo.Context) error {
+	var request ListRegistrationsRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.ListRegistrations(ctx.Request().Context(), request.(ListRegistrationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRegistrations")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(ListRegistrationsResponseObject); ok {
+		return validResponse.VisitListRegistrationsResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// CreateRegistration operation middleware
+func (sh *strictHandler) CreateRegistration(ctx *echo.Context) error {
+	var request CreateRegistrationRequestObject
+
+	var body CreateRegistrationJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.CreateRegistration(ctx.Request().Context(), request.(CreateRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateRegistration")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(CreateRegistrationResponseObject); ok {
+		return validResponse.VisitCreateRegistrationResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// DeleteRegistration operation middleware
+func (sh *strictHandler) DeleteRegistration(ctx *echo.Context, id openapi_types.UUID) error {
+	var request DeleteRegistrationRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.DeleteRegistration(ctx.Request().Context(), request.(DeleteRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteRegistration")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(DeleteRegistrationResponseObject); ok {
+		return validResponse.VisitDeleteRegistrationResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetRegistration operation middleware
+func (sh *strictHandler) GetRegistration(ctx *echo.Context, id openapi_types.UUID) error {
+	var request GetRegistrationRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetRegistration(ctx.Request().Context(), request.(GetRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRegistration")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetRegistrationResponseObject); ok {
+		return validResponse.VisitGetRegistrationResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// UpdateRegistration operation middleware
+func (sh *strictHandler) UpdateRegistration(ctx *echo.Context, id openapi_types.UUID) error {
+	var request UpdateRegistrationRequestObject
+
+	request.Id = id
+
+	var body UpdateRegistrationJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.UpdateRegistration(ctx.Request().Context(), request.(UpdateRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRegistration")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(UpdateRegistrationResponseObject); ok {
+		return validResponse.VisitUpdateRegistrationResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// ConfirmRegistrationRevision operation middleware
+func (sh *strictHandler) ConfirmRegistrationRevision(ctx *echo.Context, id openapi_types.UUID, rev int) error {
+	var request ConfirmRegistrationRevisionRequestObject
+
+	request.Id = id
+	request.Rev = rev
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.ConfirmRegistrationRevision(ctx.Request().Context(), request.(ConfirmRegistrationRevisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmRegistrationRevision")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(ConfirmRegistrationRevisionResponseObject); ok {
+		return validResponse.VisitConfirmRegistrationRevisionResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// ListAircraftTypes operation middleware
+func (sh *strictHandler) ListAircraftTypes(ctx *echo.Context) error {
+	var request ListAircraftTypesRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.ListAircraftTypes(ctx.Request().Context(), request.(ListAircraftTypesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAircraftTypes")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(ListAircraftTypesResponseObject); ok {
+		return validResponse.VisitListAircraftTypesResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// CreateAircraftType operation middleware
+func (sh *strictHandler) CreateAircraftType(ctx *echo.Context) error {
+	var request CreateAircraftTypeRequestObject
+
+	var body CreateAircraftTypeJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.CreateAircraftType(ctx.Request().Context(), request.(CreateAircraftTypeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAircraftType")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(CreateAircraftTypeResponseObject); ok {
+		return validResponse.VisitCreateAircraftTypeResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// DeleteAircraftType operation middleware
+func (sh *strictHandler) DeleteAircraftType(ctx *echo.Context, id openapi_types.UUID) error {
+	var request DeleteAircraftTypeRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.DeleteAircraftType(ctx.Request().Context(), request.(DeleteAircraftTypeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteAircraftType")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(DeleteAircraftTypeResponseObject); ok {
+		return validResponse.VisitDeleteAircraftTypeResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetAircraftType operation middleware
+func (sh *strictHandler) GetAircraftType(ctx *echo.Context, id openapi_types.UUID) error {
+	var request GetAircraftTypeRequestObject
+
+	request.Id = id
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetAircraftType(ctx.Request().Context(), request.(GetAircraftTypeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAircraftType")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetAircraftTypeResponseObject); ok {
+		return validResponse.VisitGetAircraftTypeResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// UpdateAircraftType operation middleware
+func (sh *strictHandler) UpdateAircraftType(ctx *echo.Context, id openapi_types.UUID) error {
+	var request UpdateAircraftTypeRequestObject
+
+	request.Id = id
+
+	var body UpdateAircraftTypeJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.UpdateAircraftType(ctx.Request().Context(), request.(UpdateAircraftTypeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAircraftType")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(UpdateAircraftTypeResponseObject); ok {
+		return validResponse.VisitUpdateAircraftTypeResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// ConfirmAircraftTypeRevision operation middleware
+func (sh *strictHandler) ConfirmAircraftTypeRevision(ctx *echo.Context, id openapi_types.UUID, rev int) error {
+	var request ConfirmAircraftTypeRevisionRequestObject
+
+	request.Id = id
+	request.Rev = rev
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.ConfirmAircraftTypeRevision(ctx.Request().Context(), request.(ConfirmAircraftTypeRevisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmAircraftTypeRevision")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(ConfirmAircraftTypeRevisionResponseObject); ok {
+		return validResponse.VisitConfirmAircraftTypeRevisionResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// AuthCallback operation middleware
+func (sh *strictHandler) AuthCallback(ctx *echo.Context, params AuthCallbackParams) error {
+	var request AuthCallbackRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.AuthCallback(ctx.Request().Context(), request.(AuthCallbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AuthCallback")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(AuthCallbackResponseObject); ok {
+		return validResponse.VisitAuthCallbackResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// AuthLogin operation middleware
+func (sh *strictHandler) AuthLogin(ctx *echo.Context, params AuthLoginParams) error {
+	var request AuthLoginRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.AuthLogin(ctx.Request().Context(), request.(AuthLoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AuthLogin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(AuthLoginResponseObject); ok {
+		return validResponse.VisitAuthLoginResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// AuthLogout operation middleware
+func (sh *strictHandler) AuthLogout(ctx *echo.Context) error {
+	var request AuthLogoutRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.AuthLogout(ctx.Request().Context(), request.(AuthLogoutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AuthLogout")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(AuthLogoutResponseObject); ok {
+		return validResponse.VisitAuthLogoutResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
 }
 
 // GetHealth operation middleware
@@ -191,6 +4195,330 @@ func (sh *strictHandler) GetHealth(ctx *echo.Context) error {
 		return err
 	} else if validResponse, ok := response.(GetHealthResponseObject); ok {
 		return validResponse.VisitGetHealthResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// CreateImport operation middleware
+func (sh *strictHandler) CreateImport(ctx *echo.Context) error {
+	var request CreateImportRequestObject
+
+	var body CreateImportJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.CreateImport(ctx.Request().Context(), request.(CreateImportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateImport")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(CreateImportResponseObject); ok {
+		return validResponse.VisitCreateImportResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetMe operation middleware
+func (sh *strictHandler) GetMe(ctx *echo.Context) error {
+	var request GetMeRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetMe(ctx.Request().Context(), request.(GetMeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMe")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetMeResponseObject); ok {
+		return validResponse.VisitGetMeResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetPersonalMinima operation middleware
+func (sh *strictHandler) GetPersonalMinima(ctx *echo.Context) error {
+	var request GetPersonalMinimaRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetPersonalMinima(ctx.Request().Context(), request.(GetPersonalMinimaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPersonalMinima")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetPersonalMinimaResponseObject); ok {
+		return validResponse.VisitGetPersonalMinimaResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// PutPersonalMinima operation middleware
+func (sh *strictHandler) PutPersonalMinima(ctx *echo.Context) error {
+	var request PutPersonalMinimaRequestObject
+
+	var body PutPersonalMinimaJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.PutPersonalMinima(ctx.Request().Context(), request.(PutPersonalMinimaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutPersonalMinima")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(PutPersonalMinimaResponseObject); ok {
+		return validResponse.VisitPutPersonalMinimaResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetPilotProfile operation middleware
+func (sh *strictHandler) GetPilotProfile(ctx *echo.Context) error {
+	var request GetPilotProfileRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetPilotProfile(ctx.Request().Context(), request.(GetPilotProfileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPilotProfile")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetPilotProfileResponseObject); ok {
+		return validResponse.VisitGetPilotProfileResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// PutPilotProfile operation middleware
+func (sh *strictHandler) PutPilotProfile(ctx *echo.Context) error {
+	var request PutPilotProfileRequestObject
+
+	var body PutPilotProfileJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.PutPilotProfile(ctx.Request().Context(), request.(PutPilotProfileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutPilotProfile")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(PutPilotProfileResponseObject); ok {
+		return validResponse.VisitPutPilotProfileResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetSettings operation middleware
+func (sh *strictHandler) GetSettings(ctx *echo.Context) error {
+	var request GetSettingsRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetSettings(ctx.Request().Context(), request.(GetSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSettings")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetSettingsResponseObject); ok {
+		return validResponse.VisitGetSettingsResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// PatchSettings operation middleware
+func (sh *strictHandler) PatchSettings(ctx *echo.Context) error {
+	var request PatchSettingsRequestObject
+
+	var body PatchSettingsJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.PatchSettings(ctx.Request().Context(), request.(PatchSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PatchSettings")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(PatchSettingsResponseObject); ok {
+		return validResponse.VisitPatchSettingsResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// ListStationPins operation middleware
+func (sh *strictHandler) ListStationPins(ctx *echo.Context, params ListStationPinsParams) error {
+	var request ListStationPinsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.ListStationPins(ctx.Request().Context(), request.(ListStationPinsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListStationPins")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(ListStationPinsResponseObject); ok {
+		return validResponse.VisitListStationPinsResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetSystemStatus operation middleware
+func (sh *strictHandler) GetSystemStatus(ctx *echo.Context) error {
+	var request GetSystemStatusRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetSystemStatus(ctx.Request().Context(), request.(GetSystemStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSystemStatus")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetSystemStatusResponseObject); ok {
+		return validResponse.VisitGetSystemStatusResponse(ctx.Response())
 	} else if response != nil {
 		return fmt.Errorf("unexpected response type: %T", response)
 	}

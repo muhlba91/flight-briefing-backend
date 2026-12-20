@@ -13,11 +13,44 @@ import (
 
 var errGatherMetrics = errors.New("failed to gather metrics")
 
-// errorHandler answers with the status text only, so that no internal detail reaches the client.
-// The error itself is logged by the request logger.
+type validationBindError struct {
+	messages []api.PlausibilityMessage
+	cause    error
+}
+
+func (e *validationBindError) Error() string {
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return http.StatusText(http.StatusUnprocessableEntity)
+}
+
+func (e *validationBindError) Unwrap() error {
+	return e.cause
+}
+
+func (e *validationBindError) StatusCode() int {
+	return http.StatusUnprocessableEntity
+}
+
+// errorHandler answers with the status text only (or structured validation messages on 422),
+// so that no internal detail reaches the client. The error itself is logged by the request logger.
 func errorHandler(logger *slog.Logger) echo.HTTPErrorHandler {
 	return func(c *echo.Context, err error) {
 		if response, uErr := echo.UnwrapResponse(c.Response()); uErr == nil && response.Committed {
+			return
+		}
+
+		var bindErr *validationBindError
+		if errors.As(err, &bindErr) {
+			wErr := c.JSON(http.StatusUnprocessableEntity, api.ValidationError{
+				Message:  http.StatusText(http.StatusUnprocessableEntity),
+				Messages: bindErr.messages,
+			})
+			if wErr != nil {
+				logger.ErrorContext(c.Request().Context(), "failed to write validation error response",
+					slog.Any(logging.KeyError, wErr))
+			}
 			return
 		}
 

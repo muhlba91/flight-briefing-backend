@@ -177,6 +177,23 @@ url = "https://github.com/rvben/rumdl/releases/download/v0.4.2/rumdl-v0.4.2-aarc
 url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/864681794"
 provenance = "github-attestations"
 
+[[tools.sqlc]]
+version = "1.31.1"
+backend = "aqua:sqlc-dev/sqlc"
+specifiers = ["1.31.1"]
+
+[tools.sqlc."platforms.linux-arm64"]
+checksum = "sha256:b7cae247740d0c51a1e657479e5b2d21e6fef428f596682a01bc55bf4ab8a23d"
+url = "https://downloads.sqlc.dev/sqlc_1.31.1_linux_arm64.tar.gz"
+
+[tools.sqlc."platforms.linux-x64"]
+checksum = "sha256:497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354"
+url = "https://downloads.sqlc.dev/sqlc_1.31.1_linux_amd64.tar.gz"
+
+[tools.sqlc."platforms.macos-arm64"]
+checksum = "blake3:a4b73d5389eecc7a03e8c821f04ecb25d7481c022f73e12bffa8d79da8e56e83"
+url = "https://downloads.sqlc.dev/sqlc_1.31.1_darwin_arm64.tar.gz"
+
 [[tools.trivy]]
 version = "0.77.0"
 backend = "aqua:aquasecurity/trivy"

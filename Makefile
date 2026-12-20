@@ -3,15 +3,18 @@ RUMDL        ?= rumdl
 GITLEAKS     ?= gitleaks
 GOLANGCILINT ?= golangci-lint
 HADOLINT     ?= hadolint
+SQLC         ?= sqlc
 TRIVY        ?= trivy
 
-ARTIFACT_NAME   := flight-briefing-backend
-TESTPARALLELISM := 8
-GENERATED       := internal/api/api.gen.go
-OAPI_CODEGEN    := go tool oapi-codegen -config api/oapi-codegen.yaml
-VERSION         ?= local
-GITSHA          ?= $(shell git rev-parse --short HEAD)
-SBOM            ?= bin/sbom.cdx.json
+ARTIFACT_NAME     := flight-briefing-backend
+TESTPARALLELISM   := 8
+GENERATED         := internal/api/api.gen.go
+OAPI_CODEGEN      := go tool oapi-codegen -config api/oapi-codegen.yaml
+VERSION           ?= local
+GITSHA            ?= $(shell git rev-parse --short HEAD)
+SBOM              ?= bin/sbom.cdx.json
+DB_TEST_OWNER_URL ?= postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing_test?sslmode=disable
+DB_TEST_APP_URL   ?= postgres://flight_briefing_app@127.0.0.1:5432/flight_briefing_test?sslmode=disable
 
 .PHONY: help check lint lint-go lint-markdown lint-actions lint-containerfile fix secrets test vulncheck scan license-gate build clean run generate generate-check
 
@@ -43,8 +46,8 @@ fix: ## format the Go code
 secrets: ## run gitleaks over the working tree
 	$(GITLEAKS) detect --no-git --source . --redact
 
-test: ## run the unit tests
-	CGO_ENABLED=1 go test -race -v -tags=all -parallel $(TESTPARALLELISM) -timeout 2h -covermode atomic -coverprofile=covprofile ./...
+test: ## run the unit and database tests
+	DB_OWNER_URL=$(DB_TEST_OWNER_URL) DB_APP_URL=$(DB_TEST_APP_URL) CGO_ENABLED=1 go test -race -v -p 1 -tags=all -parallel $(TESTPARALLELISM) -timeout 2h -covermode atomic -coverprofile=covprofile ./...
 
 vulncheck: ## run govulncheck
 	go tool govulncheck ./...
@@ -73,8 +76,10 @@ clean: ## remove the build and test output
 run: ## serve the API and the internal port
 	go run ./cmd/$(ARTIFACT_NAME) serve
 
-generate: ## generate the server code from api/openapi.yaml
+generate: ## generate the server and database code
 	$(OAPI_CODEGEN) -o $(GENERATED) api/openapi.yaml
+	$(SQLC) generate
 
 generate-check: ## fail if the generated code is not current
 	$(OAPI_CODEGEN) api/openapi.yaml | diff -u $(GENERATED) -
+	$(SQLC) diff

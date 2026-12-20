@@ -13,7 +13,7 @@ The backend is one Go binary for the API and data loading. [Echo](https://echo.l
 ## Alternatives
 
 - **Python:** has more ready-made libraries for weather and geodata, but a second runtime next to Go would duplicate the data model.
-- **chi:** plain `net/http` and no dependencies, but middleware for logging and rate limits comes from separate modules, and it has no central error handler. It was the close second.
+- **chi:** plain `net/http` and no dependencies, and its logging middleware is part of chi, but rate limiting comes from a separate module and it has no central error handler. It was the close second.
 - **`net/http` `ServeMux`:** has no route groups or middleware chain.
 - **Gin:** has more dependencies and its own handler types.
 - **Fiber:** is not based on `net/http`.

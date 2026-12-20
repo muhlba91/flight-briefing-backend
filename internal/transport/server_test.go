@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/api"
+	"github.com/muhlba91/flight-briefing-backend/internal/auth"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/transport"
 )
@@ -30,13 +31,19 @@ const (
 
 var errSecret = errors.New(secret)
 
-type failingHandler struct{}
+type failingHandler struct {
+	api.Handler
+}
 
 func (failingHandler) GetHealth(context.Context, api.GetHealthRequestObject) (api.GetHealthResponseObject, error) {
 	return nil, errSecret
 }
 
-type requestIDHandler struct{ got *string }
+type requestIDHandler struct {
+	api.Handler
+
+	got *string
+}
 
 func (h requestIDHandler) GetHealth(
 	ctx context.Context,
@@ -392,4 +399,431 @@ func TestServers_Serve_Drain(t *testing.T) {
 	require.NoError(t, <-response)
 	assert.Equal(t, http.StatusOK, status)
 	require.NoError(t, wait(t, done))
+}
+
+func TestNew_InternalStatus(t *testing.T) {
+	t.Parallel()
+
+	t.Run("default missing seed status", func(t *testing.T) {
+		t.Parallel()
+
+		servers := transport.New(logging.New(io.Discard), api.Handler{})
+		w := request(servers.Internal, http.MethodGet, "/status", nil)
+		assert.Equal(t, http.StatusOK, w.Code)
+		var body api.SystemStatusResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		assert.Equal(t, "seed", body.Seed.Source)
+		assert.Equal(t, api.SourceHealthStatusMissing, body.Seed.Status)
+		assert.True(t, body.Seed.Expired)
+	})
+
+	t.Run("custom status callback ok", func(t *testing.T) {
+		t.Parallel()
+
+		edition := "261225-dev"
+		servers := transport.New(
+			logging.New(io.Discard),
+			api.Handler{},
+			transport.WithStatusFunc(func(context.Context) (api.SystemStatusResponse, error) {
+				return api.SystemStatusResponse{
+					Seed: api.SourceStatus{
+						Source:  "seed",
+						Enabled: true,
+						Mode:    api.Manual,
+						Status:  api.SourceHealthStatusOk,
+						Edition: &edition,
+						Expired: false,
+					},
+				}, nil
+			}),
+		)
+		w := request(servers.Internal, http.MethodGet, "/status", nil)
+		assert.Equal(t, http.StatusOK, w.Code)
+		var body api.SystemStatusResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		assert.Equal(t, api.SourceHealthStatusOk, body.Seed.Status)
+		require.NotNil(t, body.Seed.Edition)
+		assert.Equal(t, "261225-dev", *body.Seed.Edition)
+	})
+
+	t.Run("status callback error returns 503 without leaking details", func(t *testing.T) {
+		t.Parallel()
+
+		var logs bytes.Buffer
+		servers := transport.New(
+			logging.New(&logs),
+			api.Handler{},
+			transport.WithStatusFunc(func(context.Context) (api.SystemStatusResponse, error) {
+				return api.SystemStatusResponse{}, errSecret
+			}),
+		)
+		w := request(servers.Internal, http.MethodGet, "/status", nil)
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+		assert.JSONEq(t, `{"message":"Service Unavailable"}`, w.Body.String())
+		assert.NotContains(t, w.Body.String(), secret)
+		assert.Contains(t, logs.String(), secret)
+	})
+}
+
+func TestNew_WithAuthAndMetrics(t *testing.T) {
+	t.Parallel()
+
+	registry := prometheus.NewRegistry()
+	authSvc := auth.NewService(
+		auth.Config{AuthRateLimit: 10},
+		auth.NewPGStore(nil),
+		logging.New(io.Discard),
+		registry,
+	)
+	servers := transport.New(
+		logging.New(io.Discard),
+		api.Handler{},
+		transport.WithAuth(authSvc),
+		transport.WithRegistry(registry),
+	)
+
+	// /api/health stays public
+	healthResp := request(servers.API, http.MethodGet, "/api/health", nil)
+	assert.Equal(t, http.StatusOK, healthResp.Code)
+
+	// /api/me requires session cookie and sets Cache-Control: no-store
+	meResp := request(servers.API, http.MethodGet, "/api/me", nil)
+	assert.Equal(t, http.StatusUnauthorized, meResp.Code)
+	assert.Equal(t, "no-store", meResp.Header().Get("Cache-Control"))
+
+	// /metrics exposes both HTTP and auth metrics
+	metricsBody := request(servers.Internal, http.MethodGet, "/metrics", nil).Body.String()
+	assert.Contains(t, metricsBody, `auth_session_rejections_total{reason="missing"} 1`)
+}
+
+func TestNew_AuthLogoutRateLimitedBeforeAuthAndNoStore(t *testing.T) {
+	t.Parallel()
+
+	registry := prometheus.NewRegistry()
+	authSvc := auth.NewService(
+		auth.Config{AuthRateLimit: 2},
+		auth.NewPGStore(nil),
+		logging.New(io.Discard),
+		registry,
+	)
+	servers := transport.New(
+		logging.New(io.Discard),
+		api.Handler{},
+		transport.WithAuth(authSvc),
+		transport.WithRegistry(registry),
+	)
+
+	// first two unauthenticated requests reach auth middleware (401) and still receive Cache-Control: no-store
+	for range 2 {
+		w := request(servers.API, http.MethodPost, "/api/auth/logout", nil)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	}
+
+	// third request hits rate limiter before touching auth/session store and receives 429 with Cache-Control: no-store
+	limited := request(servers.API, http.MethodPost, "/api/auth/logout", nil)
+	assert.Equal(t, http.StatusTooManyRequests, limited.Code)
+	assert.Equal(t, "no-store", limited.Header().Get("Cache-Control"))
+	assert.NotEmpty(t, limited.Header().Get("Retry-After"))
+}
+
+func TestNew_SecurityHeaders(t *testing.T) {
+	t.Parallel()
+
+	authSvc := auth.NewService(
+		auth.Config{AuthRateLimit: 10},
+		auth.NewPGStore(nil),
+		logging.New(io.Discard),
+		prometheus.NewRegistry(),
+	)
+	servers := transport.New(
+		logging.New(io.Discard),
+		api.Handler{},
+		transport.WithAuth(authSvc),
+	)
+
+	for _, path := range []string{"/api/health", "/api/auth/login"} {
+		w := request(servers.API, http.MethodGet, path, nil)
+		assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"), path)
+		assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"), path)
+		assert.Equal(t, "no-referrer", w.Header().Get("Referrer-Policy"), path)
+		assert.Equal(t, "default-src 'none'; frame-ancestors 'none'", w.Header().Get("Content-Security-Policy"), path)
+	}
+}
+
+func TestNew_DefaultDenyRouteCoverage(t *testing.T) {
+	t.Parallel()
+
+	authSvc := auth.NewService(
+		auth.Config{AuthRateLimit: 100},
+		auth.NewPGStore(nil),
+		logging.New(io.Discard),
+		prometheus.NewRegistry(),
+	)
+	servers := transport.New(
+		logging.New(io.Discard),
+		api.Handler{},
+		transport.WithAuth(authSvc),
+	)
+
+	publicRoutes := map[string]bool{
+		"GET /api/health":        true,
+		"GET /api/auth/login":    true,
+		"GET /api/auth/callback": true,
+	}
+
+	routes := servers.API.Router().Routes()
+	checked := 0
+	for _, rt := range routes {
+		if !strings.HasPrefix(rt.Path, "/api/") {
+			continue
+		}
+		key := rt.Method + " " + rt.Path
+		if publicRoutes[key] {
+			continue
+		}
+		checked++
+		concretePath := strings.NewReplacer(
+			":id", "0194b8c0-0000-7000-8000-000000000001",
+			":rev", "1",
+			":icao", "LZZ1",
+		).Replace(rt.Path)
+		w := request(servers.API, rt.Method, concretePath, nil)
+		assert.Equal(t, http.StatusUnauthorized, w.Code, "route %s must fail closed with 401", key)
+	}
+	assert.GreaterOrEqual(t, checked, 20, "expected at least 20 protected /api/* routes")
+
+	// non-/api/ routes added on the API listener also fail closed
+	servers.API.GET("/extra", func(c *echo.Context) error {
+		return c.NoContent(http.StatusOK)
+	})
+	extraResp := request(servers.API, http.MethodGet, "/extra", nil)
+	assert.Equal(t, http.StatusUnauthorized, extraResp.Code)
+}
+
+func TestNew_StrictJSONValidationAndImportBodyLimit(t *testing.T) {
+	t.Parallel()
+
+	servers := transport.New(logging.New(io.Discard), api.Handler{})
+
+	t.Run("PUT /api/profiles/minima missing temp_dewpoint_spread_green_min_c returns 422", func(t *testing.T) {
+		t.Parallel()
+
+		body := `{
+			"base_rev_no": 1,
+			"personal_minima": {
+				"ceiling_aal_green_min_ft": 2500,
+				"visibility_green_min_km": 8,
+				"crosswind_green_max_kt": 10,
+				"tailwind_green_max_kt": 5,
+				"surface_wind_green_max_kt": 15,
+				"gust_spread_green_max_kt": 10
+			},
+			"fuel_margins": {"contingency_pct": 5, "extra_margin_min": 0, "final_reserve_min": 30}
+		}`
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/profiles/minima",
+			strings.NewReader(body))
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "temp_dewpoint_spread_green_min_c")
+	})
+
+	t.Run("PUT /api/profiles/minima unknown key returns 422", func(t *testing.T) {
+		t.Parallel()
+
+		body := `{
+			"base_rev_no": 1,
+			"extra_key": 123,
+			"personal_minima": {
+				"ceiling_aal_green_min_ft": 2500,
+				"visibility_green_min_km": 8,
+				"crosswind_green_max_kt": 10,
+				"tailwind_green_max_kt": 5,
+				"surface_wind_green_max_kt": 15,
+				"gust_spread_green_max_kt": 10,
+				"temp_dewpoint_spread_green_min_c": 3
+			},
+			"fuel_margins": {"contingency_pct": 5, "extra_margin_min": 0, "final_reserve_min": 30}
+		}`
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/profiles/minima",
+			strings.NewReader(body))
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "unknown_field")
+	})
+
+	t.Run("POST /api/aircraft/types with only crosswind 99 returns 422", func(t *testing.T) {
+		t.Parallel()
+
+		body := `{"code":"TST","name":"Test","data":{"limitations":{"max_demonstrated_crosswind_kt":99}}}`
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/aircraft/types",
+			strings.NewReader(body))
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "missing_required_field")
+	})
+
+	t.Run("POST /api/aircraft/types with flat root alias returns 422", func(t *testing.T) {
+		t.Parallel()
+
+		body := `{"code":"TST","name":"Test","data":{"max_demo_crosswind_kt":15,"mtow_kg":1150}}`
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/aircraft/types",
+			strings.NewReader(body))
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "unknown_field")
+	})
+
+	t.Run("POST /api/aircraft/registrations with active string false returns 422", func(t *testing.T) {
+		t.Parallel()
+
+		body := `{"registration":"OE-TST","type_id":"0194b8c0-0000-7000-8000-000000000001","active":"false","data":{"weight_and_balance":{"empty_mass_kg":700,"empty_arm_m":2.1}}}`
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/aircraft/registrations",
+			strings.NewReader(body))
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+		assert.Contains(t, w.Body.String(), "invalid_field_type")
+	})
+
+	t.Run("PATCH /api/settings top-level null or array returns 400", func(t *testing.T) {
+		t.Parallel()
+
+		for _, payload := range []string{"null", "  null\n", "[]"} {
+			r := httptest.NewRequestWithContext(context.Background(), http.MethodPatch, "/api/settings",
+				strings.NewReader(payload))
+			r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			w := httptest.NewRecorder()
+			servers.API.ServeHTTP(w, r)
+			assert.Equal(t, http.StatusBadRequest, w.Code, "payload %q", payload)
+			assert.JSONEq(t, `{"message":"Bad Request"}`, w.Body.String(), "payload %q", payload)
+		}
+	})
+
+	t.Run("POST /api/imports allows 1.5 MiB JSON body and rejects > 2 MiB with 413", func(t *testing.T) {
+		t.Parallel()
+
+		within := `{"kind":"pilot","document":"` + strings.Repeat("a", 1500<<10) + `"}`
+		r1 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/imports",
+			strings.NewReader(within))
+		r1.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w1 := httptest.NewRecorder()
+		servers.API.ServeHTTP(w1, r1)
+		// without auth wrapper, handler itself checks session and returns 401 (proving body limit allowed it through)
+		assert.Equal(t, http.StatusUnauthorized, w1.Code)
+
+		tooBig := `{"kind":"pilot","document":"` + strings.Repeat("a", 2100<<10) + `"}`
+		r2 := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/imports",
+			strings.NewReader(tooBig))
+		r2.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w2 := httptest.NewRecorder()
+		servers.API.ServeHTTP(w2, r2)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, w2.Code)
+	})
+}
+
+func TestNew_UnsupportedMediaType(t *testing.T) {
+	t.Parallel()
+
+	servers := transport.New(logging.New(io.Discard), api.Handler{})
+
+	t.Run("PUT /api/profiles/minima with application/xml returns 415", func(t *testing.T) {
+		t.Parallel()
+
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/profiles/minima",
+			strings.NewReader("<minima/>"))
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationXML)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnsupportedMediaType, w.Code)
+		assert.JSONEq(t, `{"message":"Unsupported Media Type"}`, w.Body.String())
+	})
+
+	t.Run("POST /api/imports with application/xml returns 415", func(t *testing.T) {
+		t.Parallel()
+
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/imports",
+			strings.NewReader("<import/>"))
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationXML)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnsupportedMediaType, w.Code)
+		assert.JSONEq(t, `{"message":"Unsupported Media Type"}`, w.Body.String())
+	})
+
+	t.Run("POST /api/imports with non-empty body and missing Content-Type returns 415", func(t *testing.T) {
+		t.Parallel()
+
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/imports",
+			strings.NewReader(`{"kind":"pilot","document":"x"}`))
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnsupportedMediaType, w.Code)
+		assert.JSONEq(t, `{"message":"Unsupported Media Type"}`, w.Body.String())
+	})
+
+	t.Run("POST /api/imports with application/json; charset=utf-8 passes content-type check", func(t *testing.T) {
+		t.Parallel()
+
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/imports",
+			strings.NewReader(`{"kind":"pilot","document":"format_version: 1\nkind: pilot\n"}`))
+		r.Header.Set(echo.HeaderContentType, "application/json; charset=utf-8")
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		// without auth wrapper, handler runs and returns 401 (proving middleware accepted the media type)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("bodyless POST without Content-Type passes content-type check", func(t *testing.T) {
+		t.Parallel()
+
+		r := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/api/aircraft/types/0194b8c0-0000-7000-8000-000000000001/revisions/1/confirm",
+			nil,
+		)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		// handler runs and returns 401 (not 415)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+}
+
+func TestNew_IPExtractorTrustsPrivateProxyOnly(t *testing.T) {
+	t.Parallel()
+
+	servers := transport.New(logging.New(io.Discard), api.Handler{})
+	var gotIP string
+	servers.API.GET("/ip", func(c *echo.Context) error {
+		gotIP = c.RealIP()
+		return c.NoContent(http.StatusOK)
+	})
+
+	// untrusted public peer IP: X-Forwarded-For is ignored
+	rPublic := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ip", nil)
+	rPublic.RemoteAddr = "198.51.100.20:54321"
+	rPublic.Header.Set("X-Forwarded-For", "203.0.113.7")
+	wPublic := httptest.NewRecorder()
+	servers.API.ServeHTTP(wPublic, rPublic)
+	assert.Equal(t, http.StatusOK, wPublic.Code)
+	assert.Equal(t, "198.51.100.20", gotIP)
+
+	// private-network proxy peer: X-Forwarded-For client IP is honored
+	rPrivate := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ip", nil)
+	rPrivate.RemoteAddr = "10.42.0.5:54321"
+	rPrivate.Header.Set("X-Forwarded-For", "203.0.113.7")
+	wPrivate := httptest.NewRecorder()
+	servers.API.ServeHTTP(wPrivate, rPrivate)
+	assert.Equal(t, http.StatusOK, wPrivate.Code)
+	assert.Equal(t, "203.0.113.7", gotIP)
 }

@@ -1,0 +1,276 @@
+---
+# synthetic development and test reference seed fixture
+# all aerodromes, runways, weather stations and pins are invented for local development and tests
+
+source: seed
+origin: seed
+airac_edition: "261225-dev"
+edition_valid_from: "2026-12-25"
+edition_valid_to: "2027-01-20"
+
+aerodromes:
+  - icao: LZZ1
+    name: Alpha Airfield
+    country: ZZ
+    ad_category: SRY
+    lat: 46.500000
+    lon: 10.500000
+    elevation_ft: 820
+    mag_var_deg: 4.0
+    mag_var_year: 2025
+    primary_freq_mhz: "122.105"
+    primary_ats_callsign: ALPHA RADIO
+    ats_remarks: Synthetic uncontrolled airfield with parallel glider strip
+    chart_ref: LZZ1 SYNTHETIC CHART 1-1
+    fuel_grades:
+      - AVGAS 100LL
+      - JET A1
+    own_metar: true
+    own_taf: true
+  - icao: LZZ2
+    name: Bravo Regional
+    country: ZZ
+    ad_category: PRI
+    lat: 46.800000
+    lon: 11.200000
+    elevation_ft: 640
+    mag_var_deg: 4.0
+    mag_var_year: 2025
+    primary_freq_mhz: "118.405"
+    primary_ats_callsign: BRAVO TOWER
+    ats_remarks: Synthetic controlled regional aerodrome
+    chart_ref: LZZ2 SYNTHETIC CHART 1-1
+    fuel_grades:
+      - JET A1
+    own_metar: true
+    own_taf: true
+  - icao: LZZ3
+    name: Charlie Grass
+    country: ZZ
+    ad_category: SRY
+    lat: 46.200000
+    lon: 10.900000
+    elevation_ft: 1150
+    mag_var_deg: 4.0
+    mag_var_year: 2025
+    primary_freq_mhz: "123.505"
+    primary_ats_callsign: CHARLIE INFO
+    ats_remarks: Synthetic uncontrolled grass strip
+    chart_ref: LZZ3 SYNTHETIC CHART 1-1
+    fuel_grades:
+      - AVGAS 100LL
+    own_metar: false
+    own_taf: false
+
+runways:
+  - aerodrome_icao: LZZ1
+    designator: "09"
+    status: open
+    usage: normal
+    true_heading: 94.0
+    heading_source: published
+    length_m: 950
+    width_m: 23
+    surface: Asphalt
+    displaced_threshold_m: 50
+    threshold_elevation_ft: 815
+    has_declared_distances: true
+    declared_distances_m:
+      tora: 950
+      toda: 1010
+      asda: 950
+      lda: 900
+    remarks: Synthetic paved runway
+  - aerodrome_icao: LZZ1
+    designator: "27"
+    status: open
+    usage: normal
+    true_heading: 274.0
+    heading_source: published
+    length_m: 950
+    width_m: 23
+    surface: Asphalt
+    displaced_threshold_m: null
+    threshold_elevation_ft: 820
+    has_declared_distances: true
+    declared_distances_m:
+      tora: 950
+      toda: 1000
+      asda: 950
+      lda: 950
+    remarks: Synthetic paved runway
+  - aerodrome_icao: LZZ1
+    designator: "09"
+    status: open
+    usage: glider_only
+    true_heading: null
+    heading_source: null
+    length_m: 700
+    width_m: 30
+    surface: Grass
+    displaced_threshold_m: null
+    threshold_elevation_ft: null
+    has_declared_distances: false
+    declared_distances_m: null
+    remarks: Synthetic parallel glider strip
+  - aerodrome_icao: LZZ1
+    designator: "27"
+    status: open
+    usage: glider_only
+    true_heading: null
+    heading_source: null
+    length_m: 700
+    width_m: 30
+    surface: Grass
+    displaced_threshold_m: null
+    threshold_elevation_ft: null
+    has_declared_distances: false
+    declared_distances_m: null
+    remarks: Synthetic parallel glider strip
+  - aerodrome_icao: LZZ2
+    designator: "16"
+    status: open
+    usage: normal
+    true_heading: 164.0
+    heading_source: published
+    length_m: 2400
+    width_m: 45
+    surface: Asphalt
+    displaced_threshold_m: null
+    threshold_elevation_ft: 635
+    has_declared_distances: true
+    declared_distances_m:
+      tora: 2400
+      toda: 2500
+      asda: 2400
+      lda: 2400
+    remarks: Synthetic primary runway
+  - aerodrome_icao: LZZ2
+    designator: "34"
+    status: open
+    usage: normal
+    true_heading: 344.0
+    heading_source: chart
+    length_m: 2400
+    width_m: 45
+    surface: Asphalt
+    displaced_threshold_m: 100
+    threshold_elevation_ft: 640
+    has_declared_distances: true
+    declared_distances_m:
+      tora: 2400
+      toda: 2460
+      asda: 2400
+      lda: 2300
+    remarks: Synthetic primary runway with displaced threshold
+  - aerodrome_icao: LZZ3
+    designator: "04"
+    status: open
+    usage: normal
+    true_heading: 44.0
+    heading_source: estimated
+    length_m: 620
+    width_m: 25
+    surface: Grass
+    displaced_threshold_m: null
+    threshold_elevation_ft: null
+    has_declared_distances: false
+    declared_distances_m: null
+    remarks: Synthetic grass strip with estimated heading
+  - aerodrome_icao: LZZ3
+    designator: "22"
+    status: open
+    usage: normal
+    true_heading: 224.0
+    heading_source: estimated
+    length_m: 620
+    width_m: 25
+    surface: Grass
+    displaced_threshold_m: null
+    threshold_elevation_ft: null
+    has_declared_distances: false
+    declared_distances_m: null
+    remarks: Synthetic grass strip with estimated heading
+
+stations:
+  - icao: LZZ1
+    name: Alpha Airfield
+    country: ZZ
+    lat: 46.500000
+    lon: 10.500000
+    elevation_ft: 820
+    reports:
+      - metar
+      - taf
+    hours:
+      metar:
+        winter_utc: "07:00-17:00"
+        interval_min: 60
+    taf_validity_h: 9
+  - icao: LZZ2
+    name: Bravo Regional
+    country: ZZ
+    lat: 46.800000
+    lon: 11.200000
+    elevation_ft: 640
+    reports:
+      - metar
+      - taf
+    hours:
+      metar:
+        winter_utc: H24
+        interval_min: 30
+    taf_validity_h: 24
+  - icao: LZZ8
+    name: North Ridge Weather
+    country: ZZ
+    lat: 46.650000
+    lon: 10.750000
+    elevation_ft: 1280
+    reports:
+      - metar
+    hours:
+      metar:
+        winter_utc: H24
+        interval_min: 30
+    taf_validity_h: null
+  - icao: LZZ9
+    name: South Valley Weather
+    country: ZZ
+    lat: 46.150000
+    lon: 10.850000
+    elevation_ft: 980
+    reports:
+      - metar
+      - taf
+    hours:
+      metar:
+        winter_utc: "06:00-20:00"
+        interval_min: 30
+    taf_validity_h: 9
+
+station_pins:
+  - aerodrome_icao: LZZ1
+    station_icao: LZZ1
+    role: own
+    note: Own METAR and 9h TAF
+  - aerodrome_icao: LZZ1
+    station_icao: LZZ8
+    role: reference
+    note: Nearby ridge reference station
+  - aerodrome_icao: LZZ1
+    station_icao: LZZ2
+    role: taf
+    note: Longer 24h regional TAF
+  - aerodrome_icao: LZZ2
+    station_icao: LZZ2
+    role: own
+    note: Own H24 METAR and 24h TAF
+  - aerodrome_icao: LZZ3
+    station_icao: LZZ9
+    role: reference
+    note: Closest valley reference station
+  - aerodrome_icao: LZZ3
+    station_icao: LZZ2
+    role: taf
+    note: Regional 24h TAF

@@ -1,0 +1,171 @@
+package transport
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+
+	"github.com/labstack/echo/v5"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/api"
+)
+
+const unknownFieldPrefix = "json: unknown field "
+
+type strictJSONSerializer struct {
+	echo.DefaultJSONSerializer
+}
+
+func (s strictJSONSerializer) Deserialize(c *echo.Context, target any) error {
+	raw, err := io.ReadAll(c.Request().Body)
+	if err != nil {
+		return fmt.Errorf("failed to read request body: %w", err)
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return echo.NewHTTPError(http.StatusBadRequest, "empty request body")
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
+		return echo.NewHTTPError(http.StatusBadRequest, "request body must not be null")
+	}
+	if isStructTarget(reflect.TypeOf(target)) && trimmed[0] != '{' {
+		return echo.NewHTTPError(http.StatusBadRequest, "request body must be a JSON object")
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err = dec.Decode(target); err != nil {
+		return classifyJSONDecodeError(err)
+	}
+	if err = dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return echo.NewHTTPError(http.StatusBadRequest, "unexpected trailing json content")
+	}
+
+	if msgs := validateRequiredJSONFields(raw, reflect.TypeOf(target), ""); len(msgs) > 0 {
+		return &validationBindError{messages: msgs}
+	}
+	return nil
+}
+
+func isStructTarget(t reflect.Type) bool {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t != nil && t.Kind() == reflect.Struct
+}
+
+func classifyJSONDecodeError(err error) error {
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		field := typeErr.Field
+		var fieldPtr *string
+		if field != "" {
+			fieldPtr = &field
+		}
+		return &validationBindError{
+			cause: err,
+			messages: []api.PlausibilityMessage{{
+				Severity: api.MessageSeverityError,
+				Code:     "invalid_field_type",
+				Field:    fieldPtr,
+				Message:  "field has an invalid type",
+			}},
+		}
+	}
+	if strings.HasPrefix(err.Error(), unknownFieldPrefix) {
+		field := strings.Trim(strings.TrimPrefix(err.Error(), unknownFieldPrefix), `"`)
+		var fieldPtr *string
+		if field != "" {
+			fieldPtr = &field
+		}
+		return &validationBindError{
+			cause: err,
+			messages: []api.PlausibilityMessage{{
+				Severity: api.MessageSeverityError,
+				Code:     "unknown_field",
+				Field:    fieldPtr,
+				Message:  "unknown field is not allowed",
+			}},
+		}
+	}
+	return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+}
+
+func validateRequiredJSONFields(raw []byte, targetType reflect.Type, prefix string) []api.PlausibilityMessage {
+	for targetType != nil && targetType.Kind() == reflect.Pointer {
+		targetType = targetType.Elem()
+	}
+	if targetType == nil || targetType.Kind() != reflect.Struct {
+		return nil
+	}
+	// skip custom JSON unmarshalers such as time.Time or uuid.UUID
+	if targetType.PkgPath() != "github.com/muhlba91/flight-briefing-backend/internal/api" {
+		return nil
+	}
+
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil
+	}
+
+	msgs := make([]api.PlausibilityMessage, 0)
+	for i := range targetType.NumField() {
+		msgs = append(msgs, validateStructField(obj, targetType.Field(i), prefix)...)
+	}
+	return msgs
+}
+
+func validateStructField(
+	obj map[string]json.RawMessage,
+	sf reflect.StructField,
+	prefix string,
+) []api.PlausibilityMessage {
+	if !sf.IsExported() {
+		return nil
+	}
+	name, omitempty := parseJSONTag(sf.Tag.Get("json"))
+	if name == "" || name == "-" {
+		return nil
+	}
+	fieldPath := name
+	if prefix != "" {
+		fieldPath = prefix + "." + name
+	}
+
+	rawVal, exists := obj[name]
+	isNull := exists && bytes.Equal(bytes.TrimSpace(rawVal), []byte("null"))
+	isRequired := !omitempty && sf.Type.Kind() != reflect.Pointer && sf.Type.Kind() != reflect.Interface
+	if isRequired && (!exists || isNull) {
+		f := fieldPath
+		return []api.PlausibilityMessage{{
+			Severity: api.MessageSeverityError,
+			Code:     "missing_required_field",
+			Field:    &f,
+			Message:  fieldPath + " is required",
+		}}
+	}
+	if exists && !isNull {
+		return validateRequiredJSONFields(rawVal, sf.Type, fieldPath)
+	}
+	return nil
+}
+
+func parseJSONTag(tag string) (string, bool) {
+	if tag == "" {
+		return "", false
+	}
+	parts := strings.Split(tag, ",")
+	name := parts[0]
+	omitempty := false
+	for _, opt := range parts[1:] {
+		if opt == "omitempty" {
+			omitempty = true
+		}
+	}
+	return name, omitempty
+}
