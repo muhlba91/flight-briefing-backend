@@ -43,6 +43,7 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `migrate` | `--database-owner-url` | `DB_OWNER_URL` | none |
 | `seed` | `--database-owner-url` | `DB_OWNER_URL` | none |
 | `seed` | `--file` | `SEED_FILE` | none |
+| `seed` | `--allow-older` | `SEED_ALLOW_OLDER` | `false` |
 | `serve` | `--api-address` | `API_ADDRESS` | `:8080` |
 | `serve` | `--internal-address` | `INTERNAL_ADDRESS` | `:9090` |
 | `serve` | `--database-app-url` | `DB_APP_URL` | none |
@@ -56,12 +57,18 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `serve` | `--session-max-ttl` | `SESSION_MAX_TTL` | `2160h` |
 | `serve` | `--auth-rate-limit` | `AUTH_RATE_LIMIT` | `20` (requests/min per IP) |
 
+### Reference Seed
+
+The container image contains no seed file. In a deployment, mount a seed YAML file and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL` after `migrate`. Pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) only when rolling back to an edition with an earlier `edition_valid_from` date.
+
+`deploy/dev/seed-fixture.yaml` shows the expected seed format. A seed file must provide `source` (`seed`), `origin` (`seed`), `airac_edition`, `edition_valid_from`, `edition_valid_to` and non-empty `aerodromes` (each with `lat`, `lon` and `elevation_ft`), `runways`, `stations` (each with `lat`, `lon` and `elevation_ft`) and `station_pins`. The loader refuses unknown keys, YAML aliases, non-finite or out-of-range numbers, invalid enum values or runway designators, and an edition with an earlier `edition_valid_from` date unless `--allow-older` is set.
+
 ### Containers
 
-`compose.yaml` runs PostgreSQL and Dex by default. The `container` profile builds and runs `migrate` and `backend` against PostgreSQL with all ports bound to loopback as a container smoke test without browser OIDC login (for full login, run the backend on the host against `postgres` and `dex`):
+`compose.yaml` runs PostgreSQL and Dex by default. The `container` profile builds and runs `migrate`, `seed` (with `deploy/dev/seed-fixture.yaml`) and `backend` against PostgreSQL with all ports bound to loopback as a container smoke test without browser OIDC login (for full login, run the backend on the host against `postgres` and `dex`):
 
 ```bash
-# smoke-test PostgreSQL, migrate and the backend container (no browser login)
+# smoke-test PostgreSQL, migrate, seed and the backend container (no browser login)
 podman compose --profile container up --build
 # stop and remove the containers, network and volume
 podman compose --profile container down --volumes

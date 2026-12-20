@@ -40,6 +40,8 @@ type SeedConfig struct {
 	DatabaseOwnerURL string `env:"DB_OWNER_URL" help:"PostgreSQL owner URL for loading reference seeds."`
 	// File is the path to the reference seed YAML file.
 	File string `env:"SEED_FILE" help:"Path to the reference seed YAML file."`
+	// AllowOlder permits loading a seed whose valid-from date is older than the current edition.
+	AllowOlder bool `default:"false" env:"SEED_ALLOW_OLDER" help:"Allow loading a seed whose valid-from date is older than the current edition."`
 }
 
 // Config is the configuration of the serve command.

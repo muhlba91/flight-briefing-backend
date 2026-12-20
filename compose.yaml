@@ -31,7 +31,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # the container profile smoke-tests PostgreSQL, migrate and serve without browser OIDC login;
+  # the container profile smoke-tests PostgreSQL, migrate, seed and serve without browser OIDC login;
   # for full local login run the backend on the host against postgres and dex
   migrate:
     profiles:
@@ -45,6 +45,22 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    restart: "no"
+
+  seed:
+    profiles:
+      - container
+    build:
+      context: .
+      dockerfile: Containerfile
+    command: ["seed", "--file", "/seed-fixture.yaml"]
+    environment:
+      DB_OWNER_URL: postgres://flight_briefing_owner@postgres:5432/flight_briefing?sslmode=disable
+    volumes:
+      - ./deploy/dev/seed-fixture.yaml:/seed-fixture.yaml:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: "no"
 
   backend:
@@ -65,6 +81,8 @@ services:
       postgres:
         condition: service_healthy
       migrate:
+        condition: service_completed_successfully
+      seed:
         condition: service_completed_successfully
 
 volumes:
