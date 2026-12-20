@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -51,6 +52,12 @@ const (
 	headingSourceEstimated = "estimated"
 )
 
+// SeedOptions configures optional behavior when loading a reference seed.
+type SeedOptions struct {
+	// AllowOlder permits loading a seed whose valid-from date is earlier than the current edition.
+	AllowOlder bool
+}
+
 // SeedSummary describes the result of loading a reference seed document.
 type SeedSummary struct {
 	// Edition is the AIRAC edition identifier of the loaded seed.
@@ -72,9 +79,14 @@ type SeedSummary struct {
 type seedDocument struct {
 	Source           string           `yaml:"source"`
 	Origin           string           `yaml:"origin"`
+	Status           any              `yaml:"status"`
+	VerifiedByOwner  any              `yaml:"verified_by_owner"`
 	AiracEdition     string           `yaml:"airac_edition"`
 	EditionValidFrom string           `yaml:"edition_valid_from"`
 	EditionValidTo   string           `yaml:"edition_valid_to"`
+	EditionNote      any              `yaml:"edition_note"`
+	GeneratedAt      any              `yaml:"generated_at"`
+	Sources          any              `yaml:"sources"`
 	Aerodromes       []seedAerodrome  `yaml:"aerodromes"`
 	Runways          []seedRunway     `yaml:"runways"`
 	Stations         []seedStation    `yaml:"stations"`
@@ -82,22 +94,29 @@ type seedDocument struct {
 }
 
 type seedAerodrome struct {
-	ICAO               string   `yaml:"icao"`
-	Name               string   `yaml:"name"`
-	Country            string   `yaml:"country"`
-	AdCategory         string   `yaml:"ad_category"`
-	Lat                float64  `yaml:"lat"`
-	Lon                float64  `yaml:"lon"`
-	ElevationFt        int      `yaml:"elevation_ft"`
-	MagVarDeg          *float64 `yaml:"mag_var_deg"`
-	MagVarYear         *int     `yaml:"mag_var_year"`
-	PrimaryFreqMHz     *string  `yaml:"primary_freq_mhz"`
-	PrimaryATSCallsign *string  `yaml:"primary_ats_callsign"`
-	ATSRemarks         *string  `yaml:"ats_remarks"`
-	FuelGrades         []string `yaml:"fuel_grades"`
-	ChartRef           *string  `yaml:"chart_ref"`
-	OwnMETAR           bool     `yaml:"own_metar"`
-	OwnTAF             bool     `yaml:"own_taf"`
+	ICAO                  string   `yaml:"icao"`
+	Name                  string   `yaml:"name"`
+	Country               string   `yaml:"country"`
+	AdCategory            string   `yaml:"ad_category"`
+	ARPDMS                any      `yaml:"arp_dms"`
+	Lat                   *float64 `yaml:"lat"`
+	Lon                   *float64 `yaml:"lon"`
+	ElevationFt           *int     `yaml:"elevation_ft"`
+	ElevationM            any      `yaml:"elevation_m"`
+	MagVarDeg             *float64 `yaml:"mag_var_deg"`
+	MagVarYear            *int     `yaml:"mag_var_year"`
+	MagVarAnnualChangeDeg any      `yaml:"mag_var_annual_change_deg"`
+	AD2EffectiveDate      any      `yaml:"ad2_effective_date"`
+	AD2Amdt               any      `yaml:"ad2_amdt"`
+	AiracEdition          any      `yaml:"airac_edition"`
+	PrimaryFreqMHz        *string  `yaml:"primary_freq_mhz"`
+	PrimaryATSCallsign    *string  `yaml:"primary_ats_callsign"`
+	ATSRemarks            *string  `yaml:"ats_remarks"`
+	AD2Pages              any      `yaml:"ad2_pages"`
+	FuelGrades            []string `yaml:"fuel_grades"`
+	ChartRef              *string  `yaml:"chart_ref"`
+	OwnMETAR              bool     `yaml:"own_metar"`
+	OwnTAF                bool     `yaml:"own_taf"`
 }
 
 type seedDeclaredDistances struct {
@@ -108,38 +127,49 @@ type seedDeclaredDistances struct {
 }
 
 type seedRunway struct {
-	AerodromeICAO        string                 `yaml:"aerodrome_icao"`
-	Designator           string                 `yaml:"designator"`
-	Status               string                 `yaml:"status"`
-	Usage                string                 `yaml:"usage"`
-	TrueHeading          *float64               `yaml:"true_heading"`
-	HeadingSource        *string                `yaml:"heading_source"`
-	LengthM              *int                   `yaml:"length_m"`
-	WidthM               *int                   `yaml:"width_m"`
-	Surface              string                 `yaml:"surface"`
-	DisplacedThresholdM  *int                   `yaml:"displaced_threshold_m"`
-	HasDeclaredDistances bool                   `yaml:"has_declared_distances"`
-	DeclaredDistancesM   *seedDeclaredDistances `yaml:"declared_distances_m"`
-	ThresholdElevationFt *int                   `yaml:"threshold_elevation_ft"`
-	Remarks              *string                `yaml:"remarks"`
+	AerodromeICAO         string                 `yaml:"aerodrome_icao"`
+	Designator            string                 `yaml:"designator"`
+	Status                string                 `yaml:"status"`
+	Usage                 string                 `yaml:"usage"`
+	TrueHeading           *float64               `yaml:"true_heading"`
+	HeadingSource         *string                `yaml:"heading_source"`
+	HeadingUncertaintyDeg any                    `yaml:"heading_uncertainty_deg"`
+	ChartMagBrgDeg        any                    `yaml:"chart_mag_brg_deg"`
+	TrueBrgPublished      any                    `yaml:"true_brg_published"`
+	LengthM               *int                   `yaml:"length_m"`
+	WidthM                *int                   `yaml:"width_m"`
+	Surface               string                 `yaml:"surface"`
+	DisplacedThresholdM   *int                   `yaml:"displaced_threshold_m"`
+	HasDeclaredDistances  bool                   `yaml:"has_declared_distances"`
+	DeclaredDistancesM    *seedDeclaredDistances `yaml:"declared_distances_m"`
+	ThresholdElevationFt  *int                   `yaml:"threshold_elevation_ft"`
+	ThresholdElevationM   any                    `yaml:"threshold_elevation_m"`
+	AD212EffectiveDate    any                    `yaml:"ad2_12_effective_date"`
+	Remarks               *string                `yaml:"remarks"`
 }
 
 type seedStation struct {
 	ICAO         string         `yaml:"icao"`
 	Name         string         `yaml:"name"`
 	Country      string         `yaml:"country"`
-	Lat          float64        `yaml:"lat"`
-	Lon          float64        `yaml:"lon"`
-	ElevationFt  int            `yaml:"elevation_ft"`
+	Lat          *float64       `yaml:"lat"`
+	Lon          *float64       `yaml:"lon"`
+	ElevationFt  *int           `yaml:"elevation_ft"`
 	Reports      []string       `yaml:"reports"`
 	Hours        map[string]any `yaml:"hours"`
 	TAFValidityH *int           `yaml:"taf_validity_h"`
+	StatusNotes  any            `yaml:"status_notes"`
 }
 
 type seedStationPin struct {
 	AerodromeICAO string  `yaml:"aerodrome_icao"`
 	StationICAO   string  `yaml:"station_icao"`
 	Role          string  `yaml:"role"`
+	D024Category  any     `yaml:"d024_category"`
+	Proposed      any     `yaml:"proposed"`
+	DistanceNM    any     `yaml:"distance_nm"`
+	BearingDeg    any     `yaml:"bearing_deg"`
+	ElevDiffFt    any     `yaml:"elev_diff_ft"`
 	Note          *string `yaml:"note"`
 }
 
@@ -159,7 +189,8 @@ type seedStationPinKey struct {
 // ctx: The context for reading the file and writing to PostgreSQL.
 // databaseURL: The PostgreSQL owner connection URL.
 // filePath: The filesystem path to the reference seed YAML file.
-func LoadSeedFile(ctx context.Context, databaseURL string, filePath string) (SeedSummary, error) {
+// opts: Optional seed loading behavior.
+func LoadSeedFile(ctx context.Context, databaseURL string, filePath string, opts SeedOptions) (SeedSummary, error) {
 	cleaned := strings.TrimSpace(filePath)
 	if cleaned == "" {
 		return SeedSummary{}, ErrEmptySeedFile
@@ -184,19 +215,20 @@ func LoadSeedFile(ctx context.Context, databaseURL string, filePath string) (See
 	if err = Ping(ctx, pool); err != nil {
 		return SeedSummary{}, err
 	}
-	return loadValidatedSeed(ctx, pool, raw, doc, validFrom, validTo)
+	return loadValidatedSeed(ctx, pool, raw, doc, validFrom, validTo, opts)
 }
 
 // LoadSeedBytes parses, validates and atomically loads a reference seed YAML payload into PostgreSQL.
 // ctx: The context for the database transaction.
 // pool: The PostgreSQL owner connection pool.
 // rawYAML: The UTF-8 encoded reference seed YAML bytes.
-func LoadSeedBytes(ctx context.Context, pool *pgxpool.Pool, rawYAML []byte) (SeedSummary, error) {
+// opts: Optional seed loading behavior.
+func LoadSeedBytes(ctx context.Context, pool *pgxpool.Pool, rawYAML []byte, opts SeedOptions) (SeedSummary, error) {
 	doc, validFrom, validTo, err := parseAndValidateSeed(rawYAML)
 	if err != nil {
 		return SeedSummary{}, err
 	}
-	return loadValidatedSeed(ctx, pool, rawYAML, doc, validFrom, validTo)
+	return loadValidatedSeed(ctx, pool, rawYAML, doc, validFrom, validTo, opts)
 }
 
 func loadValidatedSeed(
@@ -206,6 +238,7 @@ func loadValidatedSeed(
 	doc *seedDocument,
 	validFrom time.Time,
 	validTo time.Time,
+	opts SeedOptions,
 ) (SeedSummary, error) {
 	if pool == nil {
 		return SeedSummary{}, ErrNilPool
@@ -217,6 +250,9 @@ func loadValidatedSeed(
 	err := WithTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
 		if _, lockErr := tx.Exec(txCtx, `SELECT pg_advisory_xact_lock($1)`, seedAdvisoryLockKey); lockErr != nil {
 			return fmt.Errorf("failed to acquire seed advisory lock: %w", lockErr)
+		}
+		if orderErr := checkSeedEditionOrder(txCtx, tx, doc, validFrom, opts); orderErr != nil {
+			return orderErr
 		}
 
 		versionID, txErr := upsertSeedVersion(txCtx, tx, doc, validFrom, validTo, hash)
@@ -236,7 +272,10 @@ func loadValidatedSeed(
 		if txErr = upsertSeedDefaultPins(txCtx, tx, versionID, doc.StationPins); txErr != nil {
 			return txErr
 		}
-		return upsertSeedManifest(txCtx, tx, versionID, doc.AiracEdition, hash)
+		if txErr = upsertSeedManifest(txCtx, tx, versionID, doc.AiracEdition, hash); txErr != nil {
+			return txErr
+		}
+		return backfillDefaultStationPins(txCtx, tx)
 	})
 	if err != nil {
 		return SeedSummary{}, err
@@ -297,7 +336,7 @@ func parseAndValidateSeed(rawYAML []byte) (*seedDocument, time.Time, time.Time, 
 	}
 
 	var doc seedDocument
-	if err = root.Load(&doc, yaml.WithUniqueKeys()); err != nil {
+	if err = root.Load(&doc, yaml.WithUniqueKeys(), yaml.WithKnownFields()); err != nil {
 		return nil, time.Time{}, time.Time{}, fmt.Errorf("%w: failed to decode seed yaml: %w", ErrInvalidSeedData, err)
 	}
 
@@ -373,6 +412,15 @@ func validateSeedDocument(doc *seedDocument) (time.Time, time.Time, error) {
 	}
 	if len(doc.Aerodromes) == 0 {
 		return time.Time{}, time.Time{}, fmt.Errorf("%w: at least one aerodrome is required", ErrInvalidSeedData)
+	}
+	if len(doc.Runways) == 0 {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: at least one runway is required", ErrInvalidSeedData)
+	}
+	if len(doc.Stations) == 0 {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: at least one station is required", ErrInvalidSeedData)
+	}
+	if len(doc.StationPins) == 0 {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: at least one station pin is required", ErrInvalidSeedData)
 	}
 
 	magVars, err := indexSeedAerodromes(doc.Aerodromes)
@@ -462,11 +510,14 @@ func validateSeedAerodrome(ad seedAerodrome) error {
 	if !isValidAdCategory(ad.AdCategory) {
 		return fmt.Errorf("%w: invalid ad_category %q on aerodrome %q", ErrInvalidSeedData, ad.AdCategory, ad.ICAO)
 	}
-	if !isFiniteInRange(ad.Lat, minLatDeg, maxLatDeg) {
-		return fmt.Errorf("%w: invalid lat on aerodrome %q", ErrInvalidSeedData, ad.ICAO)
+	if ad.Lat == nil || !isFiniteInRange(*ad.Lat, minLatDeg, maxLatDeg) {
+		return fmt.Errorf("%w: invalid or missing lat on aerodrome %q", ErrInvalidSeedData, ad.ICAO)
 	}
-	if !isFiniteInRange(ad.Lon, minLonDeg, maxLonDeg) {
-		return fmt.Errorf("%w: invalid lon on aerodrome %q", ErrInvalidSeedData, ad.ICAO)
+	if ad.Lon == nil || !isFiniteInRange(*ad.Lon, minLonDeg, maxLonDeg) {
+		return fmt.Errorf("%w: invalid or missing lon on aerodrome %q", ErrInvalidSeedData, ad.ICAO)
+	}
+	if ad.ElevationFt == nil {
+		return fmt.Errorf("%w: missing elevation_ft on aerodrome %q", ErrInvalidSeedData, ad.ICAO)
 	}
 	if ad.MagVarDeg != nil && !isFiniteInRange(*ad.MagVarDeg, minLonDeg, maxLonDeg) {
 		return fmt.Errorf("%w: invalid mag_var_deg on aerodrome %q", ErrInvalidSeedData, ad.ICAO)
@@ -498,11 +549,14 @@ func validateSeedStation(st seedStation) error {
 	if strings.TrimSpace(st.Country) == "" {
 		return fmt.Errorf("%w: empty country on station %q", ErrInvalidSeedData, st.ICAO)
 	}
-	if !isFiniteInRange(st.Lat, minLatDeg, maxLatDeg) {
-		return fmt.Errorf("%w: invalid lat on station %q", ErrInvalidSeedData, st.ICAO)
+	if st.Lat == nil || !isFiniteInRange(*st.Lat, minLatDeg, maxLatDeg) {
+		return fmt.Errorf("%w: invalid or missing lat on station %q", ErrInvalidSeedData, st.ICAO)
 	}
-	if !isFiniteInRange(st.Lon, minLonDeg, maxLonDeg) {
-		return fmt.Errorf("%w: invalid lon on station %q", ErrInvalidSeedData, st.ICAO)
+	if st.Lon == nil || !isFiniteInRange(*st.Lon, minLonDeg, maxLonDeg) {
+		return fmt.Errorf("%w: invalid or missing lon on station %q", ErrInvalidSeedData, st.ICAO)
+	}
+	if st.ElevationFt == nil {
+		return fmt.Errorf("%w: missing elevation_ft on station %q", ErrInvalidSeedData, st.ICAO)
 	}
 	if st.TAFValidityH != nil && *st.TAFValidityH <= 0 {
 		return fmt.Errorf("%w: invalid taf_validity_h on station %q", ErrInvalidSeedData, st.ICAO)
@@ -940,7 +994,7 @@ func upsertSeedAerodromes(
 			     own_metar = EXCLUDED.own_metar,
 			     own_taf = EXCLUDED.own_taf
 			 RETURNING id`,
-			id, versionID, ad.ICAO, ad.Name, ad.Country, ad.AdCategory, ad.Lat, ad.Lon, ad.ElevationFt,
+			id, versionID, ad.ICAO, ad.Name, ad.Country, ad.AdCategory, *ad.Lat, *ad.Lon, *ad.ElevationFt,
 			ad.MagVarDeg, ad.MagVarYear, ad.PrimaryFreqMHz, ad.PrimaryATSCallsign,
 			ad.ATSRemarks, fuelGrades, ad.ChartRef, ad.OwnMETAR, ad.OwnTAF,
 		).Scan(&storedID)
@@ -1075,7 +1129,7 @@ func upsertSeedStations(ctx context.Context, tx pgx.Tx, versionID uuid.UUID, sta
 			     hours = EXCLUDED.hours,
 			     taf_validity_h = EXCLUDED.taf_validity_h
 			 RETURNING id`,
-			id, versionID, st.ICAO, st.Name, st.Country, st.Lat, st.Lon, st.ElevationFt,
+			id, versionID, st.ICAO, st.Name, st.Country, *st.Lat, *st.Lon, *st.ElevationFt,
 			reports, hoursJSON, st.TAFValidityH,
 		).Scan(&storedID)
 		if err != nil {
@@ -1130,6 +1184,76 @@ func upsertSeedDefaultPins(ctx context.Context, tx pgx.Tx, versionID uuid.UUID, 
 		keptIDs,
 	); err != nil {
 		return fmt.Errorf("failed to prune stale default station pins: %w", err)
+	}
+	return nil
+}
+
+func checkSeedEditionOrder(
+	ctx context.Context,
+	tx pgx.Tx,
+	doc *seedDocument,
+	validFrom time.Time,
+	opts SeedOptions,
+) error {
+	if opts.AllowOlder {
+		return nil
+	}
+	var currentEdition string
+	var currentValidFrom *time.Time
+	err := tx.QueryRow(
+		ctx,
+		`SELECT rv.edition, rv.valid_from
+		 FROM reference.source_manifest m
+		 JOIN reference.reference_version rv ON rv.id = m.current_version_id
+		 WHERE m.source = $1`,
+		seedSource,
+	).Scan(&currentEdition, &currentValidFrom)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to query current seed edition: %w", err)
+	}
+	if currentValidFrom == nil {
+		return nil
+	}
+	currentDate := time.Date(
+		currentValidFrom.Year(),
+		currentValidFrom.Month(),
+		currentValidFrom.Day(),
+		0, 0, 0, 0,
+		time.UTC,
+	)
+	if validFrom.Before(currentDate) {
+		return fmt.Errorf(
+			"%w: incoming %q (%s) is earlier than current %q (%s); pass --allow-older to roll back",
+			ErrOlderSeedEdition,
+			doc.AiracEdition,
+			validFrom.Format(time.DateOnly),
+			currentEdition,
+			currentDate.Format(time.DateOnly),
+		)
+	}
+	return nil
+}
+
+func backfillDefaultStationPins(ctx context.Context, tx pgx.Tx) error {
+	// once pin editing exists, this would restore defaults for a user who deleted all pins; revisit it then
+	_, err := tx.Exec(
+		ctx,
+		`INSERT INTO app.station_pin (id, user_id, aerodrome_icao, station_icao, role, note)
+		 SELECT uuidv7(), u.id, d.aerodrome_icao, d.station_icao, d.role, d.note
+		 FROM app.app_user u
+		 JOIN reference.source_manifest m ON m.source = $1
+		 JOIN reference.default_station_pin d ON d.version_id = m.current_version_id
+		 WHERE NOT EXISTS (
+			SELECT 1 FROM app.station_pin sp WHERE sp.user_id = u.id
+		 )
+		 ON CONFLICT (user_id, aerodrome_icao, station_icao) DO NOTHING`,
+		seedSource,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to backfill default station pins: %w", err)
 	}
 	return nil
 }

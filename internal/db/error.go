@@ -19,6 +19,8 @@ var (
 	ErrSeedYAMLAliasForbidden = errors.New("yaml aliases are forbidden in reference seed")
 	// ErrInvalidSeedData is returned when a reference seed document fails schema or domain validation.
 	ErrInvalidSeedData = errors.New("invalid reference seed data")
+	// ErrOlderSeedEdition is returned when an incoming seed edition is older than the currently active edition.
+	ErrOlderSeedEdition = errors.New("seed edition is older than current edition")
 
 	errMissingAerodromeICAO = errors.New("runway references unknown aerodrome")
 	errSeedYAMLTooComplex   = errors.New("reference seed yaml exceeds nesting depth or node count limits")

@@ -20,6 +20,7 @@ func clearEnv(t *testing.T) {
 		"DB_APP_URL",
 		"DB_OWNER_URL",
 		"SEED_FILE",
+		"SEED_ALLOW_OLDER",
 		"OIDC_ISSUER_URL",
 		"OIDC_CLIENT_ID",
 		"OIDC_CLIENT_SECRET",
@@ -250,6 +251,74 @@ func TestParse_Seed(t *testing.T) {
 				File:             "custom-seed.yaml",
 			},
 		},
+		{
+			name: "allow older flag",
+			args: []string{"seed", "--file", "deploy/dev/seed-fixture.yaml", "--allow-older"},
+			env: map[string]string{
+				"DB_OWNER_URL": ownerURL,
+			},
+			expected: configuration.SeedConfig{
+				DatabaseOwnerURL: ownerURL,
+				File:             "deploy/dev/seed-fixture.yaml",
+				AllowOlder:       true,
+			},
+		},
+		{
+			name: "allow older environment variable",
+			args: []string{"seed"},
+			env: map[string]string{
+				"DB_OWNER_URL":     ownerURL,
+				"SEED_FILE":        "deploy/dev/seed-fixture.yaml",
+				"SEED_ALLOW_OLDER": "true",
+			},
+			expected: configuration.SeedConfig{
+				DatabaseOwnerURL: ownerURL,
+				File:             "deploy/dev/seed-fixture.yaml",
+				AllowOlder:       true,
+			},
+		},
+		{
+			name: "empty and whitespace allow older environment fall back to false",
+			args: []string{"seed"},
+			env: map[string]string{
+				"DB_OWNER_URL":     ownerURL,
+				"SEED_FILE":        "deploy/dev/seed-fixture.yaml",
+				"SEED_ALLOW_OLDER": "",
+			},
+			expected: configuration.SeedConfig{
+				DatabaseOwnerURL: ownerURL,
+				File:             "deploy/dev/seed-fixture.yaml",
+				AllowOlder:       false,
+			},
+		},
+		{
+			name: "whitespace allow older environment falls back to false",
+			args: []string{"seed"},
+			env: map[string]string{
+				"DB_OWNER_URL":     ownerURL,
+				"SEED_FILE":        "deploy/dev/seed-fixture.yaml",
+				"SEED_ALLOW_OLDER": "   ",
+			},
+			expected: configuration.SeedConfig{
+				DatabaseOwnerURL: ownerURL,
+				File:             "deploy/dev/seed-fixture.yaml",
+				AllowOlder:       false,
+			},
+		},
+		{
+			name: "allow older flag takes precedence over empty environment",
+			args: []string{"seed", "--allow-older"},
+			env: map[string]string{
+				"DB_OWNER_URL":     ownerURL,
+				"SEED_FILE":        "deploy/dev/seed-fixture.yaml",
+				"SEED_ALLOW_OLDER": "",
+			},
+			expected: configuration.SeedConfig{
+				DatabaseOwnerURL: ownerURL,
+				File:             "deploy/dev/seed-fixture.yaml",
+				AllowOlder:       true,
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -292,6 +361,16 @@ func TestParse_InvalidEnvRejected(t *testing.T) {
 			assert.Nil(t, got)
 		})
 	}
+
+	t.Run("invalid seed allow older", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("SEED_ALLOW_OLDER", "maybe")
+
+		got, err := configuration.Parse([]string{"seed"})
+
+		require.Error(t, err)
+		assert.Nil(t, got)
+	})
 }
 
 func TestParse_Errors(t *testing.T) {

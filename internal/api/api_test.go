@@ -244,7 +244,12 @@ func openIntegrationPools(t *testing.T) *pgxpool.Pool {
 	`)
 	require.NoError(t, err)
 	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
-	_, err = db.LoadSeedFile(ctx, ownerURL, filepath.Join("..", "..", "deploy", "dev", "seed-fixture.yaml"))
+	_, err = db.LoadSeedFile(
+		ctx,
+		ownerURL,
+		filepath.Join("..", "..", "deploy", "dev", "seed-fixture.yaml"),
+		db.SeedOptions{},
+	)
 	require.NoError(t, err)
 	return appPool
 }

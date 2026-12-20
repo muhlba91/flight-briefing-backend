@@ -81,7 +81,9 @@ func runMigrate(ctx context.Context, logger *slog.Logger, cfg configuration.Migr
 func runSeed(ctx context.Context, logger *slog.Logger, cfg configuration.SeedConfig) error {
 	logger.InfoContext(ctx, "loading reference seed",
 		slog.String(logging.KeyVersion, Version), slog.String(logging.KeyGitsha, Gitsha))
-	summary, err := db.LoadSeedFile(ctx, cfg.DatabaseOwnerURL, cfg.File)
+	summary, err := db.LoadSeedFile(ctx, cfg.DatabaseOwnerURL, cfg.File, db.SeedOptions{
+		AllowOlder: cfg.AllowOlder,
+	})
 	if err != nil {
 		return fmt.Errorf("failed to load reference seed: %w", err)
 	}

@@ -83,7 +83,7 @@ func TestLoadSeedFile_Errors(t *testing.T) {
 	t.Run("empty file path", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := db.LoadSeedFile(context.Background(), "postgres://unused", "   ")
+		_, err := db.LoadSeedFile(context.Background(), "postgres://unused", "   ", db.SeedOptions{})
 		require.ErrorIs(t, err, db.ErrEmptySeedFile)
 	})
 
@@ -91,14 +91,14 @@ func TestLoadSeedFile_Errors(t *testing.T) {
 		t.Parallel()
 
 		missing := filepath.Join(t.TempDir(), "does-not-exist.yaml")
-		_, err := db.LoadSeedFile(context.Background(), "postgres://unused", missing)
+		_, err := db.LoadSeedFile(context.Background(), "postgres://unused", missing, db.SeedOptions{})
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 
 	t.Run("directory passed as file", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := db.LoadSeedFile(context.Background(), "postgres://unused", t.TempDir())
+		_, err := db.LoadSeedFile(context.Background(), "postgres://unused", t.TempDir(), db.SeedOptions{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "directory")
 	})
@@ -108,14 +108,14 @@ func TestLoadSeedFile_Errors(t *testing.T) {
 
 		oversizedPath := filepath.Join(t.TempDir(), "huge-seed.yaml")
 		require.NoError(t, os.WriteFile(oversizedPath, make([]byte, db.MaxSeedBytes+1), 0o600))
-		_, err := db.LoadSeedFile(context.Background(), "postgres://unused", oversizedPath)
+		_, err := db.LoadSeedFile(context.Background(), "postgres://unused", oversizedPath, db.SeedOptions{})
 		require.ErrorIs(t, err, db.ErrSeedTooLarge)
 	})
 
 	t.Run("empty database url with valid seed file", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := db.LoadSeedFile(context.Background(), "", seedFixturePath())
+		_, err := db.LoadSeedFile(context.Background(), "", seedFixturePath(), db.SeedOptions{})
 		require.ErrorIs(t, err, db.ErrEmptyDatabaseURL)
 	})
 }
@@ -129,14 +129,14 @@ func TestLoadSeedBytes_Validation(t *testing.T) {
 	t.Run("synthetic fixture passes validation and requires pool", func(t *testing.T) {
 		t.Parallel()
 
-		_, loadErr := db.LoadSeedBytes(context.Background(), nil, fixtureBytes)
+		_, loadErr := db.LoadSeedBytes(context.Background(), nil, fixtureBytes, db.SeedOptions{})
 		require.ErrorIs(t, loadErr, db.ErrNilPool)
 	})
 
 	t.Run("empty document rejected", func(t *testing.T) {
 		t.Parallel()
 
-		_, loadErr := db.LoadSeedBytes(context.Background(), nil, nil)
+		_, loadErr := db.LoadSeedBytes(context.Background(), nil, nil, db.SeedOptions{})
 		require.ErrorIs(t, loadErr, db.ErrInvalidSeedData)
 	})
 
@@ -144,7 +144,7 @@ func TestLoadSeedBytes_Validation(t *testing.T) {
 		t.Parallel()
 
 		oversized := []byte(strings.Repeat("a", db.MaxSeedBytes+1))
-		_, loadErr := db.LoadSeedBytes(context.Background(), nil, oversized)
+		_, loadErr := db.LoadSeedBytes(context.Background(), nil, oversized, db.SeedOptions{})
 		require.ErrorIs(t, loadErr, db.ErrSeedTooLarge)
 	})
 
@@ -168,7 +168,7 @@ aerodromes:
     elevation_ft: 800
   - *ad
 `
-		_, loadErr := db.LoadSeedBytes(context.Background(), nil, []byte(withAlias))
+		_, loadErr := db.LoadSeedBytes(context.Background(), nil, []byte(withAlias), db.SeedOptions{})
 		require.ErrorIs(t, loadErr, db.ErrSeedYAMLAliasForbidden)
 	})
 
@@ -178,9 +178,101 @@ aerodromes:
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
 			"lat: 46.5, lon: 10.5, elevation_ft: 800, mag_var_deg: 4.0}\n"
+		validRunway = "runways:\n" +
+			"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
+			"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
+			"has_declared_distances: false}\n"
 		validStation = "stations:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800, reports: [metar]}\n"
+		validPin = "station_pins:\n" +
+			"  - {aerodrome_icao: LZZ1, station_icao: LZZ1, role: own}\n"
 	)
+
+	t.Run("zero coordinates and elevation are accepted", func(t *testing.T) {
+		t.Parallel()
+
+		zeroDoc := validHeader +
+			"aerodromes:\n" +
+			"  - {icao: LZZ1, name: Zero Field, country: ZZ, ad_category: SRY, " +
+			"lat: 0, lon: 0, elevation_ft: 0, mag_var_deg: 4.0}\n" +
+			validRunway +
+			"stations:\n" +
+			"  - {icao: LZZ1, name: Zero Station, country: ZZ, lat: 0, lon: 0, elevation_ft: 0, reports: [metar]}\n" +
+			validPin
+		_, loadErr := db.LoadSeedBytes(context.Background(), nil, []byte(zeroDoc), db.SeedOptions{})
+		require.ErrorIs(t, loadErr, db.ErrNilPool)
+	})
+
+	t.Run("known provenance fields are accepted", func(t *testing.T) {
+		t.Parallel()
+
+		withProvenance := `
+source: seed
+origin: seed
+status: verified
+verified_by_owner: "2026-12-19"
+airac_edition: "261225-dev"
+edition_valid_from: "2026-12-25"
+edition_valid_to: "2027-01-20"
+edition_note: Synthetic provenance note
+generated_at: "2026-12-19"
+sources:
+  - synthetic-source
+aerodromes:
+  - icao: LZZ1
+    name: Alpha
+    country: ZZ
+    ad_category: SRY
+    arp_dms: "46 30 00N 010 30 00E"
+    lat: 46.5
+    lon: 10.5
+    elevation_ft: 800
+    elevation_m: 244
+    mag_var_deg: 4.0
+    mag_var_year: 2025
+    mag_var_annual_change_deg: 0.1
+    ad2_effective_date: "24 DEC 2026"
+    ad2_amdt: "AMDT 1"
+    airac_edition: "261225-dev"
+    ad2_pages: 2
+runways:
+  - aerodrome_icao: LZZ1
+    designator: "09"
+    status: open
+    usage: normal
+    true_heading: 94.0
+    heading_source: chart
+    heading_uncertainty_deg: 7
+    chart_mag_brg_deg: 90.0
+    true_brg_published: null
+    length_m: 900
+    width_m: 23
+    surface: Asphalt
+    has_declared_distances: false
+    threshold_elevation_m: 240
+    ad2_12_effective_date: "24 DEC 2026"
+stations:
+  - icao: LZZ1
+    name: Alpha
+    country: ZZ
+    lat: 46.5
+    lon: 10.5
+    elevation_ft: 800
+    reports: [metar]
+    status_notes: Synthetic station note
+station_pins:
+  - aerodrome_icao: LZZ1
+    station_icao: LZZ1
+    role: own
+    d024_category: own
+    proposed: false
+    distance_nm: 0.0
+    bearing_deg: null
+    elev_diff_ft: 0
+`
+		_, loadErr := db.LoadSeedBytes(context.Background(), nil, []byte(withProvenance), db.SeedOptions{})
+		require.ErrorIs(t, loadErr, db.ErrNilPool)
+	})
 
 	tests := []struct {
 		name string
@@ -189,168 +281,258 @@ aerodromes:
 		{
 			name: "wrong source",
 			doc: "source: ingest\norigin: seed\nairac_edition: \"261225-dev\"\n" +
-				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n" + validAD,
+				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n" +
+				validAD + validRunway + validStation + validPin,
 		},
 		{
 			name: "empty edition",
 			doc: "source: seed\norigin: seed\nairac_edition: \"  \"\n" +
-				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n" + validAD,
+				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n" +
+				validAD + validRunway + validStation + validPin,
 		},
 		{
 			name: "valid_from after valid_to",
 			doc: "source: seed\norigin: seed\nairac_edition: \"261225-dev\"\n" +
-				"edition_valid_from: \"2027-02-01\"\nedition_valid_to: \"2027-01-20\"\n" + validAD,
+				"edition_valid_from: \"2027-02-01\"\nedition_valid_to: \"2027-01-20\"\n" +
+				validAD + validRunway + validStation + validPin,
+		},
+		{
+			name: "unknown top-level key",
+			doc:  validHeader + "unexpected_top_key: true\n" + validAD + validRunway + validStation + validPin,
 		},
 		{
 			name: "no aerodromes",
-			doc:  validHeader + "aerodromes: []\n",
+			doc:  validHeader + "aerodromes: []\n" + validRunway + validStation + validPin,
+		},
+		{
+			name: "empty runways",
+			doc:  validHeader + validAD + "runways: []\n" + validStation + validPin,
+		},
+		{
+			name: "truncated before stations",
+			doc:  validHeader + validAD + validRunway,
+		},
+		{
+			name: "empty stations",
+			doc:  validHeader + validAD + validRunway + "stations: []\n" + validPin,
+		},
+		{
+			name: "empty station_pins",
+			doc:  validHeader + validAD + validRunway + validStation + "station_pins: []\n",
+		},
+		{
+			name: "aerodrome misspelled own_metar",
+			doc: validHeader + "aerodromes:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
+				"lat: 46.5, lon: 10.5, elevation_ft: 800, own_metra: true}\n" +
+				validRunway + validStation + validPin,
+		},
+		{
+			name: "aerodrome missing lat",
+			doc: validHeader + "aerodromes:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, lon: 10.5, elevation_ft: 800}\n" +
+				validRunway + validStation + validPin,
+		},
+		{
+			name: "aerodrome missing lon",
+			doc: validHeader + "aerodromes:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, lat: 46.5, elevation_ft: 800}\n" +
+				validRunway + validStation + validPin,
+		},
+		{
+			name: "aerodrome missing elevation_ft",
+			doc: validHeader + "aerodromes:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, lat: 46.5, lon: 10.5}\n" +
+				validRunway + validStation + validPin,
 		},
 		{
 			name: "aerodrome invalid icao lowercase",
 			doc: validHeader + "aerodromes:\n" +
-				"  - {icao: lzz1, name: Alpha, country: ZZ, ad_category: SRY, lat: 46.5, lon: 10.5, elevation_ft: 800}\n",
+				"  - {icao: lzz1, name: Alpha, country: ZZ, ad_category: SRY, " +
+				"lat: 46.5, lon: 10.5, elevation_ft: 800}\n" +
+				validRunway + validStation + validPin,
 		},
 		{
 			name: "aerodrome invalid category",
 			doc: validHeader + "aerodromes:\n" +
-				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: CIV, lat: 46.5, lon: 10.5, elevation_ft: 800}\n",
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: CIV, " +
+				"lat: 46.5, lon: 10.5, elevation_ft: 800}\n" +
+				validRunway + validStation + validPin,
 		},
 		{
 			name: "aerodrome nan lat",
 			doc: validHeader + "aerodromes:\n" +
-				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, lat: .nan, lon: 10.5, elevation_ft: 800}\n",
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
+				"lat: .nan, lon: 10.5, elevation_ft: 800}\n" +
+				validRunway + validStation + validPin,
 		},
 		{
 			name: "aerodrome inf lon",
 			doc: validHeader + "aerodromes:\n" +
-				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, lat: 46.5, lon: .inf, elevation_ft: 800}\n",
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
+				"lat: 46.5, lon: .inf, elevation_ft: 800}\n" +
+				validRunway + validStation + validPin,
 		},
 		{
 			name: "aerodrome out of range lat",
 			doc: validHeader + "aerodromes:\n" +
-				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, lat: 95.0, lon: 10.5, elevation_ft: 800}\n",
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
+				"lat: 95.0, lon: 10.5, elevation_ft: 800}\n" +
+				validRunway + validStation + validPin,
 		},
 		{
 			name: "aerodrome negative inf mag_var_deg",
 			doc: validHeader + "aerodromes:\n" +
 				"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
-				"lat: 46.5, lon: 10.5, elevation_ft: 800, mag_var_deg: -.inf}\n",
+				"lat: 46.5, lon: 10.5, elevation_ft: 800, mag_var_deg: -.inf}\n" +
+				validRunway + validStation + validPin,
+		},
+		{
+			name: "station unknown key",
+			doc: validHeader + validAD + validRunway + "stations:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800, bad_key: 1}\n" +
+				validPin,
+		},
+		{
+			name: "station missing lat",
+			doc: validHeader + validAD + validRunway + "stations:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, lon: 10.5, elevation_ft: 800}\n" + validPin,
+		},
+		{
+			name: "station missing lon",
+			doc: validHeader + validAD + validRunway + "stations:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, elevation_ft: 800}\n" + validPin,
+		},
+		{
+			name: "station missing elevation_ft",
+			doc: validHeader + validAD + validRunway + "stations:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5}\n" + validPin,
 		},
 		{
 			name: "station nan in hours",
-			doc: validHeader + validAD + "stations:\n" +
+			doc: validHeader + validAD + validRunway + "stations:\n" +
 				"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, " +
-				"elevation_ft: 800, hours: {offset: .nan}}\n",
+				"elevation_ft: 800, hours: {offset: .nan}}\n" + validPin,
 		},
 		{
 			name: "station invalid icao",
-			doc: validHeader + validAD + "stations:\n" +
-				"  - {icao: LZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800}\n",
+			doc: validHeader + validAD + validRunway + "stations:\n" +
+				"  - {icao: LZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800}\n" + validPin,
 		},
 		{
 			name: "station out of range lon",
-			doc: validHeader + validAD + "stations:\n" +
-				"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: -181.0, elevation_ft: 800}\n",
+			doc: validHeader + validAD + validRunway + "stations:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: -181.0, elevation_ft: 800}\n" + validPin,
 		},
 		{
 			name: "station non-positive taf_validity_h",
-			doc: validHeader + validAD + "stations:\n" +
-				"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800, taf_validity_h: 0}\n",
+			doc: validHeader + validAD + validRunway + "stations:\n" +
+				"  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, " +
+				"elevation_ft: 800, taf_validity_h: 0}\n" +
+				validPin,
+		},
+		{
+			name: "runway misspelled displaced_threshold_m",
+			doc: validHeader + validAD + "runways:\n" +
+				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
+				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
+				"displaced_treshold_m: 50, has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "runway references unknown aerodrome",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ9, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "runway heading out of bounds",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 120.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "runway nan true_heading",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: .nan, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "glider_only runway inf true_heading",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: GLD, status: open, usage: glider_only, true_heading: .inf, " +
-				"surface: Grass, has_declared_distances: false}\n",
+				"surface: Grass, has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "glider_only runway invalid heading_source",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: GLD, status: open, usage: glider_only, " +
-				"heading_source: guessed, surface: Grass, has_declared_distances: false}\n",
+				"heading_source: guessed, surface: Grass, has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "glider_only runway empty surface",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: GLD, status: open, usage: glider_only, " +
-				"surface: \" \", has_declared_distances: false}\n",
+				"surface: \" \", has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "runway invalid status enum",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: closed, usage: normal, true_heading: 94.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "runway invalid usage enum",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: glider, true_heading: 94.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "normal runway invalid designator 00",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"00\", status: open, usage: normal, true_heading: 4.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "normal runway invalid designator 37",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"37\", status: open, usage: normal, true_heading: 14.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "normal runway invalid designator suffix",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: 09LL, status: open, usage: normal, true_heading: 94.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "runway negative length_m",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
 				"heading_source: published, length_m: -100, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "runway negative displaced_threshold_m",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, displaced_threshold_m: -5, " +
-				"surface: Asphalt, has_declared_distances: false}\n",
+				"surface: Asphalt, has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "runway negative declared distance",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: true, declared_distances_m: {tora: 900, lda: -1}}\n",
+				"has_declared_distances: true, declared_distances_m: {tora: 900, lda: -1}}\n" +
+				validStation + validPin,
 		},
 		{
 			name: "duplicate runway composite key",
@@ -360,28 +542,33 @@ aerodromes:
 				"has_declared_distances: false}\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
 				"heading_source: published, length_m: 950, width_m: 25, surface: Asphalt, " +
-				"has_declared_distances: false}\n",
+				"has_declared_distances: false}\n" + validStation + validPin,
 		},
 		{
 			name: "inconsistent declared distances",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
 				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
-				"has_declared_distances: true}\n",
+				"has_declared_distances: true}\n" + validStation + validPin,
+		},
+		{
+			name: "station pin unknown key",
+			doc: validHeader + validAD + validRunway + validStation +
+				"station_pins:\n  - {aerodrome_icao: LZZ1, station_icao: LZZ1, role: own, extra_key: true}\n",
 		},
 		{
 			name: "station pin references unknown station",
-			doc: validHeader + validAD + "stations: []\n" +
+			doc: validHeader + validAD + validRunway + validStation +
 				"station_pins:\n  - {aerodrome_icao: LZZ1, station_icao: LZZ8, role: reference}\n",
 		},
 		{
 			name: "station pin invalid role",
-			doc: validHeader + validAD + validStation +
+			doc: validHeader + validAD + validRunway + validStation +
 				"station_pins:\n  - {aerodrome_icao: LZZ1, station_icao: LZZ1, role: distant_proxy}\n",
 		},
 		{
 			name: "duplicate station pin composite key",
-			doc: validHeader + validAD + validStation +
+			doc: validHeader + validAD + validRunway + validStation +
 				"station_pins:\n" +
 				"  - {aerodrome_icao: LZZ1, station_icao: LZZ1, role: own}\n" +
 				"  - {aerodrome_icao: LZZ1, station_icao: LZZ1, role: taf}\n",
@@ -392,7 +579,7 @@ aerodromes:
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, loadErr := db.LoadSeedBytes(context.Background(), nil, []byte(tc.doc))
+			_, loadErr := db.LoadSeedBytes(context.Background(), nil, []byte(tc.doc), db.SeedOptions{})
 			require.ErrorIs(t, loadErr, db.ErrInvalidSeedData)
 		})
 	}
@@ -495,7 +682,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	assert.Empty(t, preSeedPins)
 
 	// load synthetic seed fixture
-	summary, err := db.LoadSeedFile(ctx, ownerURL, seedFixturePath())
+	summary, err := db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, db.SeedSummary{
 		Edition:     "261225-dev",
@@ -514,9 +701,11 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	assert.Equal(t, int64(4), counts.StationCount)
 	assert.Equal(t, int64(6), counts.DefaultPinCount)
 
-	var appPinCount int64
-	require.NoError(t, appPool.QueryRow(ctx, `SELECT count(*) FROM app.station_pin`).Scan(&appPinCount))
-	assert.Zero(t, appPinCount, "seed loader must not insert rows into app.station_pin")
+	// pre-seed user with 0 pins is backfilled with the 6 default station pins
+	backfilledPins, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: preSeedUserID})
+	require.NoError(t, err)
+	require.Len(t, backfilledPins, 6)
+	assert.Equal(t, uuid.Version(7), backfilledPins[0].ID.Version())
 
 	var declaredTrueCount, declaredFalseCount int64
 	require.NoError(t, appPool.QueryRow(
@@ -549,7 +738,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 		`edition_valid_to: "2027-02-28"`,
 		1,
 	)
-	extSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(extendedYAML))
+	extSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(extendedYAML), db.SeedOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "2027-02-28", extSummary.ValidTo)
 
@@ -573,7 +762,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 		`edition_valid_from: "2026-12-25"`, `edition_valid_from: "2027-01-21"`,
 		`edition_valid_to: "2027-01-20"`, `edition_valid_to: "2027-02-17"`,
 	).Replace(string(fixtureBytes))
-	nextSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(nextEditionYAML))
+	nextSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(nextEditionYAML), db.SeedOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "270121-dev", nextSummary.Edition)
 
@@ -604,7 +793,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	assert.Equal(t, int64(4), prevSt)
 	assert.Equal(t, int64(6), prevPin)
 
-	// same-edition reload updates aerodrome, runway, station and pin attributes, then prunes removed rows (down to 0)
+	// same-edition reload updates aerodrome, runway, station and pin attributes and prunes removed rows
 	updatedYAML := `
 source: seed
 origin: seed
@@ -646,7 +835,7 @@ station_pins:
     role: reference
     note: Updated pin note
 `
-	updatedSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(updatedYAML))
+	updatedSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(updatedYAML), db.SeedOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, db.SeedSummary{
 		Edition:     "270121-dev",
@@ -699,39 +888,6 @@ station_pins:
 	assert.Equal(t, "reference", pinRole)
 	assert.Equal(t, "Updated pin note", pinNote)
 
-	// prune stations and default pins down to 0 on same-edition reload
-	emptyChildYAML := `
-source: seed
-origin: seed
-airac_edition: "270121-dev"
-edition_valid_from: "2027-01-21"
-edition_valid_to: "2027-02-17"
-aerodromes:
-  - icao: LZZ1
-    name: Alpha Updated
-    country: ZZ
-    ad_category: PRI
-    lat: 46.500000
-    lon: 10.500000
-    elevation_ft: 830
-    mag_var_deg: 4.0
-runways: []
-stations: []
-station_pins: []
-`
-	emptySummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(emptyChildYAML))
-	require.NoError(t, err)
-	assert.Equal(t, 0, emptySummary.Runways)
-	assert.Equal(t, 0, emptySummary.Stations)
-	assert.Equal(t, 0, emptySummary.DefaultPins)
-
-	countsPruned, err := queries.CountCurrentSeedRows(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), countsPruned.AerodromeCount)
-	assert.Equal(t, int64(0), countsPruned.RunwayCount)
-	assert.Equal(t, int64(0), countsPruned.StationCount)
-	assert.Equal(t, int64(0), countsPruned.DefaultPinCount)
-
 	// previous edition child rows remain untouched even after pruning the newer edition
 	require.NoError(t, ownerPool.QueryRow(
 		ctx,
@@ -739,6 +895,124 @@ station_pins: []
 		manifest.CurrentVersionID,
 	).Scan(&prevAD))
 	assert.Equal(t, int64(3), prevAD)
+}
+
+func TestLoadSeed_BackfillsDefaultStationPinsOnlyForUsersWithoutPins(t *testing.T) {
+	ownerURL, appURL := requireTestDBURLs(t)
+	ctx := context.Background()
+
+	ownerPool := openReachablePool(ctx, t, ownerURL)
+	appPool := openReachablePool(ctx, t, appURL)
+	resetTestDatabase(ctx, t, ownerPool)
+	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
+
+	queries := sqlc.New(appPool)
+
+	// user A logs in before seed runs and has 0 station pins
+	userAID := uuid.Must(uuid.NewV7())
+	_, err := queries.UpsertUser(ctx, sqlc.UpsertUserParams{
+		ID:      userAID,
+		OidcSub: "sub-backfill-user-a",
+		Email:   "user-a@example.test",
+	})
+	require.NoError(t, err)
+	require.NoError(t, queries.CopyDefaultStationPinsForUser(ctx, userAID))
+
+	pinsABefore, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userAID})
+	require.NoError(t, err)
+	assert.Empty(t, pinsABefore)
+
+	// user B already has a custom station pin before seed runs
+	userBID := uuid.Must(uuid.NewV7())
+	_, err = queries.UpsertUser(ctx, sqlc.UpsertUserParams{
+		ID:      userBID,
+		OidcSub: "sub-backfill-user-b",
+		Email:   "user-b@example.test",
+	})
+	require.NoError(t, err)
+	customPinID := uuid.Must(uuid.NewV7())
+	_, err = appPool.Exec(
+		ctx,
+		`INSERT INTO app.station_pin (id, user_id, aerodrome_icao, station_icao, role, note)
+		 VALUES ($1, $2, 'LZZ3', 'LZZ8', 'reference', 'Custom pilot pin')`,
+		customPinID,
+		userBID,
+	)
+	require.NoError(t, err)
+
+	// run seed: user A gets the 6 default pins, user B keeps only their custom pin
+	_, err = db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
+	require.NoError(t, err)
+
+	pinsAAfter, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userAID})
+	require.NoError(t, err)
+	require.Len(t, pinsAAfter, 6)
+	for _, pin := range pinsAAfter {
+		assert.Equal(t, uuid.Version(7), pin.ID.Version())
+	}
+
+	pinsBAfter, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userBID})
+	require.NoError(t, err)
+	require.Len(t, pinsBAfter, 1)
+	assert.Equal(t, customPinID, pinsBAfter[0].ID)
+	assert.Equal(t, "LZZ3", pinsBAfter[0].AerodromeIcao)
+	assert.Equal(t, "LZZ8", pinsBAfter[0].StationIcao)
+	assert.Equal(t, "reference", pinsBAfter[0].Role)
+	require.NotNil(t, pinsBAfter[0].Note)
+	assert.Equal(t, "Custom pilot pin", *pinsBAfter[0].Note)
+
+	// re-running seed leaves user B's custom pin untouched
+	_, err = db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
+	require.NoError(t, err)
+
+	pinsBReload, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userBID})
+	require.NoError(t, err)
+	assert.Equal(t, pinsBAfter, pinsBReload)
+}
+
+func TestLoadSeed_RefusesOlderEditionUnlessAllowed(t *testing.T) {
+	ownerURL, appURL := requireTestDBURLs(t)
+	ctx := context.Background()
+
+	ownerPool := openReachablePool(ctx, t, ownerURL)
+	appPool := openReachablePool(ctx, t, appURL)
+	resetTestDatabase(ctx, t, ownerPool)
+	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
+
+	fixtureBytes, err := os.ReadFile(seedFixturePath())
+	require.NoError(t, err)
+	newerYAML := strings.NewReplacer(
+		`airac_edition: "261225-dev"`, `airac_edition: "270121-dev"`,
+		`edition_valid_from: "2026-12-25"`, `edition_valid_from: "2027-01-21"`,
+		`edition_valid_to: "2027-01-20"`, `edition_valid_to: "2027-02-17"`,
+	).Replace(string(fixtureBytes))
+
+	_, err = db.LoadSeedBytes(ctx, ownerPool, []byte(newerYAML), db.SeedOptions{})
+	require.NoError(t, err)
+
+	// loading older edition without AllowOlder fails and preserves the active edition
+	_, err = db.LoadSeedBytes(ctx, ownerPool, fixtureBytes, db.SeedOptions{AllowOlder: false})
+	require.ErrorIs(t, err, db.ErrOlderSeedEdition)
+	assert.Contains(t, err.Error(), "261225-dev")
+	assert.Contains(t, err.Error(), "270121-dev")
+	assert.Contains(t, err.Error(), "2026-12-25")
+	assert.Contains(t, err.Error(), "2027-01-21")
+
+	queries := sqlc.New(appPool)
+	manifest, err := queries.GetSourceManifestWithVersion(ctx, "seed")
+	require.NoError(t, err)
+	require.NotNil(t, manifest.Edition)
+	assert.Equal(t, "270121-dev", *manifest.Edition)
+
+	// loading older edition with AllowOlder succeeds and switches the active edition
+	rollbackSummary, err := db.LoadSeedBytes(ctx, ownerPool, fixtureBytes, db.SeedOptions{AllowOlder: true})
+	require.NoError(t, err)
+	assert.Equal(t, "261225-dev", rollbackSummary.Edition)
+
+	manifestAfter, err := queries.GetSourceManifestWithVersion(ctx, "seed")
+	require.NoError(t, err)
+	require.NotNil(t, manifestAfter.Edition)
+	assert.Equal(t, "261225-dev", *manifestAfter.Edition)
 }
 
 func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
@@ -749,7 +1023,7 @@ func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 	appPool := openReachablePool(ctx, t, appURL)
 	resetTestDatabase(ctx, t, ownerPool)
 	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
-	_, err := db.LoadSeedFile(ctx, ownerURL, seedFixturePath())
+	_, err := db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
 	require.NoError(t, err)
 
 	// 1. app role cannot execute DDL in app or public schemas, nor write to reference.*
