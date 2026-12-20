@@ -8,16 +8,27 @@ import (
 
 // Keys of the structured log attributes.
 const (
-	KeyError     = "error"
-	KeyRequestID = "request_id"
-	KeyMethod    = "method"
-	KeyPath      = "path"
-	KeyRoute     = "route"
-	KeyStatus    = "status"
-	KeyLatency   = "latency"
-	KeyAddress   = "address"
-	KeyVersion   = "version"
-	KeyGitsha    = "gitsha"
+	KeyError       = "error"
+	KeyRequestID   = "request_id"
+	KeyMethod      = "method"
+	KeyPath        = "path"
+	KeyRoute       = "route"
+	KeyStatus      = "status"
+	KeyLatency     = "latency"
+	KeyAddress     = "address"
+	KeyVersion     = "version"
+	KeyGitsha      = "gitsha"
+	KeyEvent       = "event"
+	KeyReason      = "reason"
+	KeyOIDCSub     = "oidc_sub"
+	KeyUserID      = "user_id"
+	KeyEdition     = "edition"
+	KeyValidFrom   = "valid_from"
+	KeyValidTo     = "valid_to"
+	KeyAerodromes  = "aerodromes"
+	KeyRunways     = "runways"
+	KeyStations    = "stations"
+	KeyDefaultPins = "default_pins"
 )
 
 type requestIDKey struct{}

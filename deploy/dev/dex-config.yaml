@@ -1,0 +1,28 @@
+---
+# local development OIDC provider only, never for production
+issuer: http://127.0.0.1:5556/dex
+
+storage:
+  type: memory
+
+web:
+  http: 0.0.0.0:5556
+
+enablePasswordDB: true
+
+staticClients:
+  - id: flight-briefing-local
+    name: Flight Briefing Local
+    secret: local-dev-secret-not-for-prod
+    redirectURIs:
+      - http://localhost:5173/api/auth/callback
+      - http://localhost:4173/api/auth/callback
+      - http://127.0.0.1:8080/api/auth/callback
+
+staticPasswords:
+  - email: pilot@example.test
+    # bcrypt hash of invented local dev password "pilot-local-dev"
+    # Dex emits sub "CiQwMTk0YjhjMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDESBWxvY2Fs" for this userID + local connector
+    hash: "$2a$10$i7ZRymFMciCDyUmbcDaZHOy2kigz7oTQIH0kZwHJMIn67hdvsuezS"
+    username: pilot
+    userID: "0194b8c0-0000-7000-8000-000000000001"

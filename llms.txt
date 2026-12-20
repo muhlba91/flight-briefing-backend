@@ -1,6 +1,6 @@
 # Flight Briefing Backend
 
-> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; application skeleton without briefing functions.
+> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; implements PostgreSQL storage, generic OIDC sessions, reference aerodrome data and revisioned pilot, minima and aircraft profiles, with weather ingestion and briefing generation planned.
 
 ## Start Here
 

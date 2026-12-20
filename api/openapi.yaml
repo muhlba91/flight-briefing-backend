@@ -22,13 +22,657 @@ paths:
               schema:
                 $ref: "#/components/schemas/Health"
         default:
-          description: the request failed
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/auth/login:
+    get:
+      operationId: authLogin
+      summary: Start the OIDC authorization code login flow
+      parameters:
+        - name: next
+          in: query
+          required: false
+          description: Optional relative path to redirect to after login
+          schema:
+            type: string
+      responses:
+        "302":
+          description: redirect to the OIDC provider
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/auth/callback:
+    get:
+      operationId: authCallback
+      summary: Complete the OIDC authorization code callback
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error_description
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: redirect back to the application after establishing the session, or to /login?error=access_denied|invalid_state|auth_failed on callback errors
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/auth/logout:
+    post:
+      operationId: authLogout
+      summary: Revoke the active session and clear the session cookie
+      responses:
+        "204":
+          description: session revoked
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/me:
+    get:
+      operationId: getMe
+      summary: Return the authenticated user session summary
+      responses:
+        "200":
+          description: authenticated user summary
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/MeResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/settings:
+    get:
+      operationId: getSettings
+      summary: Return the user's application settings
+      responses:
+        "200":
+          description: user settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    patch:
+      operationId: patchSettings
+      summary: Update the user's application settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsPatch"
+      responses:
+        "200":
+          description: updated user settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/station-pins:
+    get:
+      operationId: listStationPins
+      summary: List the user's weather station pins
+      parameters:
+        - name: aerodrome_icao
+          in: query
+          required: false
+          description: Optional 4-character ICAO filter
+          schema:
+            type: string
+      responses:
+        "200":
+          description: user station pins
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StationPinList"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/aerodromes:
+    get:
+      operationId: listAerodromes
+      summary: List aerodromes from the active reference seed
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Optional ICAO or name search substring
+          schema:
+            type: string
+      responses:
+        "200":
+          description: matching aerodromes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AerodromeList"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/aerodromes/{icao}:
+    get:
+      operationId: getAerodrome
+      summary: Return a single aerodrome with runways, pinned stations and seed metadata
+      parameters:
+        - name: icao
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: aerodrome details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AerodromeDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/profiles/pilot:
+    get:
+      operationId: getPilotProfile
+      summary: Return the active pilot profile revision
+      responses:
+        "200":
+          description: active pilot profile revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PilotProfileResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    put:
+      operationId: putPilotProfile
+      summary: Create a new pilot profile revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PilotProfileUpdate"
+      responses:
+        "200":
+          description: created pilot profile revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PilotProfileResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/profiles/minima:
+    get:
+      operationId: getPersonalMinima
+      summary: Return the active personal minima revision and previous revision for diffing
+      responses:
+        "200":
+          description: active and previous personal minima revisions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalMinimaResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    put:
+      operationId: putPersonalMinima
+      summary: Create a new personal minima revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonalMinimaUpdate"
+      responses:
+        "200":
+          description: created personal minima revision with diff against prior revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalMinimaResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/aircraft/types:
+    get:
+      operationId: listAircraftTypes
+      summary: List the user's aircraft types with active revisions
+      responses:
+        "200":
+          description: aircraft type list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AircraftTypeList"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    post:
+      operationId: createAircraftType
+      summary: Create a new aircraft type with an initial unverified revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AircraftTypeUpsert"
+      responses:
+        "201":
+          description: created aircraft type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AircraftTypeDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/aircraft/types/{id}:
+    get:
+      operationId: getAircraftType
+      summary: Return a single aircraft type with active and previous revisions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: aircraft type details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AircraftTypeDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    put:
+      operationId: updateAircraftType
+      summary: Update an aircraft type by appending a new unverified revision
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AircraftTypeUpdate"
+      responses:
+        "200":
+          description: updated aircraft type with new unverified revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AircraftTypeDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      operationId: deleteAircraftType
+      summary: Delete or soft-delete an aircraft type that has no undeleted registrations
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: aircraft type deleted or soft-deleted
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/AircraftTypeDeleteConflictResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/aircraft/types/{id}/revisions/{rev}/confirm:
+    post:
+      operationId: confirmAircraftTypeRevision
+      summary: Confirm the named latest unverified revision of an aircraft type against the POH
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: rev
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: confirmed aircraft type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AircraftTypeDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/aircraft/registrations:
+    get:
+      operationId: listRegistrations
+      summary: List the user's aircraft registrations and preferred aircraft resolution
+      responses:
+        "200":
+          description: aircraft registration list and preferred resolution
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationList"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    post:
+      operationId: createRegistration
+      summary: Create a new aircraft registration with an initial unverified revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationUpsert"
+      responses:
+        "201":
+          description: created aircraft registration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/aircraft/registrations/{id}:
+    get:
+      operationId: getRegistration
+      summary: Return a single aircraft registration with active and previous revisions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: aircraft registration details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    put:
+      operationId: updateRegistration
+      summary: Update an aircraft registration by appending a new unverified revision
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationUpdate"
+      responses:
+        "200":
+          description: updated aircraft registration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      operationId: deleteRegistration
+      summary: Delete or soft-delete an aircraft registration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: registration deleted or soft-deleted
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/aircraft/registrations/{id}/revisions/{rev}/confirm:
+    post:
+      operationId: confirmRegistrationRevision
+      summary: Confirm the named latest unverified revision of an aircraft registration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: rev
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: confirmed aircraft registration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/imports:
+    post:
+      operationId: createImport
+      summary: Validate and import a YAML or JSON profile document
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportRequest"
+      responses:
+        "200":
+          description: import succeeded and created a new revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          description: import rejected due to validation or plausibility errors
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/system/status:
+    get:
+      operationId: getSystemStatus
+      summary: Return reference seed manifest and edition status
+      responses:
+        "200":
+          description: system reference data status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatusResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
 
 components:
+  responses:
+    ErrorResponse:
+      description: the request failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ValidationErrorResponse:
+      description: validation or plausibility rules failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ValidationError"
+    AircraftTypeDeleteConflictResponse:
+      description: aircraft type still has undeleted registrations
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AircraftTypeDeleteConflict"
+
   schemas:
     Health:
       type: object
@@ -39,6 +683,7 @@ components:
           type: string
           enum:
             - ok
+
     Error:
       type: object
       required:
@@ -47,3 +692,1588 @@ components:
         message:
           type: string
           description: the HTTP status text, without internal details
+
+    MessageSeverity:
+      type: string
+      enum:
+        - error
+        - warning
+
+    PlausibilityMessage:
+      type: object
+      required:
+        - severity
+        - code
+        - message
+      properties:
+        severity:
+          $ref: "#/components/schemas/MessageSeverity"
+        code:
+          type: string
+        field:
+          type: string
+          nullable: true
+        message:
+          type: string
+
+    ValidationError:
+      type: object
+      required:
+        - message
+        - messages
+      properties:
+        message:
+          type: string
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlausibilityMessage"
+
+    AircraftTypeDeleteConflict:
+      type: object
+      required:
+        - message
+        - registrations
+      properties:
+        message:
+          type: string
+        registrations:
+          type: array
+          items:
+            type: string
+
+    DefaultSeedStatus:
+      type: string
+      enum:
+        - ok
+        - not_yet_effective
+        - expired
+        - missing
+
+    TimeDisplay:
+      type: string
+      enum:
+        - utc
+        - local
+
+    Theme:
+      type: string
+      enum:
+        - system
+        - light
+        - dark
+
+    DistanceUnit:
+      type: string
+      enum:
+        - nm
+        - km
+
+    AltitudeUnit:
+      type: string
+      enum:
+        - ft
+        - m
+
+    WindUnit:
+      type: string
+      enum:
+        - kt
+        - kmh
+        - mps
+
+    MassUnit:
+      type: string
+      enum:
+        - kg
+        - lb
+
+    FuelUnit:
+      type: string
+      enum:
+        - l
+        - usgal
+
+    TemperatureUnit:
+      type: string
+      enum:
+        - degC
+        - degF
+
+    Units:
+      type: object
+      required:
+        - distance
+        - altitude
+        - wind
+        - mass
+        - fuel
+        - temperature
+      properties:
+        distance:
+          $ref: "#/components/schemas/DistanceUnit"
+        altitude:
+          $ref: "#/components/schemas/AltitudeUnit"
+        wind:
+          $ref: "#/components/schemas/WindUnit"
+        mass:
+          $ref: "#/components/schemas/MassUnit"
+        fuel:
+          $ref: "#/components/schemas/FuelUnit"
+        temperature:
+          $ref: "#/components/schemas/TemperatureUnit"
+
+    Settings:
+      type: object
+      required:
+        - units
+        - time_display
+        - theme
+      properties:
+        display_name:
+          type: string
+          nullable: true
+        units:
+          $ref: "#/components/schemas/Units"
+        time_display:
+          $ref: "#/components/schemas/TimeDisplay"
+        theme:
+          $ref: "#/components/schemas/Theme"
+        etd_default_rule:
+          type: string
+          nullable: true
+        preferred_registration_id:
+          type: string
+          format: uuid
+          nullable: true
+        etd_before_min_default:
+          type: integer
+          nullable: true
+        etd_after_min_default:
+          type: integer
+          nullable: true
+
+    SettingsPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name:
+          type: string
+          maxLength: 128
+          nullable: true
+        units:
+          $ref: "#/components/schemas/Units"
+        time_display:
+          $ref: "#/components/schemas/TimeDisplay"
+        theme:
+          $ref: "#/components/schemas/Theme"
+        etd_default_rule:
+          type: string
+          maxLength: 128
+          nullable: true
+        preferred_registration_id:
+          type: string
+          format: uuid
+          nullable: true
+        clear_preferred_registration:
+          type: boolean
+        etd_before_min_default:
+          type: integer
+          minimum: 0
+          maximum: 1440
+          nullable: true
+        clear_etd_before_min_default:
+          type: boolean
+        etd_after_min_default:
+          type: integer
+          minimum: 0
+          maximum: 1440
+          nullable: true
+        clear_etd_after_min_default:
+          type: boolean
+
+    MeResponse:
+      type: object
+      required:
+        - user_id
+        - email
+        - csrf_token
+        - settings
+        - has_unverified_aircraft
+        - default_seed_status
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        csrf_token:
+          type: string
+        settings:
+          $ref: "#/components/schemas/Settings"
+        preferred_registration_id:
+          type: string
+          format: uuid
+          nullable: true
+        has_unverified_aircraft:
+          type: boolean
+        default_seed_edition:
+          type: string
+          nullable: true
+        default_seed_valid_from:
+          type: string
+          format: date
+          nullable: true
+        default_seed_valid_to:
+          type: string
+          format: date
+          nullable: true
+        default_seed_status:
+          $ref: "#/components/schemas/DefaultSeedStatus"
+
+    StationPinRole:
+      type: string
+      enum:
+        - own
+        - reference
+        - taf
+
+    StationPin:
+      type: object
+      required:
+        - id
+        - aerodrome_icao
+        - station_icao
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+        aerodrome_icao:
+          type: string
+        station_icao:
+          type: string
+        role:
+          $ref: "#/components/schemas/StationPinRole"
+        note:
+          type: string
+          nullable: true
+
+    StationPinList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StationPin"
+
+    AerodromeCategory:
+      type: string
+      enum:
+        - PRI
+        - SRY
+        - MIL
+
+    RunwayStatus:
+      type: string
+      enum:
+        - open
+        - closed_permanently
+
+    RunwayUsage:
+      type: string
+      enum:
+        - normal
+        - glider_only
+
+    HeadingSource:
+      type: string
+      enum:
+        - published
+        - chart
+        - estimated
+
+    DeclaredDistances:
+      type: object
+      properties:
+        tora:
+          type: integer
+          nullable: true
+        toda:
+          type: integer
+          nullable: true
+        asda:
+          type: integer
+          nullable: true
+        lda:
+          type: integer
+          nullable: true
+
+    Runway:
+      type: object
+      required:
+        - designator
+        - status
+        - usage
+        - eligible_for_powered
+        - heading_band_deg
+        - surface
+        - has_declared_distances
+      properties:
+        designator:
+          type: string
+        status:
+          $ref: "#/components/schemas/RunwayStatus"
+        usage:
+          $ref: "#/components/schemas/RunwayUsage"
+        eligible_for_powered:
+          type: boolean
+        true_heading:
+          type: number
+          format: double
+          nullable: true
+        heading_source:
+          $ref: "#/components/schemas/HeadingSource"
+          nullable: true
+        heading_band_deg:
+          type: integer
+        length_m:
+          type: integer
+          nullable: true
+        width_m:
+          type: integer
+          nullable: true
+        surface:
+          type: string
+        displaced_threshold_m:
+          type: integer
+          nullable: true
+        threshold_elevation_ft:
+          type: integer
+          nullable: true
+        has_declared_distances:
+          type: boolean
+        declared_distances_m:
+          $ref: "#/components/schemas/DeclaredDistances"
+          nullable: true
+        remarks:
+          type: string
+          nullable: true
+
+    AerodromeStation:
+      type: object
+      required:
+        - icao
+        - name
+        - country
+        - role
+        - lat
+        - lon
+        - elevation_ft
+        - reports
+      properties:
+        icao:
+          type: string
+        name:
+          type: string
+        country:
+          type: string
+        role:
+          $ref: "#/components/schemas/StationPinRole"
+        lat:
+          type: number
+          format: double
+        lon:
+          type: number
+          format: double
+        elevation_ft:
+          type: integer
+        reports:
+          type: array
+          items:
+            type: string
+        taf_validity_h:
+          type: integer
+          nullable: true
+        note:
+          type: string
+          nullable: true
+
+    ReferenceMetadata:
+      type: object
+      required:
+        - source
+        - edition
+        - expired
+        - default_seed_status
+      properties:
+        source:
+          type: string
+        edition:
+          type: string
+        valid_from:
+          type: string
+          format: date
+          nullable: true
+        valid_to:
+          type: string
+          format: date
+          nullable: true
+        expired:
+          type: boolean
+        default_seed_status:
+          $ref: "#/components/schemas/DefaultSeedStatus"
+
+    AerodromeSummary:
+      type: object
+      required:
+        - icao
+        - name
+        - country
+        - ad_category
+        - lat
+        - lon
+        - elevation_ft
+        - own_metar
+        - own_taf
+      properties:
+        icao:
+          type: string
+        name:
+          type: string
+        country:
+          type: string
+        ad_category:
+          $ref: "#/components/schemas/AerodromeCategory"
+        lat:
+          type: number
+          format: double
+        lon:
+          type: number
+          format: double
+        elevation_ft:
+          type: integer
+        primary_freq_mhz:
+          type: string
+          nullable: true
+        primary_ats_callsign:
+          type: string
+          nullable: true
+        own_metar:
+          type: boolean
+        own_taf:
+          type: boolean
+
+    AerodromeList:
+      type: object
+      required:
+        - items
+        - reference
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AerodromeSummary"
+        reference:
+          $ref: "#/components/schemas/ReferenceMetadata"
+
+    AerodromeDetail:
+      type: object
+      required:
+        - icao
+        - name
+        - country
+        - ad_category
+        - lat
+        - lon
+        - elevation_ft
+        - own_metar
+        - own_taf
+        - runways
+        - stations
+        - reference
+      properties:
+        icao:
+          type: string
+        name:
+          type: string
+        country:
+          type: string
+        ad_category:
+          $ref: "#/components/schemas/AerodromeCategory"
+        lat:
+          type: number
+          format: double
+        lon:
+          type: number
+          format: double
+        elevation_ft:
+          type: integer
+        mag_var_deg:
+          type: number
+          format: double
+          nullable: true
+        mag_var_year:
+          type: integer
+          nullable: true
+        primary_freq_mhz:
+          type: string
+          nullable: true
+        primary_ats_callsign:
+          type: string
+          nullable: true
+        ats_remarks:
+          type: string
+          nullable: true
+        fuel_grades:
+          type: array
+          items:
+            type: string
+          nullable: true
+        chart_ref:
+          type: string
+          nullable: true
+        own_metar:
+          type: boolean
+        own_taf:
+          type: boolean
+        runways:
+          type: array
+          items:
+            $ref: "#/components/schemas/Runway"
+        stations:
+          type: array
+          items:
+            $ref: "#/components/schemas/AerodromeStation"
+        reference:
+          $ref: "#/components/schemas/ReferenceMetadata"
+
+    RevisionDiffItem:
+      type: object
+      required:
+        - path
+      properties:
+        path:
+          type: string
+        old_value:
+          nullable: true
+        new_value:
+          nullable: true
+
+    PilotProfileData:
+      type: object
+      additionalProperties: false
+      required:
+        - night_vfr_privilege
+      properties:
+        home_base:
+          type: string
+          nullable: true
+        night_vfr_privilege:
+          type: boolean
+
+    PilotProfileUpdate:
+      type: object
+      additionalProperties: false
+      required:
+        - base_rev_no
+        - night_vfr_privilege
+      properties:
+        base_rev_no:
+          type: integer
+          minimum: 0
+        home_base:
+          type: string
+          nullable: true
+        night_vfr_privilege:
+          type: boolean
+
+    PilotProfileResponse:
+      type: object
+      required:
+        - id
+        - rev_no
+        - data
+        - data_hash
+        - created_at
+        - messages
+      properties:
+        id:
+          type: string
+          format: uuid
+        rev_no:
+          type: integer
+        data:
+          $ref: "#/components/schemas/PilotProfileData"
+        data_hash:
+          type: string
+        import_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlausibilityMessage"
+
+    PersonalMinimaThresholds:
+      type: object
+      additionalProperties: false
+      required:
+        - ceiling_aal_green_min_ft
+        - visibility_green_min_km
+        - crosswind_green_max_kt
+        - tailwind_green_max_kt
+        - surface_wind_green_max_kt
+        - gust_spread_green_max_kt
+        - temp_dewpoint_spread_green_min_c
+      properties:
+        ceiling_aal_green_min_ft:
+          type: integer
+        visibility_green_min_km:
+          type: number
+          format: double
+        crosswind_green_max_kt:
+          type: integer
+        tailwind_green_max_kt:
+          type: integer
+        surface_wind_green_max_kt:
+          type: integer
+        gust_spread_green_max_kt:
+          type: integer
+        temp_dewpoint_spread_green_min_c:
+          type: number
+          format: double
+        headwind_enroute_green_max_kt:
+          type: integer
+          nullable: true
+        cloud_clearance_margin_ft:
+          type: integer
+          nullable: true
+
+    FuelMargins:
+      type: object
+      additionalProperties: false
+      required:
+        - contingency_pct
+        - extra_margin_min
+        - final_reserve_min
+      properties:
+        contingency_pct:
+          type: number
+          format: double
+        extra_margin_min:
+          type: integer
+        final_reserve_min:
+          type: integer
+
+    PersonalMinimaData:
+      type: object
+      additionalProperties: false
+      required:
+        - personal_minima
+        - fuel_margins
+      properties:
+        personal_minima:
+          $ref: "#/components/schemas/PersonalMinimaThresholds"
+        fuel_margins:
+          $ref: "#/components/schemas/FuelMargins"
+
+    PersonalMinimaUpdate:
+      type: object
+      additionalProperties: false
+      required:
+        - base_rev_no
+        - personal_minima
+        - fuel_margins
+      properties:
+        base_rev_no:
+          type: integer
+          minimum: 0
+        personal_minima:
+          $ref: "#/components/schemas/PersonalMinimaThresholds"
+        fuel_margins:
+          $ref: "#/components/schemas/FuelMargins"
+
+    PersonalMinimaRevision:
+      type: object
+      required:
+        - id
+        - rev_no
+        - data
+        - data_hash
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        rev_no:
+          type: integer
+        data:
+          $ref: "#/components/schemas/PersonalMinimaData"
+        data_hash:
+          type: string
+        import_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    PersonalMinimaResponse:
+      type: object
+      required:
+        - current
+        - diff_from_previous
+        - messages
+      properties:
+        current:
+          $ref: "#/components/schemas/PersonalMinimaRevision"
+        previous:
+          $ref: "#/components/schemas/PersonalMinimaRevision"
+          nullable: true
+        diff_from_previous:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevisionDiffItem"
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlausibilityMessage"
+
+    RevisionStatus:
+      type: string
+      enum:
+        - unverified
+        - confirmed
+
+    AircraftTypeIdentity:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          nullable: true
+        name:
+          type: string
+          nullable: true
+        icao_type_designator:
+          type: string
+          nullable: true
+        wtc:
+          type: string
+          nullable: true
+        engine_model:
+          type: string
+          nullable: true
+        propeller_model:
+          type: string
+          nullable: true
+        carburetted:
+          type: boolean
+          nullable: true
+        fiki:
+          type: boolean
+          nullable: true
+        icao_type_note:
+          type: string
+          nullable: true
+        carburetted_note:
+          type: string
+          nullable: true
+        variants_note:
+          type: string
+          nullable: true
+        variant_cruise_verified:
+          nullable: true
+        poh_ref:
+          nullable: true
+
+    AircraftTypeLimitations:
+      type: object
+      additionalProperties: false
+      required:
+        - max_demonstrated_crosswind_kt
+        - mtow_kg
+      properties:
+        max_demonstrated_crosswind_kt:
+          type: number
+          format: double
+        mtow_kg:
+          type: number
+          format: double
+        mtow_native_lb:
+          type: number
+          format: double
+          nullable: true
+        mtow_native_kg:
+          type: number
+          format: double
+          nullable: true
+        max_ramp_kg:
+          type: number
+          format: double
+          nullable: true
+        max_ramp_native_lb:
+          type: number
+          format: double
+          nullable: true
+        max_landing_kg:
+          type: number
+          format: double
+          nullable: true
+        max_baggage_kg:
+          type: number
+          format: double
+          nullable: true
+        max_baggage_native_lb:
+          type: number
+          format: double
+          nullable: true
+        service_ceiling_ft:
+          type: integer
+          nullable: true
+        absolute_ceiling_ft:
+          type: integer
+          nullable: true
+        max_operating_altitude_ft:
+          type: integer
+          nullable: true
+        max_operating_altitude_note:
+          type: string
+          nullable: true
+        v_speeds:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+    AircraftTypeFuel:
+      type: object
+      additionalProperties: false
+      required:
+        - total_l
+        - unusable_l
+        - usable_l
+      properties:
+        total_l:
+          type: number
+          format: double
+        unusable_l:
+          type: number
+          format: double
+        usable_l:
+          type: number
+          format: double
+        total_native_gal:
+          type: number
+          format: double
+          nullable: true
+        total_per_tank_l:
+          type: number
+          format: double
+          nullable: true
+        unusable_native_gal:
+          type: number
+          format: double
+          nullable: true
+        unusable_per_tank_l:
+          type: number
+          format: double
+          nullable: true
+        usable_native_gal:
+          type: number
+          format: double
+          nullable: true
+        usable_per_tank_l:
+          type: number
+          format: double
+          nullable: true
+        primary_fuel:
+          type: string
+          nullable: true
+        primary_fuel_note:
+          type: string
+          nullable: true
+        alternate_fuel:
+          nullable: true
+        alternate_fuel_note:
+          type: string
+          nullable: true
+        fuel_density_kg_per_l:
+          type: number
+          format: double
+          nullable: true
+        fuel_density_note:
+          type: string
+          nullable: true
+        taxi_fuel_l:
+          type: number
+          format: double
+          nullable: true
+        poh_taxi_fuel_l:
+          type: number
+          format: double
+          nullable: true
+        taxi_fuel_native_lb:
+          type: number
+          format: double
+          nullable: true
+        taxi_fuel_note:
+          type: string
+          nullable: true
+        landing_allowance_l:
+          type: number
+          format: double
+          nullable: true
+        poh_landing_allowance_l:
+          type: number
+          format: double
+          nullable: true
+        landing_allowance_note:
+          type: string
+          nullable: true
+
+    AircraftTypeCruiseDefault:
+      type: object
+      additionalProperties: false
+      required:
+        - tas_kt
+        - fuel_flow_l_h
+      properties:
+        tas_kt:
+          type: number
+          format: double
+        fuel_flow_l_h:
+          type: number
+          format: double
+        profile:
+          type: string
+          nullable: true
+        reference_pressure_alt_ft:
+          type: number
+          format: double
+          nullable: true
+        wheel_fairings_installed:
+          type: boolean
+          nullable: true
+        tas_note:
+          type: string
+          nullable: true
+        fuel_flow_gph:
+          type: number
+          format: double
+          nullable: true
+        rpm:
+          type: number
+          format: double
+          nullable: true
+        mp_in_hg:
+          type: number
+          format: double
+          nullable: true
+
+    AircraftCruiseProfile:
+      type: object
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+          nullable: true
+        power_pct:
+          nullable: true
+        mixture:
+          type: string
+          nullable: true
+        fuel_flow_gph:
+          type: number
+          format: double
+          nullable: true
+        fuel_flow_l_h:
+          type: number
+          format: double
+          nullable: true
+        fuel_flow_skydemon_l_h:
+          type: number
+          format: double
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        points:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    AircraftTypeCruiseProfiles:
+      type: object
+      additionalProperties: false
+      properties:
+        notes:
+          nullable: true
+        wheel_fairings_adjustment_kt:
+          nullable: true
+        non_isa_correction:
+          nullable: true
+        profiles:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/AircraftCruiseProfile"
+          nullable: true
+
+    AircraftTypeData:
+      type: object
+      additionalProperties: false
+      required:
+        - limitations
+        - fuel
+        - cruise_default
+      properties:
+        verification_caveat:
+          type: string
+          nullable: true
+        identity:
+          $ref: "#/components/schemas/AircraftTypeIdentity"
+          nullable: true
+        limitations:
+          $ref: "#/components/schemas/AircraftTypeLimitations"
+        fuel:
+          $ref: "#/components/schemas/AircraftTypeFuel"
+        cruise_default:
+          $ref: "#/components/schemas/AircraftTypeCruiseDefault"
+        cruise_profiles:
+          $ref: "#/components/schemas/AircraftTypeCruiseProfiles"
+          nullable: true
+        sources:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+    AircraftTypeRevision:
+      type: object
+      required:
+        - id
+        - rev_no
+        - data
+        - data_hash
+        - status
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        rev_no:
+          type: integer
+        code:
+          type: string
+        name:
+          type: string
+        data:
+          $ref: "#/components/schemas/AircraftTypeData"
+        data_hash:
+          type: string
+        import_id:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: "#/components/schemas/RevisionStatus"
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    AircraftTypeUpsert:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - name
+        - data
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        data:
+          $ref: "#/components/schemas/AircraftTypeData"
+
+    AircraftTypeUpdate:
+      type: object
+      additionalProperties: false
+      required:
+        - base_rev_no
+        - code
+        - name
+        - data
+      properties:
+        base_rev_no:
+          type: integer
+          minimum: 0
+        code:
+          type: string
+        name:
+          type: string
+        data:
+          $ref: "#/components/schemas/AircraftTypeData"
+
+    AircraftTypeDetail:
+      type: object
+      required:
+        - id
+        - code
+        - name
+        - current_revision
+        - diff_from_previous
+        - diff_from_last_confirmed
+        - messages
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        current_revision:
+          $ref: "#/components/schemas/AircraftTypeRevision"
+        previous_revision:
+          $ref: "#/components/schemas/AircraftTypeRevision"
+          nullable: true
+        last_confirmed_revision:
+          $ref: "#/components/schemas/AircraftTypeRevision"
+          nullable: true
+        diff_from_previous:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevisionDiffItem"
+        diff_from_last_confirmed:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevisionDiffItem"
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlausibilityMessage"
+
+    AircraftTypeList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AircraftTypeDetail"
+
+    AircraftResolutionSource:
+      type: string
+      enum:
+        - preferred
+        - last_used
+        - none
+
+    RegistrationWeightAndBalance:
+      type: object
+      additionalProperties: false
+      required:
+        - empty_mass_kg
+        - empty_arm_m
+      properties:
+        empty_mass_kg:
+          type: number
+          format: double
+        empty_arm_m:
+          type: number
+          format: double
+        empty_mass_lb:
+          type: number
+          format: double
+          nullable: true
+        empty_arm_in:
+          type: number
+          format: double
+          nullable: true
+        empty_arm_computed_m:
+          type: number
+          format: double
+          nullable: true
+        empty_arm_computed_in:
+          type: number
+          format: double
+          nullable: true
+        empty_moment_kg_m:
+          type: number
+          format: double
+          nullable: true
+        empty_moment_in_lb:
+          type: number
+          format: double
+          nullable: true
+        weighing_date:
+          type: string
+          nullable: true
+        weighing_report_in_inputs:
+          type: boolean
+          nullable: true
+        weighing_doc:
+          nullable: true
+        wb_excel_crosscheck:
+          nullable: true
+        skydemon_crosscheck:
+          nullable: true
+
+    RegistrationData:
+      type: object
+      additionalProperties: false
+      required:
+        - weight_and_balance
+      properties:
+        verification_caveat:
+          type: string
+          nullable: true
+        variant:
+          type: string
+          nullable: true
+        serial_number:
+          type: string
+          nullable: true
+        operator:
+          type: string
+          nullable: true
+        fuel_flow_factor_pct:
+          type: number
+          format: double
+          nullable: true
+        type_poh_applicability_note:
+          type: string
+          nullable: true
+        weight_and_balance:
+          $ref: "#/components/schemas/RegistrationWeightAndBalance"
+        fpl_fields:
+          type: object
+          additionalProperties: true
+          nullable: true
+        installed_avionics_notes:
+          type: array
+          items:
+            type: string
+          nullable: true
+        sources:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+    RegistrationRevision:
+      type: object
+      required:
+        - id
+        - rev_no
+        - data
+        - data_hash
+        - status
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        rev_no:
+          type: integer
+        registration:
+          type: string
+        type_id:
+          type: string
+          format: uuid
+        type_code:
+          type: string
+        active:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/RegistrationData"
+        data_hash:
+          type: string
+        import_id:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: "#/components/schemas/RevisionStatus"
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    RegistrationUpsert:
+      type: object
+      additionalProperties: false
+      required:
+        - registration
+        - type_id
+        - active
+        - data
+      properties:
+        registration:
+          type: string
+        type_id:
+          type: string
+          format: uuid
+        active:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/RegistrationData"
+
+    RegistrationUpdate:
+      type: object
+      additionalProperties: false
+      required:
+        - base_rev_no
+        - registration
+        - type_id
+        - active
+        - data
+      properties:
+        base_rev_no:
+          type: integer
+          minimum: 0
+        registration:
+          type: string
+        type_id:
+          type: string
+          format: uuid
+        active:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/RegistrationData"
+
+    RegistrationDetail:
+      type: object
+      required:
+        - id
+        - registration
+        - type_id
+        - type_code
+        - type_name
+        - active
+        - is_preferred
+        - current_revision
+        - diff_from_previous
+        - diff_from_last_confirmed
+        - messages
+      properties:
+        id:
+          type: string
+          format: uuid
+        registration:
+          type: string
+        type_id:
+          type: string
+          format: uuid
+        type_code:
+          type: string
+        type_name:
+          type: string
+        active:
+          type: boolean
+        is_preferred:
+          type: boolean
+        current_revision:
+          $ref: "#/components/schemas/RegistrationRevision"
+        previous_revision:
+          $ref: "#/components/schemas/RegistrationRevision"
+          nullable: true
+        last_confirmed_revision:
+          $ref: "#/components/schemas/RegistrationRevision"
+          nullable: true
+        diff_from_previous:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevisionDiffItem"
+        diff_from_last_confirmed:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevisionDiffItem"
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlausibilityMessage"
+
+    RegistrationList:
+      type: object
+      required:
+        - items
+        - resolution_source
+        - preferred_inactive
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegistrationDetail"
+        preferred_registration_id:
+          type: string
+          format: uuid
+          nullable: true
+        resolved_registration_id:
+          type: string
+          format: uuid
+          nullable: true
+        resolution_source:
+          $ref: "#/components/schemas/AircraftResolutionSource"
+        preferred_inactive:
+          type: boolean
+
+    ImportKind:
+      type: string
+      enum:
+        - pilot
+        - minima
+        - aircraft_type
+        - registration
+
+    ImportResult:
+      type: string
+      enum:
+        - ok
+        - rejected
+
+    ImportRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - document
+      properties:
+        kind:
+          $ref: "#/components/schemas/ImportKind"
+        document:
+          type: string
+          description: UTF-8 YAML or JSON document to import
+
+    ImportRevisionSummary:
+      type: object
+      required:
+        - id
+        - rev_no
+        - data_hash
+      properties:
+        id:
+          type: string
+          format: uuid
+        entity_id:
+          type: string
+          format: uuid
+          nullable: true
+        rev_no:
+          type: integer
+        data_hash:
+          type: string
+        status:
+          $ref: "#/components/schemas/RevisionStatus"
+          nullable: true
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    ImportResponse:
+      type: object
+      required:
+        - import_id
+        - kind
+        - result
+        - file_sha256
+        - messages
+        - diff_from_previous
+      properties:
+        import_id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/ImportKind"
+        result:
+          $ref: "#/components/schemas/ImportResult"
+        file_sha256:
+          type: string
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlausibilityMessage"
+        revision:
+          $ref: "#/components/schemas/ImportRevisionSummary"
+          nullable: true
+        diff_from_previous:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevisionDiffItem"
+
+    SourceMode:
+      type: string
+      enum:
+        - auto
+        - manual
+
+    SourceHealthStatus:
+      type: string
+      enum:
+        - missing
+        - running
+        - ok
+        - stale
+        - failed
+
+    SourceStatus:
+      type: object
+      required:
+        - source
+        - enabled
+        - mode
+        - status
+        - expired
+      properties:
+        source:
+          type: string
+        enabled:
+          type: boolean
+        mode:
+          $ref: "#/components/schemas/SourceMode"
+        status:
+          $ref: "#/components/schemas/SourceHealthStatus"
+        edition:
+          type: string
+          nullable: true
+        valid_from:
+          type: string
+          format: date
+          nullable: true
+        valid_to:
+          type: string
+          format: date
+          nullable: true
+        expired:
+          type: boolean
+        hash:
+          type: string
+          nullable: true
+        last_ok_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    SystemStatusResponse:
+      type: object
+      required:
+        - seed
+      properties:
+        seed:
+          $ref: "#/components/schemas/SourceStatus"

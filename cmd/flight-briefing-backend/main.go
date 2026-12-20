@@ -6,12 +6,20 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/labstack/echo/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/api"
+	"github.com/muhlba91/flight-briefing-backend/internal/auth"
 	"github.com/muhlba91/flight-briefing-backend/internal/configuration"
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/transport"
 )
@@ -23,6 +31,8 @@ var (
 	Version = "local"
 	Gitsha  = "unknown"
 )
+
+var errUnknownCommand = errors.New("unknown command")
 
 // main is the entry point of the application.
 func main() {
@@ -41,10 +51,58 @@ func main() {
 }
 
 func run(ctx context.Context, logger *slog.Logger, args []string) error {
-	cfg, err := configuration.Parse(args)
+	cli, err := configuration.Parse(args)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to parse configuration: %w", err)
 	}
+
+	switch cli.Command {
+	case configuration.CommandMigrate:
+		return runMigrate(ctx, logger, cli.Migrate)
+	case configuration.CommandSeed:
+		return runSeed(ctx, logger, cli.Seed)
+	case configuration.CommandServe:
+		return runServe(ctx, logger, cli.Serve)
+	default:
+		return fmt.Errorf("%w: %q", errUnknownCommand, cli.Command)
+	}
+}
+
+func runMigrate(ctx context.Context, logger *slog.Logger, cfg configuration.MigrateConfig) error {
+	logger.InfoContext(ctx, "applying migrations",
+		slog.String(logging.KeyVersion, Version), slog.String(logging.KeyGitsha, Gitsha))
+	if err := db.Migrate(ctx, cfg.DatabaseOwnerURL, logger); err != nil {
+		return fmt.Errorf("failed to run migrations: %w", err)
+	}
+	logger.InfoContext(ctx, "migrations complete")
+	return nil
+}
+
+func runSeed(ctx context.Context, logger *slog.Logger, cfg configuration.SeedConfig) error {
+	logger.InfoContext(ctx, "loading reference seed",
+		slog.String(logging.KeyVersion, Version), slog.String(logging.KeyGitsha, Gitsha))
+	summary, err := db.LoadSeedFile(ctx, cfg.DatabaseOwnerURL, cfg.File)
+	if err != nil {
+		return fmt.Errorf("failed to load reference seed: %w", err)
+	}
+	logger.InfoContext(ctx, "reference seed loaded",
+		slog.String(logging.KeyEdition, summary.Edition),
+		slog.String(logging.KeyValidFrom, summary.ValidFrom),
+		slog.String(logging.KeyValidTo, summary.ValidTo),
+		slog.Int(logging.KeyAerodromes, summary.Aerodromes),
+		slog.Int(logging.KeyRunways, summary.Runways),
+		slog.Int(logging.KeyStations, summary.Stations),
+		slog.Int(logging.KeyDefaultPins, summary.DefaultPins),
+	)
+	return nil
+}
+
+func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config) error {
+	pool, err := db.OpenPool(ctx, cfg.DatabaseAppURL)
+	if err != nil {
+		return fmt.Errorf("failed to open database pool: %w", err)
+	}
+	defer pool.Close()
 
 	listenConfig := net.ListenConfig{}
 	apiListener, err := listenConfig.Listen(ctx, "tcp", cfg.APIAddress)
@@ -56,9 +114,55 @@ func run(ctx context.Context, logger *slog.Logger, args []string) error {
 		return errors.Join(fmt.Errorf("failed to listen on %q: %w", cfg.InternalAddress, err), apiListener.Close())
 	}
 
+	registry := prometheus.NewRegistry()
+	authService := auth.NewService(auth.Config{
+		IssuerURL:         cfg.OIDCIssuerURL,
+		ClientID:          cfg.OIDCClientID,
+		ClientSecret:      cfg.OIDCClientSecret,
+		RedirectURL:       cfg.OIDCRedirectURL,
+		AllowedSubs:       cfg.OIDCAllowedSubs,
+		CookieSecure:      cfg.CookieSecure,
+		SessionSlidingTTL: cfg.SessionSlidingTTL,
+		SessionMaxTTL:     cfg.SessionMaxTTL,
+		AuthRateLimit:     cfg.AuthRateLimit,
+	}, auth.NewPGStore(pool), logger, registry)
+
+	apiHandler := api.NewHandler(pool, logger)
+	servers := transport.New(
+		logger,
+		apiHandler,
+		transport.WithAuth(authService),
+		transport.WithRegistry(registry),
+		transport.WithStatusFunc(func(reqCtx context.Context) (api.SystemStatusResponse, error) {
+			return api.SeedStatus(reqCtx, pool, time.Now().UTC())
+		}),
+	)
+	servers.Internal.GET("/readyz", readyzHandler(logger, pool))
+
 	logger.InfoContext(ctx, "starting",
 		slog.String(logging.KeyVersion, Version), slog.String(logging.KeyGitsha, Gitsha))
-	err = transport.New(logger, api.Handler{}).Serve(ctx, apiListener, internalListener)
+	err = servers.Serve(ctx, apiListener, internalListener)
 	logger.InfoContext(ctx, "stopped")
-	return err
+	if err != nil {
+		return fmt.Errorf("failed to serve: %w", err)
+	}
+	return nil
+}
+
+func readyzHandler(logger *slog.Logger, pool *pgxpool.Pool) echo.HandlerFunc {
+	return readyzCheckHandler(logger, func(ctx context.Context) error {
+		return db.CheckSchemaReady(ctx, pool)
+	})
+}
+
+func readyzCheckHandler(logger *slog.Logger, check func(context.Context) error) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		if err := check(c.Request().Context()); err != nil {
+			logger.ErrorContext(c.Request().Context(), "readiness check failed", slog.Any(logging.KeyError, err))
+			return c.JSON(http.StatusServiceUnavailable, api.Error{
+				Message: http.StatusText(http.StatusServiceUnavailable),
+			})
+		}
+		return c.JSON(http.StatusOK, api.Health{Status: api.Ok})
+	}
 }

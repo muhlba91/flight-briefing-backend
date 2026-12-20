@@ -15,32 +15,81 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/api"
+	"github.com/muhlba91/flight-briefing-backend/internal/auth"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 )
 
 const (
 	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 15 * time.Second
 	writeTimeout      = 30 * time.Second
 	idleTimeout       = 2 * time.Minute
 	shutdownTimeout   = 10 * time.Second
 	bodyLimit         = 1 << 20 // bytes
+	importBodyLimit   = 2 << 20 // bytes; accommodates a 1 MiB YAML document inside JSON
 )
+
+// StatusFunc returns the reference seed manifest status reported on internal /status.
+type StatusFunc func(ctx context.Context) (api.SystemStatusResponse, error)
+
+// Option configures optional dependencies of Servers built by New.
+type Option func(*options)
+
+type options struct {
+	authService *auth.Service
+	registry    *prometheus.Registry
+	statusFunc  StatusFunc
+}
 
 // Servers holds the handlers of the public API and of the internal port.
 type Servers struct {
 	// API serves the API contract.
 	API *echo.Echo
-	// Internal serves health and metrics and must not be exposed publicly.
+	// Internal serves health, status and metrics and must not be exposed publicly.
 	Internal *echo.Echo
 
 	logger *slog.Logger
 }
 
+// WithAuth wires OIDC login routes, default-deny session validation, CSRF protection and /api/auth rate limiting.
+// service: The authentication service.
+func WithAuth(service *auth.Service) Option {
+	return func(o *options) {
+		o.authService = service
+	}
+}
+
+// WithRegistry configures the Prometheus registry used by HTTP metrics and served on /metrics.
+// registry: The Prometheus registry to register transport metrics with.
+func WithRegistry(registry *prometheus.Registry) Option {
+	return func(o *options) {
+		o.registry = registry
+	}
+}
+
+// WithStatusFunc configures the handler behind the internal /status endpoint on port 9090.
+// fn: The callback returning the seed source manifest status.
+func WithStatusFunc(fn StatusFunc) Option {
+	return func(o *options) {
+		o.statusFunc = fn
+	}
+}
+
 // New builds both handlers.
 // logger: The logger of requests and server events.
 // handler: The implementation of the API contract.
-func New(logger *slog.Logger, handler api.StrictServerInterface) *Servers {
-	registry := prometheus.NewRegistry()
+// opts: Optional transport configuration such as auth, shared metrics registry and status checker.
+func New(logger *slog.Logger, handler api.StrictServerInterface, opts ...Option) *Servers {
+	cfg := options{}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	registry := cfg.registry
+	if registry == nil {
+		registry = prometheus.NewRegistry()
+	}
 
 	public := newEcho(logger)
 	public.Use(
@@ -48,18 +97,59 @@ func New(logger *slog.Logger, handler api.StrictServerInterface) *Servers {
 		newMetrics(registry).middleware(),
 		requestLogger(logger, false),
 		middleware.Recover(),
-		middleware.BodyLimit(bodyLimit),
+		securityHeaders(),
+		noStoreMiddleware(),
+		middleware.BodyLimitWithConfig(middleware.BodyLimitConfig{
+			LimitBytes: bodyLimit,
+			Skipper: func(c *echo.Context) bool {
+				return c.Request().URL.Path == "/api/imports"
+			},
+		}),
 	)
-	api.RegisterHandlers(public, api.NewStrictHandler(handler, nil))
+
+	serverInterface := api.NewStrictHandler(handler, nil)
+	if cfg.authService != nil {
+		public.Use(
+			authRateLimitMiddleware(cfg.authService),
+			defaultDenyAuthMiddleware(cfg.authService),
+		)
+		serverInterface = authServerWrapper{
+			ServerInterface: serverInterface,
+			authService:     cfg.authService,
+		}
+	}
+	public.Use(requireJSONContentType())
+	regOpts := api.RegisterHandlersOptions{
+		OperationMiddlewares: authOperationMiddlewares(middleware.BodyLimit(importBodyLimit)),
+	}
+	api.RegisterHandlersWithOptions(public, serverInterface, regOpts)
 
 	internal := newEcho(logger)
 	internal.Use(requestLogger(logger, true), middleware.Recover())
 	internal.GET("/healthz", func(c *echo.Context) error {
 		return c.JSON(http.StatusOK, api.Health{Status: api.Ok})
 	})
+	internal.GET("/status", statusHandler(logger, cfg.statusFunc))
 	internal.GET("/metrics", echo.WrapHandler(metricsHandler(logger, registry)))
 
 	return &Servers{API: public, Internal: internal, logger: logger}
+}
+
+func statusHandler(logger *slog.Logger, fn StatusFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		if fn == nil {
+			status, _ := api.SeedStatus(c.Request().Context(), nil, time.Now().UTC())
+			return c.JSON(http.StatusOK, status)
+		}
+		status, err := fn(c.Request().Context())
+		if err != nil {
+			logger.ErrorContext(c.Request().Context(), "status check failed", slog.Any(logging.KeyError, err))
+			return c.JSON(http.StatusServiceUnavailable, api.Error{
+				Message: http.StatusText(http.StatusServiceUnavailable),
+			})
+		}
+		return c.JSON(http.StatusOK, status)
+	}
 }
 
 // Serve serves both listeners until the context is canceled or one of them fails, then shuts both down.
@@ -95,6 +185,7 @@ func (s *Servers) serve(ctx context.Context, handler http.Handler, listener net.
 		OnShutdownError: func(err error) { shutdownErr = fmt.Errorf("failed to shut down: %w", err) },
 		BeforeServeFunc: func(server *http.Server) error {
 			server.ReadHeaderTimeout = readHeaderTimeout
+			server.ReadTimeout = readTimeout
 			//nolint:godox // reminder for future SSE endpoints (ADR 2)
 			// TODO: clear WriteTimeout per request via http.ResponseController when SSE endpoints are added.
 			server.WriteTimeout = writeTimeout
@@ -110,9 +201,28 @@ func (s *Servers) serve(ctx context.Context, handler http.Handler, listener net.
 	return shutdownErr
 }
 
+func securityHeaders() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			h := c.Response().Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+			return next(c)
+		}
+	}
+}
+
 func newEcho(logger *slog.Logger) *echo.Echo {
 	return echo.NewWithConfig(echo.Config{
 		Logger:           logger,
 		HTTPErrorHandler: errorHandler(logger),
+		JSONSerializer:   strictJSONSerializer{},
+		IPExtractor: echo.ExtractIPFromXFFHeader(
+			echo.TrustLoopback(true),
+			echo.TrustLinkLocal(true),
+			echo.TrustPrivateNet(true),
+		),
 	})
 }

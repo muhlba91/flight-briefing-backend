@@ -10,13 +10,13 @@ This repository is for the backend of a briefing assistant for VFR (visual fligh
 > Official briefing sources (aeronautical information and meteorological services) remain mandatory.
 
 > [!WARNING]
-> This project is fully AI-generated: code and documentation are written by AI coding assistants. The maintainer reviews all changes except automated dependency updates.
+> This project is AI-generated: AI coding assistants write the code and documentation. Automated checks and AI reviewers examine the changes. The maintainer checks them selectively but **does not review every line or file**, and automated dependency updates are not reviewed. Do not assume a human has verified any particular part.
 
 ---
 
 ## Status
 
-The repository holds an application skeleton: a Go service with a health endpoint and Prometheus metrics. It has no login, database access or briefing function, and nothing is deployed or published. A PostgreSQL database is planned.
+The service implements the platform foundation: a Go service with `migrate`, `seed` and `serve` subcommands, PostgreSQL 19 storage with embedded SQL migrations and `sqlc` queries, a reference seed loader with a synthetic development fixture, generic OIDC PKCE login with server-side sessions and CSRF protection, user settings, station pins, revisioned pilot profiles, personal minima and aircraft profiles with YAML/JSON import and confirmation. Weather ingestion, NOTAM checks and flight briefing generation are planned. Nothing is deployed or published.
 
 ---
 
@@ -26,12 +26,12 @@ The repository holds an application skeleton: a Go service with a health endpoin
 
 ## Continuous Integration and Automations
 
-- GitHub Actions: lints, tests and builds the code and the container image, checks the generated code, scans for secrets, vulnerabilities, licenses and security issues, and prepares releases
+- GitHub Actions: lints, tests (against PostgreSQL 19 and Dex) and builds the code and the container image, checks the generated code, scans for secrets, vulnerabilities, licenses and security issues, and prepares releases
 - Renovate Bot: updates Go modules, images, tools, hooks and actions
 
 ## Development
 
-Tool versions (Go, golangci-lint, actionlint, hadolint, gitleaks, rumdl, Trivy, pre-commit, Python) are managed with [mise](https://mise.jdx.dev): run `mise trust` and `mise install` once, then use `make check`, `make build` and `make run`. See `docs/development.md`.
+Tool versions (Go, sqlc, golangci-lint, actionlint, hadolint, gitleaks, rumdl, Trivy, pre-commit, Python) are managed with mise: run `mise trust` and `mise install` once, then use `make check`, `make build` and `make run`. See `docs/development.md`.
 
 ---
 

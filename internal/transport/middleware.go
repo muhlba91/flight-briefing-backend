@@ -1,9 +1,13 @@
 package transport
 
 import (
+	"errors"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
@@ -70,4 +74,59 @@ func requestLogger(logger *slog.Logger, failuresOnly bool) echo.MiddlewareFunc {
 			return nil
 		},
 	})
+}
+
+// requireJSONContentType rejects non-JSON Content-Type headers on /api/* and non-empty
+// POST/PUT/PATCH bodies that omit Content-Type with 415 Unsupported Media Type before Echo's binder runs.
+func requireJSONContentType() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			req := c.Request()
+			if !strings.HasPrefix(req.URL.Path, "/api/") {
+				return next(c)
+			}
+			ct := strings.TrimSpace(req.Header.Get(echo.HeaderContentType))
+			if ct != "" {
+				mediaType, _, err := mime.ParseMediaType(ct)
+				if err != nil || mediaType != echo.MIMEApplicationJSON {
+					return echo.NewHTTPError(
+						http.StatusUnsupportedMediaType,
+						http.StatusText(http.StatusUnsupportedMediaType),
+					)
+				}
+				return next(c)
+			}
+			if isBodyBearingMethod(req.Method) && requestHasBody(req) {
+				return echo.NewHTTPError(
+					http.StatusUnsupportedMediaType,
+					http.StatusText(http.StatusUnsupportedMediaType),
+				)
+			}
+			return next(c)
+		}
+	}
+}
+
+func isBodyBearingMethod(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch:
+		return true
+	default:
+		return false
+	}
+}
+
+func requestHasBody(req *http.Request) bool {
+	if req.ContentLength > 0 || len(req.TransferEncoding) > 0 {
+		return true
+	}
+	if req.ContentLength == 0 || req.Body == nil || req.Body == http.NoBody {
+		return false
+	}
+	var peek [1]byte
+	n, err := req.Body.Read(peek[:])
+	if n > 0 {
+		return true
+	}
+	return err != nil && !errors.Is(err, io.EOF)
 }

@@ -12,32 +12,63 @@ pre-commit install
 
 ## Run
 
+Start PostgreSQL 19 and [Dex](https://dexidp.io) locally with [Podman](https://podman.io), apply migrations, load a reference seed, then start the server:
+
 ```bash
-# serve on :8080 (API) and :9090 (health and metrics)
-make run
-# list the flags
-go run ./cmd/flight-briefing-backend serve --help
+# start local PostgreSQL and Dex on 127.0.0.1:5432 and 127.0.0.1:5556
+podman compose up -d postgres dex
+# apply embedded SQL migrations
+DB_OWNER_URL="postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing?sslmode=disable" \
+  go run ./cmd/flight-briefing-backend migrate
+# load the synthetic reference seed fixture (or point --file at a local seed YAML file)
+DB_OWNER_URL="postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing?sslmode=disable" \
+  go run ./cmd/flight-briefing-backend seed --file deploy/dev/seed-fixture.yaml
+# serve on :8080 (API) and :9090 (health, readiness, status and metrics)
+# use http://localhost:5173/api/auth/callback for full-stack local login via the Vite dev server;
+# standalone backend tests (OIDC_TEST_DEX=1 make test) use http://127.0.0.1:8080/api/auth/callback
+DB_APP_URL="postgres://flight_briefing_app@127.0.0.1:5432/flight_briefing?sslmode=disable" \
+  OIDC_ISSUER_URL="http://127.0.0.1:5556/dex" \
+  OIDC_CLIENT_ID="flight-briefing-local" \
+  OIDC_CLIENT_SECRET="local-dev-secret-not-for-prod" \
+  OIDC_REDIRECT_URL="http://localhost:5173/api/auth/callback" \
+  OIDC_ALLOWED_SUBS="CiQwMTk0YjhjMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDESBWxvY2Fs" \
+  COOKIE_SECURE="false" \
+  make run
 ```
 
-A flag takes precedence over its environment variable; an empty variable counts as unset.
+List all flags for each subcommand with `go run ./cmd/flight-briefing-backend serve --help`, `go run ./cmd/flight-briefing-backend migrate --help` and `go run ./cmd/flight-briefing-backend seed --help`. A flag takes precedence over its environment variable; an empty variable counts as unset. `/readyz` on the internal port returns 200 only when PostgreSQL is reachable and its applied schema version is at least the version embedded in the binary (a newer schema is accepted). `/status` reports `missing` until `seed` has loaded a reference file.
 
-| Flag | Environment variable | Default |
-| --- | --- | --- |
-| `--api-address` | `API_ADDRESS` | `:8080` |
-| `--internal-address` | `INTERNAL_ADDRESS` | `:9090` |
+| Subcommand | Flag | Environment variable | Default |
+| --- | --- | --- | --- |
+| `migrate` | `--database-owner-url` | `DB_OWNER_URL` | none |
+| `seed` | `--database-owner-url` | `DB_OWNER_URL` | none |
+| `seed` | `--file` | `SEED_FILE` | none |
+| `serve` | `--api-address` | `API_ADDRESS` | `:8080` |
+| `serve` | `--internal-address` | `INTERNAL_ADDRESS` | `:9090` |
+| `serve` | `--database-app-url` | `DB_APP_URL` | none |
+| `serve` | `--oidc-issuer-url` | `OIDC_ISSUER_URL` | none |
+| `serve` | `--oidc-client-id` | `OIDC_CLIENT_ID` | none |
+| `serve` | `--oidc-client-secret` | `OIDC_CLIENT_SECRET` | none |
+| `serve` | `--oidc-redirect-url` | `OIDC_REDIRECT_URL` | none |
+| `serve` | `--oidc-allowed-subs` | `OIDC_ALLOWED_SUBS` | none |
+| `serve` | `--cookie-secure` | `COOKIE_SECURE` | `true` |
+| `serve` | `--session-sliding-ttl` | `SESSION_SLIDING_TTL` | `720h` |
+| `serve` | `--session-max-ttl` | `SESSION_MAX_TTL` | `2160h` |
+| `serve` | `--auth-rate-limit` | `AUTH_RATE_LIMIT` | `20` (requests/min per IP) |
 
 ### Containers
 
-`compose.yaml` runs the backend and PostgreSQL with [Podman](https://podman.io) for local development; the ports are bound to the loopback interface. The backend does not use the database yet.
+`compose.yaml` runs PostgreSQL and Dex by default. The `container` profile builds and runs `migrate` and `backend` against PostgreSQL with all ports bound to loopback as a container smoke test without browser OIDC login (for full login, run the backend on the host against `postgres` and `dex`):
 
 ```bash
-# build and start
-podman compose up --build
+# smoke-test PostgreSQL, migrate and the backend container (no browser login)
+podman compose --profile container up --build
 # stop and remove the containers, network and volume
-podman compose down --volumes
+podman compose --profile container down --volumes
 ```
 
-**Attention**: `podman compose` needs a compose provider such as `podman-compose`, and on macOS a started Podman machine.
+> [!NOTE]
+> `podman compose` needs a compose provider such as `podman-compose`, and on macOS a started Podman machine.
 
 ## Build and Generate
 
@@ -46,7 +77,7 @@ podman compose down --volumes
 make build
 # remove the build and test output
 make clean
-# server code from api/openapi.yaml
+# server code from api/openapi.yaml and queries from internal/db/queries/*.sql
 make generate
 ```
 
@@ -55,13 +86,17 @@ make generate
 ```bash
 # linters, tests, govulncheck, generated code, Trivy scan and secret scan
 make check
+# include the real Dex OIDC end-to-end test (requires local postgres and dex running)
+OIDC_TEST_DEX=1 make test
 # every hook on every file
 pre-commit run --all-files
 ```
 
+`make test` targets the dedicated `flight_briefing_test` database via `DB_TEST_OWNER_URL` and `DB_TEST_APP_URL` (exported as `DB_OWNER_URL` and `DB_APP_URL` to `go test`); tests refuse to run against any database whose name does not end in `_test`. In CI (`CI=true`), PostgreSQL and Dex tests fail rather than skip if their services are unreachable.
+
 `make help` lists all targets. [Conform](https://github.com/siderolabs/conform) checks commit messages in the `commit-msg` hook and on pull requests.
 
-`make scan` and the `Trivy` job run [Trivy](https://trivy.dev): they fail on a known vulnerability of any severity, unknown included, on a license missing from the allow list in `trivy.yaml` and on a third-party component without a license in the CycloneDX SBOM. `make scan` writes the SBOM to `bin/`, the job uploads it as a workflow artifact. The license check needs `jq`. The `Container Build` job builds the image with Buildx, scans it with Trivy (uploading SARIF and failing on any known vulnerability) and smoke-tests `/api/health` and `/healthz`.
+`make scan` and the `Trivy` job run [Trivy](https://trivy.dev): they fail on a known vulnerability of any severity, unknown included, on a license missing from the allow list in `trivy.yaml` and on a third-party component without a license in the CycloneDX SBOM. `make scan` writes the SBOM to `bin/`, the job uploads it as a workflow artifact. The license check needs `jq`. The `Container Build` job builds the image with Buildx, scans it with Trivy to upload SARIF and fail on any known vulnerability, and smoke-tests `migrate`, `seed` (with `deploy/dev/seed-fixture.yaml`) and `serve` against PostgreSQL 19 across `/api/health`, `/api/me` returning 401, `/healthz`, `/readyz`, `/status` and `/metrics`.
 
 ## Releases
 

@@ -12,7 +12,21 @@
     "dockerfile",
     "docker-compose",
     "pre-commit",
-    "mise"
+    "mise",
+    "custom.regex"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "update pinned container images passed to docker run in GitHub Actions workflows",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.*\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\s)(?<depName>(?:docker\\.io|ghcr\\.io)/[a-z0-9./_-]+):(?<currentValue>[a-zA-Z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})(?:\\s|\\\\|$)"
+      ],
+      "datasourceTemplate": "docker"
+    }
   ],
   "packageRules": [
     {

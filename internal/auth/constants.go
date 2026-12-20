@@ -1,0 +1,38 @@
+package auth
+
+import "time"
+
+const (
+	// SessionCookieName is the HttpOnly cookie carrying the opaque session token.
+	SessionCookieName = "fb_session"
+	// TransactionCookieName is the short-lived HttpOnly cookie carrying OIDC PKCE state and nonce.
+	TransactionCookieName = "fb_oidc_tx"
+	// CSRFHeaderName is the HTTP header carrying the session's CSRF token on mutating requests.
+	CSRFHeaderName = "X-Csrf-Token"
+
+	authCookiePath   = "/api/auth"
+	rootCookiePath   = "/"
+	loginErrorPrefix = "/login?error="
+	txCookieMaxAge   = 300 // seconds
+	tokenByteLength  = 32
+	oidcHTTPTimeout  = 10 * time.Second
+
+	defaultSlidingTTL    = 720 * time.Hour
+	defaultMaxTTL        = 2160 * time.Hour
+	defaultRateLimit     = 20
+	secondsPerMinute     = 60.0
+	retryAfterSeconds    = "60"
+	rateLimiterExpiresIn = 5 * time.Minute
+	sessionTouchInterval = 5 * time.Minute
+
+	callbackErrAccessDenied = "access_denied"
+	callbackErrInvalidState = "invalid_state"
+	callbackErrAuthFailed   = "auth_failed"
+
+	eventLoginStarted    = "login_started"
+	eventCallbackOK      = "callback_ok"
+	eventCallbackFailed  = "callback_failed"
+	eventDiscoveryFailed = "discovery_failed"
+	eventSubForbidden    = "sub_forbidden"
+	eventLogoutOK        = "logout_ok"
+)
