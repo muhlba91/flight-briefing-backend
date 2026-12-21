@@ -3,10 +3,12 @@ RUMDL        ?= rumdl
 GITLEAKS     ?= gitleaks
 GOLANGCILINT ?= golangci-lint
 HADOLINT     ?= hadolint
+SHELLCHECK   ?= shellcheck
 SQLC         ?= sqlc
 TRIVY        ?= trivy
 
 ARTIFACT_NAME     := flight-briefing-backend
+IMAGE             ?= $(ARTIFACT_NAME):local
 TESTPARALLELISM   := 8
 GENERATED         := internal/api/api.gen.go
 OAPI_CODEGEN      := go tool oapi-codegen -config api/oapi-codegen.yaml
@@ -16,7 +18,7 @@ SBOM              ?= bin/sbom.cdx.json
 DB_TEST_OWNER_URL ?= postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing_test?sslmode=disable
 DB_TEST_APP_URL   ?= postgres://flight_briefing_app@127.0.0.1:5432/flight_briefing_test?sslmode=disable
 
-.PHONY: help check lint lint-go lint-markdown lint-actions lint-containerfile fix secrets test vulncheck scan license-gate build clean run generate generate-check
+.PHONY: help check lint lint-go lint-markdown lint-actions lint-containerfile lint-shell fix secrets test vulncheck scan license-gate build smoke clean run generate generate-check
 
 .DEFAULT_GOAL := help
 
@@ -25,7 +27,7 @@ help: ## list the targets
 
 check: lint test vulncheck generate-check scan secrets ## run all checks
 
-lint: lint-go lint-markdown lint-actions lint-containerfile ## run all linters
+lint: lint-go lint-markdown lint-actions lint-containerfile lint-shell ## run all linters
 
 lint-go: ## run golangci-lint and go vet
 	$(GOLANGCILINT) run -c .golangci.yml
@@ -39,6 +41,9 @@ lint-actions: ## run actionlint on the workflows
 
 lint-containerfile: ## run hadolint on the Containerfile
 	$(HADOLINT) Containerfile
+
+lint-shell: ## run shellcheck on shell scripts
+	$(SHELLCHECK) .github/scripts/*.sh
 
 fix: ## format the Go code
 	$(GOLANGCILINT) fmt -c .golangci.yml
@@ -69,6 +74,9 @@ license-gate: ## require a license for every third-party component in the SBOM
 
 build: ## build the binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.Version=$(VERSION) -X main.Gitsha=$(GITSHA)" -o bin/$(ARTIFACT_NAME) ./cmd/$(ARTIFACT_NAME)
+
+smoke: ## smoke-test a built container image against PostgreSQL
+	.github/scripts/smoke.sh $(IMAGE)
 
 clean: ## remove the build and test output
 	rm -rf bin covprofile

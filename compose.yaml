@@ -75,8 +75,8 @@ services:
     environment:
       DB_APP_URL: postgres://flight_briefing_app@postgres:5432/flight_briefing?sslmode=disable
       COOKIE_SECURE: "false"
-    # longer than the 10 s the servers wait for running requests
-    stop_grace_period: 15s
+    # longer than the 65 s the server waits for running requests
+    stop_grace_period: 70s
     depends_on:
       postgres:
         condition: service_healthy
