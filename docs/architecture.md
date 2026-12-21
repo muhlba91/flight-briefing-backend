@@ -28,11 +28,12 @@ flowchart LR
     pilot -->|logs in| idp
     api -->|lazy OIDC discovery and token exchange| idp
     api -->|pgxpool and sqlc| db
+    api -->|single-station METAR and TAF| sources
     jobs -.-> db
     jobs -.-> sources
 ```
 
-In local development the frontend's dev and preview servers forward `/api` to the backend.
+In local development the frontend's dev and preview servers forward `/api` to the backend. Asynchronous briefing execution for planned multi-source jobs is specified in [ADR 9](adr/0009-asynchronous-briefing-execution.md).
 
 ## Ports
 
@@ -50,6 +51,9 @@ flowchart TD
     main["cmd/flight-briefing-backend"] --> configuration["internal/configuration"]
     main --> logging["internal/logging"]
     main --> db["internal/db"]
+    main --> rules["internal/rules"]
+    main --> weather["internal/weather"]
+    main --> briefing["internal/briefing"]
     main --> auth["internal/auth"]
     main --> api["internal/api"]
     main --> transport["internal/transport"]
@@ -57,9 +61,18 @@ flowchart TD
     transport --> auth
     transport --> logging
     api --> auth
+    api --> briefing
     api --> db
     api --> profiles["internal/profiles"]
     api --> logging
+    briefing --> db
+    briefing --> profiles
+    briefing --> rules
+    briefing --> weather
+    briefing --> crosswind["internal/crosswind"]
+    briefing --> daylight["internal/daylight"]
+    briefing --> logging
+    weather --> daylight
     auth --> db
     auth --> profiles
     auth --> logging
@@ -67,10 +80,15 @@ flowchart TD
     queries["internal/db/queries/*.sql"] -.->|make generate| db
 ```
 
-- `cmd/flight-briefing-backend`: entry point, subcommands (`serve`, `migrate`, `seed`), pool and signal handling
+- `cmd/flight-briefing-backend`: entry point, subcommands (`serve`, `migrate`, `seed`), embedded rule validation at startup, pool and signal handling
 - `internal/configuration`: command line and environment variables, parsed by [kong](https://github.com/alecthomas/kong)
 - `internal/logging`: JSON logger and structured log keys
 - `internal/db`: PostgreSQL pool, transaction helper, embedded `goose` migrations, reference seed loader and `sqlc` queries
+- `internal/rules`: embedded `limits.yaml` thresholds, startup validator and canonical planned unchecked items
+- `internal/daylight`: Meeus/NOAA solar ephemeris for BCMT, sunrise, sunset, ECET and daylight margin checks
+- `internal/crosswind`: runway filtering, analytical worst-case wind sweeps, conservative rounding and tie-breaking
+- `internal/weather`: NOAA AWC single-station HTTP client with TTL cache and cooldown, strict METAR/TAF parsers, station selector and TAF timeline evaluator
+- `internal/briefing`: deterministic minima engine, quick-check/flight orchestration, snapshot persistence and change-since-mark diffing
 - `internal/auth`: generic OIDC PKCE login with lazy discovery, server-side sessions, CSRF protection, per-IP auth rate limiting and auth metrics
 - `internal/profiles`: YAML and JSON import parser, plausibility and raise-only validation, canonical hashing and revision diffing
 - `internal/api`: server code generated from `api/openapi.yaml` and its handlers
@@ -115,7 +133,8 @@ erDiagram
 ## Database, Migrations and Immutability
 
 - Deployments run `flight-briefing-backend migrate` as an init container from the same image as `serve`, connecting under the non-superuser owner role (`flight_briefing_owner`) with `goose`'s PostgreSQL session locker so concurrent runs serialize safely. The initial schema migration fails loudly if `flight_briefing_app` does not exist.
-- Reference aerodrome, runway, weather station and default station-pin data is loaded separately through `flight-briefing-backend seed --file <path>` under `DB_OWNER_URL` after `migrate`. The container image contains no seed file; operators mount a seed YAML file at runtime and pass `--allow-older` only for intentional rollbacks to an earlier `edition_valid_from` date. `deploy/dev/seed-fixture.yaml` shows the expected format (`source`, `origin`, `airac_edition`, `edition_valid_from`, `edition_valid_to` and non-empty `aerodromes` with `lat`/`lon`/`elevation_ft`, `runways`, `stations` with `lat`/`lon`/`elevation_ft` and `station_pins`). The loader acquires a PostgreSQL transaction advisory lock, refuses unknown keys, YAML aliases, non-finite or out-of-range values, invalid enums or runway designators and older editions without `--allow-older`, upserts the edition idempotently (supporting validity extensions and new editions while preserving prior `reference_version` rows), updates `reference.source_manifest` and backfills default station pins for users who have none yet. Before any seed is loaded, `/readyz` returns 200 and `/status` reports `missing`.
+- Reference aerodrome, runway, weather station and default station-pin data is loaded separately through `flight-briefing-backend seed --file <path>` under `DB_OWNER_URL` after `migrate`. The container image contains no seed file; operators mount a seed YAML file at runtime (`deploy/dev/seed-fixture.yaml` shows the expected format), and the loader validates the file, updates `reference.source_manifest` and backfills default station pins for users who have none yet. Cited-edition immutability, canonical hashing, in-place `edition_valid_to` updates, concurrency checks and `--allow-older` rollbacks are specified in [Seed Immutability and Rollback](maintenance.md#seed-immutability-and-rollback). Before any seed is loaded, `/readyz` returns 200 and `/status` reports `missing`.
+- Migration 0002 allows null ratings on informational awareness notes (`kind = 'note'`, enforced by `chk_finding_kind_rating`). It also bounds flight ETD window offsets to 0 to 1440 minutes via `chk_flight_etd_window`, indexes `app.snapshot_reference (ref_id)` for cited-edition checks and indexes `app.flight (briefed_snapshot_id)` via `idx_flight_briefed_snapshot_id` for marked-snapshot lookups.
 - `serve` connects as `flight_briefing_app` with least-privilege grants: no DDL rights, `USAGE` on `public` with `SELECT` on `public.goose_db_version`, read-only access to `reference.*`, column-level `UPDATE` on `app.app_user (email, last_login_at)` and `app.session (last_seen_at, expires_at, revoked_at)`, `SELECT, INSERT` only on append-only history tables (`app.import`, `app.pilot_profile_revision`, `app.personal_minima_revision`), `SELECT, INSERT, UPDATE (status, confirmed_at)` only on `app.aircraft_type_revision` and `app.registration_revision`, and no `UPDATE` privilege on the five snapshot tables.
 - `/readyz` queries `public.goose_db_version` as `flight_briefing_app` and returns 503 while the applied schema version is older than the migrations embedded in the binary. A newer schema version is accepted, so migrations must remain backward-compatible with the previous application version (expand and contract) across rolling upgrades.
 - Database `BEFORE UPDATE` and `BEFORE DELETE` triggers on `app.briefing_snapshot`, `app.snapshot_input`, `app.snapshot_reference`, `app.finding` and `app.not_checked_item` block in-place updates and require a transaction-local `app.delete_reason` setting (`retention` or `flight_delete`) before any snapshot deletion.
@@ -125,9 +144,10 @@ erDiagram
 
 - [oapi-codegen](https://github.com/oapi-codegen/oapi-codegen) generates a strict server from `api/openapi.yaml`: handlers take and return typed values.
 - Each API request gets an ID in `X-Request-Id`. A client value of up to 64 letters, digits, `.`, `_` or `-` is kept. Handlers read it from the request context with `logging.RequestID`.
-- One `log/slog` JSON line per API request holds the ID, method, path, route, status, latency and error; the query string, cookies, tokens and personal data are never logged. The internal port logs failures only. A status of 500 or above is logged as an error.
+- One `log/slog` JSON line per API request holds the ID, method, path, route, status, latency and error; the query string, cookies, tokens and personal data are never logged. Statuses below 500 are logged at `DEBUG` so routine traffic stays quiet at the default `INFO` level (`LOG_LEVEL`), while statuses of 500 or above are logged at `ERROR`. The internal port logs failures only.
 - API error responses carry the HTTP status text only, except structured validation messages on 422 responses and blocking registration names on 409 aircraft type delete conflicts; a failed `/metrics` scrape answers with a fixed message, while the error and any panic stack go to the log.
 - Request bodies are limited to 1 MiB at the Echo layer (2 MiB on `/api/imports` so a 1 MiB YAML or JSON document fits inside the JSON envelope), and profile import documents are capped at 1 MiB with YAML nesting depth and alias limits enforced.
+- Centralized transport middleware rejects NUL bytes (raw, percent-encoded and JSON-escaped `\u0000` or `\U0000`) and invalid UTF-8 in URL paths, query strings and request bodies, and rejects unpaired JSON UTF-16 surrogates in request bodies, with HTTP 422 (`ValidationError` on standard routes and `ImportResponse` with `result: "rejected"` on `POST /api/imports`). Bodyless methods (`GET`, `HEAD`, `OPTIONS`) skip body inspection so malformed bodies do not break read endpoints or `GET /api/health`; unreadable or truncated bodies on body-bearing methods return HTTP 400. `POST /api/imports` also rejects YAML `!!binary` tags and runs a recursive post-decode check on all decoded strings so NUL bytes or invalid UTF-8 cannot reach PostgreSQL. Upstream weather responses containing NUL bytes or invalid UTF-8 fail at fetch with no raw text kept and record the rejection in `not_checked`, rather than returning HTTP 500.
 - All matched routes on the API listener are protected by a default-deny auth middleware except the explicit public allow-list (`GET /api/health`, `GET /api/auth/login`, `GET /api/auth/callback`). Authenticated routes require a valid `fb_session` cookie backed by `app.session` (`revoked_at IS NULL`, sliding and hard expiration checks) and re-check `OIDC_ALLOWED_SUBS` on every request. Mutating calls (`POST`, `PUT`, `PATCH`, `DELETE`) also require a matching `X-CSRF-Token` header verified in constant time. `/api/auth/*` and `/api/me` set `Cache-Control: no-store`, and the API listener sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` on responses. Echo trusts `X-Forwarded-For` only from loopback, link-local and private networks and applies its built-in per-IP rate limiter on `/api/auth/*`.
 - Revisioned profile and aircraft updates require `base_rev_no` optimistic locking (409 on stale revision); aircraft confirmation targets named revisions at `POST /api/aircraft/types/{id}/revisions/{rev}/confirm` and `POST /api/aircraft/registrations/{id}/revisions/{rev}/confirm` (409 if not the latest revision); deleting an unused aircraft type or registration removes its row and cascades revisions, while deleting one referenced by flights sets `deleted_at` and keeps revisions.
 - Every user-owned query filters by `user_id` from the authenticated session; accessing another user's resource returns 404.
@@ -138,6 +158,11 @@ erDiagram
   - `auth_session_rejections_total`: rejected session checks by `reason` (`missing`, `invalid`, `sub_not_allowed`)
   - `auth_csrf_rejections_total`: mutating requests rejected for missing or mismatched CSRF tokens
   - `auth_rate_limit_rejections_total`: `/api/auth/*` requests rejected by the per-IP rate limiter
+  - `weather_awc_requests_total`: outbound NOAA AWC requests by `kind` (`metar` or `taf`) and `outcome`: `ok`, `empty` or `error`
+  - `weather_awc_request_duration_seconds`: outbound NOAA AWC request latency histogram by `kind` and `outcome`
+  - `weather_awc_cache_events_total`: weather cache lookups by `kind` and `event` (`hit`, `miss`, `bypass`, `cooldown`)
+  - `weather_awc_semaphore_wait_seconds`: time in seconds spent waiting to acquire the global NOAA AWC concurrency semaphore
+  - `weather_parse_unknown_tokens_total`: unrecognized weather report tokens by `report_kind` (`METAR`, `SPECI`, `TAF`)
   - Standard Go runtime and process collectors
 
-On SIGINT or SIGTERM both servers stop accepting connections and wait up to 10 s for running requests.
+On SIGINT or SIGTERM both servers stop accepting connections and wait up to 65 s for running requests. See [Operations](operations.md) for production timeouts, roles and deployment order.
