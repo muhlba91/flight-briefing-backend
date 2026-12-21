@@ -16,7 +16,7 @@ This repository is for the backend of a briefing assistant for VFR (visual fligh
 
 ## Status
 
-The service implements the platform foundation: a Go service with `migrate`, `seed` and `serve` subcommands, PostgreSQL 19 storage with embedded SQL migrations and `sqlc` queries, a reference seed loader with a synthetic development fixture, generic OIDC PKCE login with server-side sessions and CSRF protection, user settings, station pins, revisioned pilot profiles, personal minima and aircraft profiles with YAML/JSON import and confirmation. Weather ingestion, NOTAM checks and flight briefing generation are planned. Nothing is deployed or published.
+The service implements the platform foundation and single-aerodrome quick-check briefings: a Go service with `migrate`, `seed` and `serve` subcommands, PostgreSQL 19 storage with embedded SQL migrations and `sqlc` queries, a reference seed loader with cited-edition immutability and a synthetic development fixture, generic OIDC PKCE login with server-side sessions and CSRF protection, user settings, station pins, revisioned pilot, personal minima and aircraft profiles with YAML/JSON import and confirmation, single-station NOAA AWC METAR/TAF ingestion and strict parsing, deterministic weather, runway crosswind and solar daylight evaluation, and quick-check flight and immutable snapshot endpoints. Route flight planning, winds aloft, fuel planning, weight and balance, airspace/terrain and NOTAM checks are planned. Nothing is deployed or published.
 
 ---
 
@@ -26,7 +26,7 @@ The service implements the platform foundation: a Go service with `migrate`, `se
 
 ## Continuous Integration and Automations
 
-- GitHub Actions: lints, tests (against PostgreSQL 19 and Dex) and builds the code and the container image, checks the generated code, scans for secrets, vulnerabilities, licenses and security issues, and prepares releases
+- GitHub Actions: lints, tests (against PostgreSQL 19 and Dex) and builds the code and the container image, checks the generated code, scans for secrets, vulnerabilities, licenses and security issues and prepares releases
 - Renovate Bot: updates Go modules, images, tools, hooks and actions
 
 ## Development

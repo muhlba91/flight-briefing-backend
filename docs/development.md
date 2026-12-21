@@ -56,12 +56,18 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `serve` | `--session-sliding-ttl` | `SESSION_SLIDING_TTL` | `720h` |
 | `serve` | `--session-max-ttl` | `SESSION_MAX_TTL` | `2160h` |
 | `serve` | `--auth-rate-limit` | `AUTH_RATE_LIMIT` | `20` (requests/min per IP) |
+| `serve` | `--awc-base-url` | `AWC_BASE_URL` | `https://aviationweather.gov` |
+| `serve` | `--awc-timeout` | `AWC_TIMEOUT` | `10s` (max `19875ms`) |
+| `serve` | `--awc-metar-cache-ttl` | `AWC_METAR_CACHE_TTL` | `5m` |
+| `serve` | `--awc-taf-cache-ttl` | `AWC_TAF_CACHE_TTL` | `10m` |
+| `serve` | `--awc-refresh-cooldown` | `AWC_REFRESH_COOLDOWN` | `15s` |
+| `serve` | `--awc-max-concurrency` | `AWC_MAX_CONCURRENCY` | `8` |
 
 ### Reference Seed
 
-The container image contains no seed file. In a deployment, mount a seed YAML file and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL` after `migrate`. Pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) only when rolling back to an edition with an earlier `edition_valid_from` date.
+The container image contains no seed file. In a deployment, mount a seed YAML file and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL` after `migrate`. `deploy/dev/seed-fixture.yaml` shows the expected seed schema and is used for local runs and tests.
 
-`deploy/dev/seed-fixture.yaml` shows the expected seed format. A seed file must provide `source` (`seed`), `origin` (`seed`), `airac_edition`, `edition_valid_from`, `edition_valid_to` and non-empty `aerodromes` (each with `lat`, `lon` and `elevation_ft`), `runways`, `stations` (each with `lat`, `lon` and `elevation_ft`) and `station_pins`. The loader refuses unknown keys, YAML aliases, non-finite or out-of-range numbers, invalid enum values or runway designators, and an edition with an earlier `edition_valid_from` date unless `--allow-older` is set.
+Cited-edition immutability, canonical hashing, in-place `edition_valid_to` updates, `-r2` fixes and `--allow-older` rollbacks are documented in [Seed Immutability and Rollback](maintenance.md#seed-immutability-and-rollback); see [Maintenance](maintenance.md) for field-by-field seed and rule upkeep details.
 
 ### Containers
 
@@ -100,6 +106,8 @@ pre-commit run --all-files
 ```
 
 `make test` targets the dedicated `flight_briefing_test` database via `DB_TEST_OWNER_URL` and `DB_TEST_APP_URL` (exported as `DB_OWNER_URL` and `DB_APP_URL` to `go test`); tests refuse to run against any database whose name does not end in `_test`. In CI (`CI=true`), PostgreSQL and Dex tests fail rather than skip if their services are unreachable.
+
+`internal/weather/testdata/mivek_golden.json` stores cross-check output generated offline from `metar-taf-parser-mivek` 1.13.1 (pinned in `scripts/requirements-mivek.txt`) for Go parser parity tests. To regenerate it after updating `internal/weather/testdata/mivek_fixtures.json`, run `scripts/generate_mivek_golden.py` inside a local Python virtual environment; Python is dev-only and never used at runtime or in CI.
 
 `make help` lists all targets. [Conform](https://github.com/siderolabs/conform) checks commit messages in the `commit-msg` hook and on pull requests.
 
