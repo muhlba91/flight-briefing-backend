@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 )
 
 // HasErrors reports whether any message in msgs has severity "error".
@@ -44,19 +46,35 @@ func ValidatePilot(data PilotData, knownAerodrome func(string) bool) []Message {
 	return msgs
 }
 
-// ValidatePersonalMinima validates personal minima against fixed RED boundaries and raise-only floors.
+// ValidatePersonalMinima validates personal minima against embedded RED boundaries and raise-only floors.
 // data: The personal minima and fuel margin values to validate.
 // activeTypeCrosswindLimits: Optional max demonstrated crosswind limits in knots of the user's aircraft types.
 func ValidatePersonalMinima(data PersonalMinimaData, activeTypeCrosswindLimits []float64) []Message {
+	return ValidatePersonalMinimaWithRules(data, activeTypeCrosswindLimits, rules.MustLoad())
+}
+
+// ValidatePersonalMinimaWithRules validates personal minima against loadedRules RED boundaries and raise-only floors.
+// data: The personal minima and fuel margin values to validate.
+// activeTypeCrosswindLimits: Optional max demonstrated crosswind limits in knots of the user's aircraft types.
+// loadedRules: The validated briefing rules providing fixed RED boundaries; falls back to embedded rules if nil.
+func ValidatePersonalMinimaWithRules(
+	data PersonalMinimaData,
+	activeTypeCrosswindLimits []float64,
+	loadedRules *rules.Rules,
+) []Message {
+	if loadedRules == nil {
+		loadedRules = rules.MustLoad()
+	}
+	fixed := loadedRules.Fixed
 	msgs := make([]Message, 0)
 	pm := data.PersonalMinima
 	fm := data.FuelMargins
 
-	msgs = append(msgs, validateWeatherMinima(pm)...)
+	msgs = append(msgs, validateWeatherMinima(pm, fixed)...)
 	msgs = append(msgs, validateFuelMargins(fm)...)
 
 	for _, limit := range activeTypeCrosswindLimits {
-		if limit > 0 && float64(pm.CrosswindGreenMaxKt) >= limit-AircraftCrosswindRedMarginKt {
+		if limit > 0 && float64(pm.CrosswindGreenMaxKt) >= limit-fixed.AircraftCrosswindRedMarginKt {
 			msgs = append(msgs, warnMsg(
 				"personal_exceeds_aircraft_red",
 				"personal_minima.crosswind_green_max_kt",
@@ -68,31 +86,36 @@ func ValidatePersonalMinima(data PersonalMinimaData, activeTypeCrosswindLimits [
 	return msgs
 }
 
-func validateWeatherMinima(pm PersonalMinimaThresholds) []Message {
+func validateWeatherMinima(pm PersonalMinimaThresholds, fixed rules.FixedLimits) []Message {
 	msgs := make([]Message, 0)
-	if pm.CeilingAALGreenMinFt < MinCeilingAALGreenFt {
+	minVisibilityKm := float64(fixed.VisibilityLegalRedM) / metersPerKilometer
+	maxTailwindKt := int(math.Round(fixed.TailwindSafetyRedKt))
+	maxSurfaceWindKt := int(math.Round(fixed.SurfaceWindSafetyRedKt))
+	maxGustSpreadKt := int(math.Round(fixed.GustSpreadSafetyRedKt))
+
+	if pm.CeilingAALGreenMinFt < fixed.CeilingLegalRedFt {
 		msgs = append(msgs, errMsg("below_red_boundary", "personal_minima.ceiling_aal_green_min_ft",
-			fmt.Sprintf("ceiling_aal_green_min_ft must be at least %d ft", MinCeilingAALGreenFt)))
+			fmt.Sprintf("ceiling_aal_green_min_ft must be at least %d ft", fixed.CeilingLegalRedFt)))
 	}
-	if !isFinite(pm.VisibilityGreenMinKm) || pm.VisibilityGreenMinKm < MinVisibilityGreenKm {
+	if !isFinite(pm.VisibilityGreenMinKm) || pm.VisibilityGreenMinKm < minVisibilityKm {
 		msgs = append(msgs, errMsg("below_red_boundary", "personal_minima.visibility_green_min_km",
-			fmt.Sprintf("visibility_green_min_km must be at least %.1f km", MinVisibilityGreenKm)))
+			fmt.Sprintf("visibility_green_min_km must be at least %.1f km", minVisibilityKm)))
 	}
 	if pm.CrosswindGreenMaxKt < 0 {
 		msgs = append(msgs, errMsg(codeInvalidMinima, "personal_minima.crosswind_green_max_kt",
 			"crosswind_green_max_kt must be non-negative"))
 	}
-	if pm.TailwindGreenMaxKt < 0 || pm.TailwindGreenMaxKt > MaxTailwindGreenKt {
+	if pm.TailwindGreenMaxKt < 0 || pm.TailwindGreenMaxKt > maxTailwindKt {
 		msgs = append(msgs, errMsg(codeExceedsRedBoundary, "personal_minima.tailwind_green_max_kt",
-			fmt.Sprintf("tailwind_green_max_kt must be between 0 and %d kt", MaxTailwindGreenKt)))
+			fmt.Sprintf("tailwind_green_max_kt must be between 0 and %d kt", maxTailwindKt)))
 	}
-	if pm.SurfaceWindGreenMaxKt < 0 || pm.SurfaceWindGreenMaxKt > MaxSurfaceWindGreenKt {
+	if pm.SurfaceWindGreenMaxKt < 0 || pm.SurfaceWindGreenMaxKt > maxSurfaceWindKt {
 		msgs = append(msgs, errMsg(codeExceedsRedBoundary, "personal_minima.surface_wind_green_max_kt",
-			fmt.Sprintf("surface_wind_green_max_kt must be between 0 and %d kt", MaxSurfaceWindGreenKt)))
+			fmt.Sprintf("surface_wind_green_max_kt must be between 0 and %d kt", maxSurfaceWindKt)))
 	}
-	if pm.GustSpreadGreenMaxKt < 0 || pm.GustSpreadGreenMaxKt > MaxGustSpreadGreenKt {
+	if pm.GustSpreadGreenMaxKt < 0 || pm.GustSpreadGreenMaxKt > maxGustSpreadKt {
 		msgs = append(msgs, errMsg(codeExceedsRedBoundary, "personal_minima.gust_spread_green_max_kt",
-			fmt.Sprintf("gust_spread_green_max_kt must be between 0 and %d kt", MaxGustSpreadGreenKt)))
+			fmt.Sprintf("gust_spread_green_max_kt must be between 0 and %d kt", maxGustSpreadKt)))
 	}
 	if !isFinite(pm.TempDewpointSpreadGreenMinC) || pm.TempDewpointSpreadGreenMinC < 0 {
 		msgs = append(msgs, errMsg(codeInvalidMinima, "personal_minima.temp_dewpoint_spread_green_min_c",

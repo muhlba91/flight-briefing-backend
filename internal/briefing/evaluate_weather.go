@@ -1,0 +1,1786 @@
+package briefing
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
+)
+
+type metarEvalMode int
+
+const (
+	metarModeContextOnly metarEvalMode = iota
+	metarModeEscalation
+	metarModePrimary
+)
+
+type preparedMetar struct {
+	inputID        uuid.UUID
+	selected       weather.SelectedStation
+	metar          *weather.Metar
+	eval           weather.MetarEvalResult
+	staleAt        time.Time
+	hasUnknownToks bool
+	mode           metarEvalMode
+}
+
+type preparedTaf struct {
+	inputID        uuid.UUID
+	selected       weather.SelectedStation
+	taf            *weather.Taf
+	eval           weather.TafEvalResult
+	staleAt        time.Time
+	hasUnknownToks bool
+	coversWindow   bool
+}
+
+type aerodromeWeatherContext struct {
+	aerodrome              AerodromeEvalInput
+	inputs                 []SnapshotInput
+	notChecked             []NotCheckedItem
+	missingItems           []InputsStatusMissingItem
+	ratedMetars            []preparedMetar
+	overlappingTafs        []preparedTaf
+	hasCoveringTaf         bool
+	tafSubstitute          string
+	metarSubstitute        string
+	requiresCurrentMetar   bool
+	hasCurrentOwnOrRefMet  bool
+	distantProxyOnly       bool
+	hasUnknownTokens       bool
+	hasUsableWeather       bool
+	weatherGapCapReason    string
+	metarStaleAfterMinutes int
+}
+
+type mergedWeatherCheck struct {
+	rating            string
+	subType           *string
+	basis             *string
+	callout           string
+	capReason         string
+	stationICAO       string
+	stationCategory   string
+	sourceKind        string
+	elevDiffFt        int
+	rawBaseFt         *int
+	adjustedCeilFt    *int
+	ceilingUnknown    bool
+	cloudLabel        string
+	visM              *int
+	dewSpreadC        *float64
+	tempC             *float64
+	dewpointC         *float64
+	inputIDs          []uuid.UUID
+	staleAt           *time.Time
+	tafTrendLabel     string
+	tafTrendRating    string
+	escalationOnly    bool
+	hasOwnOrRefSource bool
+}
+
+func prepareAerodromeWeather(
+	ad AerodromeEvalInput,
+	in EvalInput,
+) aerodromeWeatherContext {
+	staleMin := in.Rules.MetarStaleAfterMin()
+	mode, requiresMetar := resolveMetarMode(ad, in)
+
+	wctx := aerodromeWeatherContext{
+		aerodrome:              ad,
+		inputs:                 make([]SnapshotInput, 0, len(ad.Stations)),
+		notChecked:             make([]NotCheckedItem, 0),
+		missingItems:           make([]InputsStatusMissingItem, 0),
+		ratedMetars:            make([]preparedMetar, 0, len(ad.Stations)),
+		overlappingTafs:        make([]preparedTaf, 0, len(ad.Stations)),
+		requiresCurrentMetar:   requiresMetar,
+		metarStaleAfterMinutes: staleMin,
+	}
+
+	for _, stICAO := range ad.MissingPinnedStations {
+		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   fmt.Sprintf("pinned station %s not found in active reference seed", stICAO),
+			Reason: ReasonMissing,
+		})
+	}
+
+	tafThresholds := weather.TafThresholds{
+		CeilingRedFt:          in.Rules.CeilingLegalRedFt(),
+		VisibilityRedM:        in.Rules.VisibilityLegalRedM(),
+		SurfaceWindRedKt:      in.Rules.SurfaceWindSafetyRedKt(),
+		GustSpreadRedKt:       in.Rules.GustSpreadSafetyRedKt(),
+		CeilingGreenMinFt:     in.Minima.Data.CeilingAALGreenMinFt,
+		VisibilityGreenMinM:   int(math.Round(in.Minima.Data.VisibilityGreenMinKm * metersPerKilometer)),
+		SurfaceWindGreenMaxKt: float64(in.Minima.Data.SurfaceWindGreenMaxKt),
+		GustSpreadGreenMaxKt:  float64(in.Minima.Data.GustSpreadGreenMaxKt),
+	}
+
+	for _, sr := range ad.Stations {
+		if sr.MetarFetched || stationSupportsReport(sr.Selected.Station, sourceMetar) {
+			processStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
+		}
+		if sr.TafFetched || stationSupportsReport(sr.Selected.Station, sourceTaf) {
+			processStationTaf(&wctx, sr, ad, in.NowUTC, tafThresholds)
+		}
+	}
+
+	finalizeWeatherContext(&wctx)
+	return wctx
+}
+
+func resolveMetarMode(ad AerodromeEvalInput, in EvalInput) (metarEvalMode, bool) {
+	lead := in.ETD.UTC().Sub(in.NowUTC.UTC())
+	isDepOrTarget := ad.Role == RoleTarget || ad.Role == RoleDeparture
+
+	if isDepOrTarget {
+		if lead < departurePhaseMaxLead {
+			return metarModePrimary, true
+		}
+		if lead <= metarEscalationMaxLead {
+			return metarModeEscalation, false
+		}
+		return metarModeContextOnly, false
+	}
+
+	// destination and alternate aerodromes never require a METAR to stay green,
+	// but include available own or reference METAR as co-primary when target ETA is within 2h
+	targetLead := ad.TargetTime.UTC().Sub(in.NowUTC.UTC())
+	if targetLead < departurePhaseMaxLead {
+		return metarModePrimary, false
+	}
+	if lead <= dayOfFlightPhaseMaxLead && targetLead <= metarEscalationMaxLead {
+		return metarModeEscalation, false
+	}
+	return metarModeContextOnly, false
+}
+
+func newStationSnapshotInput(
+	inputID uuid.UUID,
+	source string,
+	subject string,
+	st weather.SelectedStation,
+	fetchedAt time.Time,
+	nowUTC time.Time,
+) SnapshotInput {
+	stICAO := st.Station.ICAO
+	cat := st.Category
+	dist := st.DistanceNM
+	brg := st.BearingDeg
+	elev := st.ElevDiffFt
+	if fetchedAt.IsZero() {
+		fetchedAt = nowUTC
+	}
+	return SnapshotInput{
+		ID:              inputID,
+		Source:          source,
+		Subject:         subject,
+		StationICAO:     &stICAO,
+		StationCategory: &cat,
+		FetchedAt:       fetchedAt.UTC(),
+		DistanceNM:      &dist,
+		BearingDeg:      &brg,
+		ElevDiffFt:      &elev,
+	}
+}
+
+func recordStationFetchOrParseFailure(
+	wctx *aerodromeWeatherContext,
+	rec SnapshotInput,
+	stationICAO string,
+	source string,
+	fetchErr error,
+	parseErr error,
+	rawText string,
+) bool {
+	if fetchErr != nil {
+		rec.Status = InputStatusFailed
+		wctx.inputs = append(wctx.inputs, rec)
+		if errors.Is(fetchErr, weather.ErrInvalidWeatherText) {
+			recordInvalidWeatherTextRejection(wctx, stationICAO, source)
+			return true
+		}
+		recordMissingInput(wctx, stationICAO, source, InputStatusFailed, nil)
+		return true
+	}
+	if parseErr != nil {
+		rec.Status = InputStatusFailed
+		if errors.Is(parseErr, weather.ErrInvalidWeatherText) {
+			wctx.inputs = append(wctx.inputs, rec)
+			recordInvalidWeatherTextRejection(wctx, stationICAO, source)
+			return true
+		}
+		if rawText != "" {
+			raw := rawText
+			rec.Payload = &raw
+		}
+		wctx.inputs = append(wctx.inputs, rec)
+		recordMissingInput(wctx, stationICAO, source, InputStatusFailed, nil)
+		return true
+	}
+	return false
+}
+
+func recordInvalidWeatherTextRejection(wctx *aerodromeWeatherContext, stationICAO, source string) {
+	wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
+		Subject: stationICAO,
+		Source:  source,
+		Status:  InputStatusFailed,
+	})
+	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+		ID: mustUUIDv7(),
+		Item: fmt.Sprintf(
+			"%s from %s rejected: response contained NUL byte or invalid UTF-8",
+			strings.ToUpper(source),
+			stationICAO,
+		),
+		Reason: ReasonMissing,
+	})
+}
+
+func processStationMetar(
+	wctx *aerodromeWeatherContext,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	mode metarEvalMode,
+	thresholds weather.TafThresholds,
+) {
+	inputID := mustUUIDv7()
+	st := sr.Selected
+	stICAO := st.Station.ICAO
+	cat := st.Category
+	rec := newStationSnapshotInput(
+		inputID,
+		sourceMetar,
+		wctx.aerodrome.Aerodrome.ICAO,
+		st,
+		sr.MetarFetchedAt,
+		nowUTC,
+	)
+
+	if recordStationFetchOrParseFailure(
+		wctx,
+		rec,
+		stICAO,
+		sourceMetar,
+		sr.MetarFetchErr,
+		sr.MetarParseErr,
+		sr.MetarRaw,
+	) {
+		return
+	}
+	if sr.Metar == nil || sr.Metar.IsNil || sr.Metar.IsCanceled {
+		handleMissingMetar(wctx, &rec, st, nowUTC)
+		return
+	}
+
+	raw := sr.Metar.RawText
+	if raw == "" {
+		raw = sr.MetarRaw
+	}
+	issued := sr.Metar.IssuedAtUTC.UTC()
+	staleAt := weather.MetarStaleAt(st.Station, issued, wctx.metarStaleAfterMinutes)
+	rec.IssuedAt = &issued
+	rec.ValidTo = &staleAt
+	if raw != "" {
+		rec.Payload = &raw
+	}
+
+	if !nowUTC.UTC().Before(staleAt) {
+		rec.Status = InputStatusStale
+		wctx.inputs = append(wctx.inputs, rec)
+		recordMissingInput(wctx, stICAO, sourceMetar, InputStatusStale, nil)
+		return
+	}
+
+	rec.Status = InputStatusOK
+	wctx.inputs = append(wctx.inputs, rec)
+
+	hasUnknown := recordUnknownMetarTokens(wctx, stICAO, sr.Metar)
+	if !shouldIncludeMetarForRating(wctx, cat, mode) {
+		return
+	}
+
+	recordRatedMetar(wctx, inputID, sr, ad, staleAt, hasUnknown, mode, thresholds)
+}
+
+func recordRatedMetar(
+	wctx *aerodromeWeatherContext,
+	inputID uuid.UUID,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	staleAt time.Time,
+	hasUnknown bool,
+	mode metarEvalMode,
+	thresholds weather.TafThresholds,
+) {
+	st := sr.Selected
+	stICAO := st.Station.ICAO
+	cat := st.Category
+
+	evalRes, evalErr := weather.EvaluateMetarWithTrendsAt(weather.MetarEvalInput{
+		Metar:          sr.Metar,
+		WindowStartUTC: ad.WindowStart.UTC(),
+		WindowEndUTC:   ad.WindowEnd.UTC(),
+		CoreStartUTC:   ad.CoreStart.UTC(),
+		CoreEndUTC:     ad.CoreEnd.UTC(),
+		StationElevFt:  st.Station.ElevationFt,
+		FieldElevFt:    ad.Aerodrome.ElevationFt,
+		IsOwnStation:   cat == weather.StationCategoryOwn,
+		Thresholds:     thresholds,
+	})
+	if evalErr != nil {
+		return
+	}
+
+	if metarHasWeatherUnknown(sr.Metar, evalRes.OverlappingTrends) {
+		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   reasonWeatherSensorInop,
+			Reason: ReasonMissing,
+		})
+	}
+
+	if cat == weather.StationCategoryOwn || cat == weather.StationCategoryReference {
+		wctx.hasCurrentOwnOrRefMet = true
+		if cat == weather.StationCategoryReference && wctx.metarSubstitute == "" {
+			wctx.metarSubstitute = stICAO
+		}
+	}
+
+	wctx.ratedMetars = append(wctx.ratedMetars, preparedMetar{
+		inputID:        inputID,
+		selected:       st,
+		metar:          sr.Metar,
+		eval:           evalRes,
+		staleAt:        staleAt,
+		hasUnknownToks: hasUnknown,
+		mode:           mode,
+	})
+}
+
+func metarHasWeatherUnknown(m *weather.Metar, overlappingTrends []weather.MetarTrend) bool {
+	if m.Elements.WeatherUnknown {
+		return true
+	}
+	for _, tr := range overlappingTrends {
+		if tr.Elements.WeatherUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+func handleMissingMetar(
+	wctx *aerodromeWeatherContext,
+	rec *SnapshotInput,
+	st weather.SelectedStation,
+	nowUTC time.Time,
+) {
+	avail := weather.EvaluateStationHours(st.Station, nowUTC)
+	if avail.NotYetAvailable {
+		rec.Status = InputStatusNotYetAvailable
+		rec.ExpectedAt = avail.ExpectedAt
+		wctx.inputs = append(wctx.inputs, *rec)
+		recordMissingInput(wctx, st.Station.ICAO, sourceMetar, InputStatusNotYetAvailable, avail.ExpectedAt)
+		return
+	}
+	rec.Status = InputStatusMissing
+	wctx.inputs = append(wctx.inputs, *rec)
+	recordMissingInput(wctx, st.Station.ICAO, sourceMetar, InputStatusMissing, nil)
+}
+
+func recordUnknownMetarTokens(wctx *aerodromeWeatherContext, stICAO string, m *weather.Metar) bool {
+	hasUnknown := false
+	if len(m.UnrecognizedTokens) > 0 {
+		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+			ID: mustUUIDv7(),
+			Item: fmt.Sprintf(
+				"%s METAR unrecognized group (%s)",
+				stICAO,
+				strings.Join(m.UnrecognizedTokens, ", "),
+			),
+			Reason: ReasonUnknownGroup,
+		})
+		hasUnknown = true
+	}
+	if len(m.SkippedUnparseableLines) > 0 {
+		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+			ID: mustUUIDv7(),
+			Item: fmt.Sprintf(
+				"%s METAR unparseable report line(s) (%d)",
+				stICAO,
+				len(m.SkippedUnparseableLines),
+			),
+			Reason: ReasonUnknownGroup,
+		})
+		hasUnknown = true
+	}
+	return hasUnknown
+}
+
+func shouldIncludeMetarForRating(wctx *aerodromeWeatherContext, cat string, mode metarEvalMode) bool {
+	if mode == metarModeContextOnly {
+		return false
+	}
+	// destination/alternate METAR co-primary inclusion uses own or reference stations
+	isDepOrTarget := wctx.aerodrome.Role == RoleTarget || wctx.aerodrome.Role == RoleDeparture
+	return isDepOrTarget || cat != weather.StationCategoryDistantProxy
+}
+
+func processStationTaf(
+	wctx *aerodromeWeatherContext,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	thresholds weather.TafThresholds,
+) {
+	inputID := mustUUIDv7()
+	st := sr.Selected
+	stICAO := st.Station.ICAO
+	rec := newStationSnapshotInput(inputID, sourceTaf, ad.Aerodrome.ICAO, st, sr.TafFetchedAt, nowUTC)
+
+	if recordStationFetchOrParseFailure(wctx, rec, stICAO, sourceTaf, sr.TafFetchErr, sr.TafParseErr, sr.TafRaw) {
+		return
+	}
+	if sr.Taf == nil || sr.Taf.IsNil || sr.Taf.IsCanceled {
+		handleMissingTaf(wctx, &rec, st, ad, nowUTC)
+		return
+	}
+
+	raw := sr.Taf.RawText
+	if raw == "" {
+		raw = sr.TafRaw
+	}
+	issued := sr.Taf.IssuedAtUTC.UTC()
+	validFrom := sr.Taf.ValidFromUTC.UTC()
+	validTo := sr.Taf.ValidToUTC.UTC()
+	rec.IssuedAt = &issued
+	rec.ValidFrom = &validFrom
+	rec.ValidTo = &validTo
+	if raw != "" {
+		rec.Payload = &raw
+	}
+
+	if !nowUTC.UTC().Before(validTo) {
+		rec.Status = InputStatusStale
+		wctx.inputs = append(wctx.inputs, rec)
+		recordMissingInput(wctx, stICAO, sourceTaf, InputStatusStale, nil)
+		return
+	}
+
+	rec.Status = InputStatusOK
+	wctx.inputs = append(wctx.inputs, rec)
+
+	hasUnknown := recordUnknownTafTokens(wctx, stICAO, sr.Taf)
+	inValidity := intervalsOverlap(validFrom, validTo, ad.WindowStart.UTC(), ad.WindowEnd.UTC())
+	if !inValidity {
+		expected := expectedTafPublicationTime(ad.TargetTime, st.Station.TafValidityH)
+		if expected != nil && expected.After(nowUTC) {
+			recordMissingInput(wctx, stICAO, sourceTaf, InputStatusNotYetAvailable, expected)
+		}
+		if !sr.Taf.HasOutOfValidityGroup {
+			return
+		}
+	}
+
+	evalRes, evalErr := weather.EvaluateTafAt(weather.TafEvalInput{
+		Taf:            sr.Taf,
+		TargetTimeUTC:  ad.TargetTime.UTC(),
+		WindowStartUTC: ad.WindowStart.UTC(),
+		WindowEndUTC:   ad.WindowEnd.UTC(),
+		CoreStartUTC:   ad.CoreStart.UTC(),
+		CoreEndUTC:     ad.CoreEnd.UTC(),
+		StationElevFt:  st.Station.ElevationFt,
+		FieldElevFt:    ad.Aerodrome.ElevationFt,
+		IsOwnStation:   st.Category == weather.StationCategoryOwn,
+		Thresholds:     thresholds,
+	})
+	if evalErr != nil {
+		return
+	}
+	if !inValidity && len(evalRes.PrevailingSegments) == 0 && len(evalRes.OverlappingChangeGroups) == 0 {
+		return
+	}
+
+	wctx.overlappingTafs = append(wctx.overlappingTafs, preparedTaf{
+		inputID:        inputID,
+		selected:       st,
+		taf:            sr.Taf,
+		eval:           evalRes,
+		staleAt:        validTo,
+		hasUnknownToks: hasUnknown,
+		coversWindow:   inValidity && !evalRes.OutsideValidity,
+	})
+}
+
+func recordUnknownTafTokens(wctx *aerodromeWeatherContext, stICAO string, taf *weather.Taf) bool {
+	if len(taf.UnrecognizedTokens) == 0 && !taf.HasCorruptGroup && !taf.HasOutOfValidityGroup {
+		return false
+	}
+	detail := strings.Join(taf.UnrecognizedTokens, ", ")
+	if detail == "" {
+		if taf.HasOutOfValidityGroup {
+			detail = "out-of-validity change group"
+		} else {
+			detail = "corrupt change group"
+		}
+	}
+	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+		ID:     mustUUIDv7(),
+		Item:   fmt.Sprintf("%s TAF unrecognized group (%s)", stICAO, detail),
+		Reason: ReasonUnknownGroup,
+	})
+	return true
+}
+
+func handleMissingTaf(
+	wctx *aerodromeWeatherContext,
+	rec *SnapshotInput,
+	st weather.SelectedStation,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+) {
+	avail := weather.EvaluateStationHours(st.Station, nowUTC)
+	if avail.NotYetAvailable {
+		rec.Status = InputStatusNotYetAvailable
+		rec.ExpectedAt = avail.ExpectedAt
+		wctx.inputs = append(wctx.inputs, *rec)
+		recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, avail.ExpectedAt)
+		return
+	}
+	expected := expectedTafPublicationTime(ad.TargetTime, st.Station.TafValidityH)
+	if expected != nil && expected.After(nowUTC) {
+		rec.Status = InputStatusNotYetAvailable
+		rec.ExpectedAt = expected
+		wctx.inputs = append(wctx.inputs, *rec)
+		recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, expected)
+		return
+	}
+	rec.Status = InputStatusMissing
+	wctx.inputs = append(wctx.inputs, *rec)
+	recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusMissing, nil)
+}
+
+func expectedTafPublicationTime(targetUTC time.Time, validityH *int) *time.Time {
+	horizon := defaultTafLeadHorizon
+	if validityH != nil && *validityH > 0 {
+		horizon = time.Duration(*validityH) * time.Hour
+	}
+	exp := targetUTC.UTC().Add(-horizon)
+	return &exp
+}
+
+func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
+	resolveCoveringTaf(wctx)
+	summarizeWeatherSources(wctx)
+	applyTafSubstituteLabel(wctx)
+
+	switch {
+	case wctx.distantProxyOnly:
+		wctx.weatherGapCapReason = "only distant proxy station available"
+	case wctx.hasUnknownTokens:
+		wctx.weatherGapCapReason = "unrecognized group in weather report"
+	case wctx.requiresCurrentMetar && !wctx.hasCurrentOwnOrRefMet:
+		wctx.weatherGapCapReason = "no current own or reference METAR available"
+	case !wctx.hasCoveringTaf:
+		wctx.weatherGapCapReason = "no covering own or reference TAF for flight window"
+	}
+}
+
+func resolveCoveringTaf(wctx *aerodromeWeatherContext) {
+	// determine TAF coverage: own first, then nearest-to-furthest reference station
+	for _, pt := range wctx.overlappingTafs {
+		if pt.coversWindow && pt.selected.Category == weather.StationCategoryOwn {
+			wctx.hasCoveringTaf = true
+			wctx.tafSubstitute = ""
+			return
+		}
+	}
+	for _, pt := range wctx.overlappingTafs {
+		if pt.coversWindow && pt.selected.Category == weather.StationCategoryReference {
+			wctx.hasCoveringTaf = true
+			wctx.tafSubstitute = pt.selected.Station.ICAO
+			return
+		}
+	}
+}
+
+func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
+	usableCount := 0
+	allDistant := true
+	for _, pm := range wctx.ratedMetars {
+		usableCount++
+		if pm.selected.Category != weather.StationCategoryDistantProxy {
+			allDistant = false
+		}
+		if pm.hasUnknownToks {
+			wctx.hasUnknownTokens = true
+		}
+	}
+	for _, pt := range wctx.overlappingTafs {
+		usableCount++
+		if pt.selected.Category != weather.StationCategoryDistantProxy {
+			allDistant = false
+		}
+		if pt.hasUnknownToks {
+			wctx.hasUnknownTokens = true
+		}
+	}
+	wctx.hasUsableWeather = usableCount > 0
+	wctx.distantProxyOnly = usableCount > 0 && allDistant
+}
+
+func applyTafSubstituteLabel(wctx *aerodromeWeatherContext) {
+	if !wctx.hasCoveringTaf || wctx.tafSubstitute == "" {
+		return
+	}
+	subText := buildSubstituteSummary(wctx)
+	for i := range wctx.missingItems {
+		if wctx.missingItems[i].Subject == wctx.aerodrome.Aerodrome.ICAO {
+			wctx.missingItems[i].Substitute = &subText
+		}
+	}
+}
+
+func buildSubstituteSummary(wctx *aerodromeWeatherContext) string {
+	for _, pt := range wctx.overlappingTafs {
+		if pt.selected.Station.ICAO == wctx.tafSubstitute {
+			return fmt.Sprintf(
+				"%s TAF (%.1f NM %s, %+d ft)",
+				pt.selected.Station.ICAO,
+				pt.selected.DistanceNM,
+				compassDirection(pt.selected.BearingDeg),
+				pt.selected.ElevDiffFt,
+			)
+		}
+	}
+	return wctx.tafSubstitute + " TAF"
+}
+
+func evaluateNonWindWeatherChecks(
+	wctx *aerodromeWeatherContext,
+	in EvalInput,
+	seedInvalid bool,
+	seedCapReason string,
+) ([]Finding, []NotCheckedItem) {
+	icao := wctx.aerodrome.Aerodrome.ICAO
+	if !wctx.hasUsableWeather {
+		return buildOutageNonWindFindings(icao, wctx.inputs), nil
+	}
+
+	ceil := evaluateCeilingCheck(wctx, in, seedInvalid, seedCapReason)
+	vis := evaluateVisibilityCheck(wctx, in)
+	ts := evaluateThunderstormCheck(wctx)
+	fz := evaluateFreezingPrecipCheck(wctx)
+
+	findings := []Finding{ceil, vis, ts, fz}
+	extraNotChecked := make([]NotCheckedItem, 0)
+
+	dpFinding, dpNotChecked := evaluateDewpointCheck(wctx, in)
+	if dpFinding != nil {
+		findings = append(findings, *dpFinding)
+	}
+	if dpNotChecked != nil {
+		extraNotChecked = append(extraNotChecked, *dpNotChecked)
+	}
+	return findings, extraNotChecked
+}
+
+func buildOutageNonWindFindings(icao string, inputs []SnapshotInput) []Finding {
+	ids := collectInputIDsForSubject(inputs, icao)
+	codes := []string{
+		rules.CheckCeiling,
+		rules.CheckVisibility,
+		rules.CheckDewpointSpread,
+		rules.CheckThunderstorm,
+		rules.CheckFreezingPrecip,
+	}
+	out := make([]Finding, 0, len(codes))
+	reason := fmt.Sprintf("Weather at %s unavailable: no own, reference, or fallback station data available", icao)
+	for _, code := range codes {
+		c := code
+		r := RatingUnknown
+		vals := map[string]any{"station_status": InputStatusMissing}
+		if code == rules.CheckCeiling {
+			vals[valKeyCeilingState] = CeilingStateUnavailable
+		}
+		out = append(out, Finding{
+			ID:        mustUUIDv7(),
+			Kind:      KindCheck,
+			CheckCode: &c,
+			Subject:   icao,
+			Rating:    &r,
+			Reason:    reason,
+			Values:    vals,
+			InputIDs:  ids,
+		})
+	}
+	return out
+}
+
+func evaluateCeilingCheck(
+	wctx *aerodromeWeatherContext,
+	in EvalInput,
+	seedInvalid bool,
+	seedCapReason string,
+) Finding {
+	icao := wctx.aerodrome.Aerodrome.ICAO
+	personalMin := in.Minima.Data.CeilingAALGreenMinFt
+	ceilingRedFt := in.Rules.CeilingLegalRedFt()
+	var merged *mergedWeatherCheck
+
+	for _, pm := range wctx.ratedMetars {
+		cand := rateMetarCeiling(pm)
+		merged = mergeWeatherCandidate(merged, cand)
+	}
+	for _, pt := range wctx.overlappingTafs {
+		cand := rateTafCeiling(pt, wctx.aerodrome.Aerodrome, personalMin, wctx.hasCoveringTaf)
+		merged = mergeWeatherCandidate(merged, cand)
+	}
+
+	if merged == nil {
+		f := unknownCheckFinding(rules.CheckCeiling, icao, "Ceiling unavailable")
+		f.Values[valKeyCeilingState] = CeilingStateUnavailable
+		return f
+	}
+
+	applyWeatherGapCap(merged, wctx)
+	if merged.rating == RatingGreen && seedInvalid && merged.stationCategory != weather.StationCategoryOwn {
+		sub := SubTypeIncomplete
+		merged.rating = RatingPurple
+		merged.subType = &sub
+		if seedCapReason != "" {
+			merged.capReason = seedCapReason
+		} else {
+			merged.capReason = reasonSeedOutsideValidity
+		}
+	}
+	reason := formatCeilingReason(icao, merged, personalMin, ceilingRedFt, wctx)
+	vals := map[string]any{
+		valKeyCeilingState:    resolveCeilingState(merged),
+		"personal_limit_ft":   personalMin,
+		"red_limit_ft":        ceilingRedFt,
+		valKeyStationICAO:     merged.stationICAO,
+		valKeyStationCategory: merged.stationCategory,
+		"elev_diff_ft":        merged.elevDiffFt,
+		"source_label":        formatSourceLabel(merged.stationICAO, merged.sourceKind),
+	}
+	if merged.adjustedCeilFt != nil {
+		vals["ceiling_at_field_ft"] = *merged.adjustedCeilFt
+		vals["ceiling_display_ft"] = max(0, *merged.adjustedCeilFt)
+	}
+	if merged.rawBaseFt != nil {
+		vals["base_at_station_ft"] = *merged.rawBaseFt
+	}
+	if merged.cloudLabel != "" {
+		vals["cloud_label"] = merged.cloudLabel
+	}
+	if merged.tafTrendLabel != "" {
+		vals["taf_trend_label"] = merged.tafTrendLabel
+		vals["taf_trend_rating"] = merged.tafTrendRating
+	}
+
+	code := rules.CheckCeiling
+	rating := merged.rating
+	return Finding{
+		ID:        mustUUIDv7(),
+		Kind:      KindCheck,
+		CheckCode: &code,
+		Subject:   icao,
+		Rating:    &rating,
+		SubType:   merged.subType,
+		Basis:     merged.basis,
+		Reason:    reason,
+		Values:    vals,
+		StaleAt:   merged.staleAt,
+		InputIDs:  dedupUUIDs(merged.inputIDs),
+	}
+}
+
+func rateMetarCeiling(pm preparedMetar) mergedWeatherCheck {
+	cr := pm.eval.Ceiling
+	stale := pm.staleAt
+	cand := mergedWeatherCheck{
+		rating:            cr.Rating,
+		callout:           cr.Callout,
+		stationICAO:       pm.selected.Station.ICAO,
+		stationCategory:   pm.selected.Category,
+		sourceKind:        sourceMetar,
+		elevDiffFt:        pm.selected.ElevDiffFt,
+		rawBaseFt:         cr.RawBaseAtStationFt,
+		adjustedCeilFt:    cr.AdjustedCeilingFt,
+		ceilingUnknown:    cr.CeilingUnknown,
+		cloudLabel:        describeMetarCeilingLabel(pm.metar.Elements, pm.eval, cr),
+		inputIDs:          []uuid.UUID{pm.inputID},
+		staleAt:           &stale,
+		escalationOnly:    pm.mode == metarModeEscalation,
+		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
+	}
+	applyTafCheckSubTypeAndBasis(&cand, cr)
+	return cand
+}
+
+func describeMetarCeilingLabel(baseEl weather.Elements, eval weather.MetarEvalResult, cr weather.CheckRating) string {
+	if cr.RawBaseAtStationFt != nil {
+		rawBaseFt := *cr.RawBaseAtStationFt
+		if lbl := matchCeilingLabel(baseEl, rawBaseFt); lbl != "" {
+			return lbl
+		}
+		for _, tr := range eval.OverlappingTrends {
+			if lbl := matchCeilingLabel(tr.Elements, rawBaseFt); lbl != "" {
+				return lbl
+			}
+		}
+		return fmt.Sprintf("BKN%03d", rawBaseFt/cloudBaseDivisor)
+	}
+	if cr.Rating == RatingPurple || cr.Rating == RatingUnknown {
+		if lbl := describeUnknownCeilingLabel(baseEl); lbl != "" {
+			return lbl
+		}
+		for _, tr := range eval.OverlappingTrends {
+			if lbl := describeUnknownCeilingLabel(tr.Elements); lbl != "" {
+				return lbl
+			}
+		}
+		return ""
+	}
+	return describeSkyLabel(baseEl)
+}
+
+func rateTafCeiling(pt preparedTaf, _ weather.AerodromeRef, _ int, hasCoveringTaf bool) mergedWeatherCheck {
+	cr := effectiveTafCheckRating(pt, pt.eval.Ceiling, hasCoveringTaf)
+	stale := pt.staleAt
+	cand := mergedWeatherCheck{
+		rating:            cr.Rating,
+		callout:           cr.Callout,
+		stationICAO:       pt.selected.Station.ICAO,
+		stationCategory:   pt.selected.Category,
+		sourceKind:        sourceTaf,
+		elevDiffFt:        pt.selected.ElevDiffFt,
+		rawBaseFt:         cr.RawBaseAtStationFt,
+		adjustedCeilFt:    cr.AdjustedCeilingFt,
+		ceilingUnknown:    cr.CeilingUnknown,
+		cloudLabel:        describeTafCeilingLabel(pt.eval, cr),
+		inputIDs:          []uuid.UUID{pt.inputID},
+		staleAt:           &stale,
+		hasOwnOrRefSource: isOwnOrRefCategory(pt.selected.Category),
+	}
+	applyTafCheckSubTypeAndBasis(&cand, cr)
+	if cr.Callout != "" && cr.AdjustedCeilingFt != nil {
+		cand.tafTrendLabel = fmt.Sprintf("%s %s", cr.Callout, formatFeet(max(0, *cr.AdjustedCeilingFt)))
+		cand.tafTrendRating = cr.Rating
+	}
+	return cand
+}
+
+func evaluateVisibilityCheck(wctx *aerodromeWeatherContext, in EvalInput) Finding {
+	icao := wctx.aerodrome.Aerodrome.ICAO
+	personalMinKm := in.Minima.Data.VisibilityGreenMinKm
+	visRedM := in.Rules.VisibilityLegalRedM()
+	visRedKm := float64(visRedM) / metersPerKilometer
+	var merged *mergedWeatherCheck
+
+	for _, pm := range wctx.ratedMetars {
+		cand := rateMetarVisibility(pm)
+		merged = mergeWeatherCandidate(merged, cand)
+	}
+	for _, pt := range wctx.overlappingTafs {
+		cand := rateTafVisibility(pt, wctx.hasCoveringTaf)
+		merged = mergeWeatherCandidate(merged, cand)
+	}
+
+	if merged == nil {
+		return unknownCheckFinding(rules.CheckVisibility, icao, "Visibility unavailable")
+	}
+
+	applyWeatherGapCap(merged, wctx)
+	vals := map[string]any{
+		valKeyUnit:            rules.UnitKilometers,
+		"personal_limit_km":   personalMinKm,
+		"red_limit_km":        visRedKm,
+		valKeyStationICAO:     merged.stationICAO,
+		valKeyStationCategory: merged.stationCategory,
+	}
+	const visTenKmM = 10000
+	if merged.visM != nil {
+		visKm := float64(*merged.visM) / metersPerKilometer
+		vals["visibility_m"] = *merged.visM
+		vals[valKeyRawValue] = visKm
+		if *merged.visM >= visTenKmM {
+			vals[valKeyDisplayValue] = ">= 10"
+		} else {
+			vals[valKeyDisplayValue] = fmt.Sprintf("%.1f", visKm)
+		}
+	}
+
+	code := rules.CheckVisibility
+	rating := merged.rating
+	return Finding{
+		ID:        mustUUIDv7(),
+		Kind:      KindCheck,
+		CheckCode: &code,
+		Subject:   icao,
+		Rating:    &rating,
+		SubType:   merged.subType,
+		Basis:     merged.basis,
+		Reason:    formatVisibilityReason(icao, merged, personalMinKm, visRedKm, wctx),
+		Values:    vals,
+		StaleAt:   merged.staleAt,
+		InputIDs:  dedupUUIDs(merged.inputIDs),
+	}
+}
+
+func rateMetarVisibility(pm preparedMetar) mergedWeatherCheck {
+	cr := pm.eval.Visibility
+	stale := pm.staleAt
+	visM := cr.VisibilityM
+	if visM == nil && cr.Rating == RatingGreen && pm.metar.Elements.CAVOK {
+		const visTenKmM = 10000
+		vis := visTenKmM
+		visM = &vis
+	}
+	cand := mergedWeatherCheck{
+		rating:            cr.Rating,
+		callout:           cr.Callout,
+		stationICAO:       pm.selected.Station.ICAO,
+		stationCategory:   pm.selected.Category,
+		sourceKind:        sourceMetar,
+		visM:              visM,
+		inputIDs:          []uuid.UUID{pm.inputID},
+		staleAt:           &stale,
+		escalationOnly:    pm.mode == metarModeEscalation,
+		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
+	}
+	applyTafCheckSubTypeAndBasis(&cand, cr)
+	return cand
+}
+
+func rateTafVisibility(pt preparedTaf, hasCoveringTaf bool) mergedWeatherCheck {
+	cr := effectiveTafCheckRating(pt, pt.eval.Visibility, hasCoveringTaf)
+	stale := pt.staleAt
+	cand := mergedWeatherCheck{
+		rating:            cr.Rating,
+		callout:           cr.Callout,
+		stationICAO:       pt.selected.Station.ICAO,
+		stationCategory:   pt.selected.Category,
+		sourceKind:        sourceTaf,
+		visM:              cr.VisibilityM,
+		inputIDs:          []uuid.UUID{pt.inputID},
+		staleAt:           &stale,
+		hasOwnOrRefSource: isOwnOrRefCategory(pt.selected.Category),
+	}
+	applyTafCheckSubTypeAndBasis(&cand, cr)
+	return cand
+}
+
+func effectiveTafCheckRating(pt preparedTaf, cr weather.CheckRating, hasCoveringTaf bool) weather.CheckRating {
+	if hasCoveringTaf && !pt.coversWindow && !pt.hasUnknownToks && cr.OutsideValidityCapped {
+		cr.Rating = RatingGreen
+		cr.SubType = ""
+		cr.Basis = BasisPersonal
+		cr.OutsideValidityCapped = false
+	}
+	return cr
+}
+
+func applyTafCheckSubTypeAndBasis(cand *mergedWeatherCheck, cr weather.CheckRating) {
+	if cr.SubType != "" {
+		sub := cr.SubType
+		cand.subType = &sub
+	} else if cr.Rating == RatingPurple {
+		sub := SubTypeIncomplete
+		cand.subType = &sub
+	}
+	if cr.Basis != "" {
+		b := cr.Basis
+		cand.basis = &b
+	}
+}
+
+func evaluateHazardCheck(
+	wctx *aerodromeWeatherContext,
+	checkCode string,
+	hazardLabel string,
+	unavailableReason string,
+	rateMetar func(preparedMetar) mergedWeatherCheck,
+	selectTaf func(weather.TafEvalResult) weather.CheckRating,
+) Finding {
+	icao := wctx.aerodrome.Aerodrome.ICAO
+	var merged *mergedWeatherCheck
+
+	for _, pm := range wctx.ratedMetars {
+		cand := rateMetar(pm)
+		merged = mergeWeatherCandidate(merged, cand)
+	}
+	for _, pt := range wctx.overlappingTafs {
+		cand := rateTafCategorical(pt, effectiveTafCheckRating(pt, selectTaf(pt.eval), wctx.hasCoveringTaf))
+		merged = mergeWeatherCandidate(merged, cand)
+	}
+
+	if merged == nil {
+		return unknownCheckFinding(checkCode, icao, unavailableReason)
+	}
+	applyWeatherGapCap(merged, wctx)
+
+	code := checkCode
+	rating := merged.rating
+	return Finding{
+		ID:        mustUUIDv7(),
+		Kind:      KindCheck,
+		CheckCode: &code,
+		Subject:   icao,
+		Rating:    &rating,
+		SubType:   merged.subType,
+		Basis:     merged.basis,
+		Reason:    formatHazardReason(hazardLabel, icao, merged, wctx),
+		Values: map[string]any{
+			valKeyStationICAO:     merged.stationICAO,
+			valKeyStationCategory: merged.stationCategory,
+			"callout":             merged.callout,
+		},
+		StaleAt:  merged.staleAt,
+		InputIDs: dedupUUIDs(merged.inputIDs),
+	}
+}
+
+func evaluateThunderstormCheck(wctx *aerodromeWeatherContext) Finding {
+	return evaluateHazardCheck(
+		wctx,
+		rules.CheckThunderstorm,
+		"Thunderstorm/CB",
+		"Thunderstorm status unavailable",
+		rateMetarThunderstorm,
+		func(ev weather.TafEvalResult) weather.CheckRating { return ev.Thunderstorm },
+	)
+}
+
+func rateMetarThunderstorm(pm preparedMetar) mergedWeatherCheck {
+	cr := pm.eval.Thunderstorm
+	stale := pm.staleAt
+	callout := cr.Callout
+	if callout == "" && cr.Rating == RatingAmber && metarHasVCTS(pm) {
+		callout = "VCTS"
+	}
+	cand := mergedWeatherCheck{
+		rating:            cr.Rating,
+		callout:           callout,
+		stationICAO:       pm.selected.Station.ICAO,
+		stationCategory:   pm.selected.Category,
+		sourceKind:        sourceMetar,
+		inputIDs:          []uuid.UUID{pm.inputID},
+		staleAt:           &stale,
+		escalationOnly:    pm.mode == metarModeEscalation,
+		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
+	}
+	applyTafCheckSubTypeAndBasis(&cand, cr)
+	return cand
+}
+
+func metarHasVCTS(pm preparedMetar) bool {
+	if pm.metar.Elements.HasVCTS {
+		return true
+	}
+	for _, tr := range pm.eval.OverlappingTrends {
+		if tr.Elements.HasVCTS {
+			return true
+		}
+	}
+	return false
+}
+
+func evaluateFreezingPrecipCheck(wctx *aerodromeWeatherContext) Finding {
+	return evaluateHazardCheck(
+		wctx,
+		rules.CheckFreezingPrecip,
+		"Freezing precipitation",
+		"Freezing precipitation status unavailable",
+		rateMetarFreezingPrecip,
+		func(ev weather.TafEvalResult) weather.CheckRating { return ev.FreezingPrecip },
+	)
+}
+
+func rateMetarFreezingPrecip(pm preparedMetar) mergedWeatherCheck {
+	cr := pm.eval.FreezingPrecip
+	stale := pm.staleAt
+	cand := mergedWeatherCheck{
+		rating:            cr.Rating,
+		callout:           cr.Callout,
+		stationICAO:       pm.selected.Station.ICAO,
+		stationCategory:   pm.selected.Category,
+		sourceKind:        sourceMetar,
+		inputIDs:          []uuid.UUID{pm.inputID},
+		staleAt:           &stale,
+		escalationOnly:    pm.mode == metarModeEscalation,
+		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
+	}
+	applyTafCheckSubTypeAndBasis(&cand, cr)
+	return cand
+}
+
+func rateTafCategorical(pt preparedTaf, cr weather.CheckRating) mergedWeatherCheck {
+	stale := pt.staleAt
+	cand := mergedWeatherCheck{
+		rating:            cr.Rating,
+		callout:           cr.Callout,
+		stationICAO:       pt.selected.Station.ICAO,
+		stationCategory:   pt.selected.Category,
+		sourceKind:        sourceTaf,
+		inputIDs:          []uuid.UUID{pt.inputID},
+		staleAt:           &stale,
+		hasOwnOrRefSource: isOwnOrRefCategory(pt.selected.Category),
+	}
+	applyTafCheckSubTypeAndBasis(&cand, cr)
+	return cand
+}
+
+func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Finding, *NotCheckedItem) {
+	icao := wctx.aerodrome.Aerodrome.ICAO
+	minSpread := in.Minima.Data.TempDewpointSpreadGreenMinC
+	var (
+		merged             *mergedWeatherCheck
+		hasAnyMetarSpread  bool
+		metarInputIDs      []uuid.UUID
+		earliestMetarStale *time.Time
+		firstMetarStation  string
+		firstMetarCategory string
+	)
+
+	for _, pm := range wctx.ratedMetars {
+		metarInputIDs = append(metarInputIDs, pm.inputID)
+		stale := pm.staleAt
+		earliestMetarStale = minTimePtr(earliestMetarStale, &stale)
+		if firstMetarStation == "" {
+			firstMetarStation = pm.selected.Station.ICAO
+			firstMetarCategory = pm.selected.Category
+		}
+		if pm.metar.SpreadC == nil {
+			continue
+		}
+		hasAnyMetarSpread = true
+		merged = mergeWeatherCandidate(merged, rateMetarDewpoint(pm, minSpread))
+	}
+
+	if merged == nil {
+		if len(wctx.ratedMetars) == 0 || hasAnyMetarSpread {
+			nc := NotCheckedItem{
+				ID:     mustUUIDv7(),
+				Item:   fmt.Sprintf("%s temp/dewpoint spread (TAF has no T/Td)", icao),
+				Reason: ReasonNotProvided,
+			}
+			return nil, &nc
+		}
+		return missingMetarDewpointResult(
+			icao,
+			minSpread,
+			firstMetarStation,
+			firstMetarCategory,
+			earliestMetarStale,
+			metarInputIDs,
+		)
+	}
+
+	applyWeatherGapCap(merged, wctx)
+	f := buildDewpointFinding(icao, merged, minSpread, wctx)
+	return &f, nil
+}
+
+func rateMetarDewpoint(pm preparedMetar, minSpread float64) mergedWeatherCheck {
+	spread := *pm.metar.SpreadC
+	stale := pm.staleAt
+	basis := BasisPersonal
+	rating := RatingGreen
+	if spread < minSpread-floatEps {
+		rating = RatingAmber
+	}
+	return mergedWeatherCheck{
+		rating:            rating,
+		basis:             &basis,
+		stationICAO:       pm.selected.Station.ICAO,
+		stationCategory:   pm.selected.Category,
+		sourceKind:        sourceMetar,
+		dewSpreadC:        &spread,
+		tempC:             pm.metar.TempC,
+		dewpointC:         pm.metar.DewpointC,
+		inputIDs:          []uuid.UUID{pm.inputID},
+		staleAt:           &stale,
+		escalationOnly:    pm.mode == metarModeEscalation,
+		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
+	}
+}
+
+func buildDewpointFinding(
+	icao string,
+	merged *mergedWeatherCheck,
+	minSpread float64,
+	wctx *aerodromeWeatherContext,
+) Finding {
+	vals := map[string]any{
+		valKeyUnit:            rules.UnitCelsius,
+		valKeyRawValue:        *merged.dewSpreadC,
+		valKeyDisplayValue:    fmt.Sprintf("%.1f", *merged.dewSpreadC),
+		"personal_limit_c":    minSpread,
+		valKeyStationICAO:     merged.stationICAO,
+		valKeyStationCategory: merged.stationCategory,
+	}
+	if merged.tempC != nil {
+		vals["temp_c"] = *merged.tempC
+	}
+	if merged.dewpointC != nil {
+		vals["dewpoint_c"] = *merged.dewpointC
+	}
+
+	srcLabel := formatSourceLabel(merged.stationICAO, sourceMetar)
+	var reason string
+	switch merged.rating {
+	case RatingAmber:
+		reason = fmt.Sprintf(
+			"Temp/dewpoint spread %.1f C < %.1f C personal limit (%s)",
+			*merged.dewSpreadC,
+			minSpread,
+			srcLabel,
+		)
+	case RatingPurple:
+		gapReason := resolveWeatherCapReason(merged, wctx)
+		reason = fmt.Sprintf(
+			"Temp/dewpoint spread %.1f C (%s): %s",
+			*merged.dewSpreadC,
+			srcLabel,
+			gapReason,
+		)
+	default:
+		reason = fmt.Sprintf("Temp/dewpoint spread %.1f C (%s)", *merged.dewSpreadC, srcLabel)
+	}
+
+	code := rules.CheckDewpointSpread
+	rating := merged.rating
+	return Finding{
+		ID:        mustUUIDv7(),
+		Kind:      KindCheck,
+		CheckCode: &code,
+		Subject:   icao,
+		Rating:    &rating,
+		SubType:   merged.subType,
+		Basis:     merged.basis,
+		Reason:    reason,
+		Values:    vals,
+		StaleAt:   merged.staleAt,
+		InputIDs:  dedupUUIDs(merged.inputIDs),
+	}
+}
+
+func missingMetarDewpointResult(
+	icao string,
+	minSpread float64,
+	stationICAO string,
+	stationCategory string,
+	staleAt *time.Time,
+	inputIDs []uuid.UUID,
+) (*Finding, *NotCheckedItem) {
+	code := rules.CheckDewpointSpread
+	rating := RatingPurple
+	sub := SubTypeIncomplete
+	f := Finding{
+		ID:        mustUUIDv7(),
+		Kind:      KindCheck,
+		CheckCode: &code,
+		Subject:   icao,
+		Rating:    &rating,
+		SubType:   &sub,
+		Reason:    fmt.Sprintf("Temp/dewpoint spread unavailable at %s: METAR missing temperature/dewpoint", icao),
+		Values: map[string]any{
+			valKeyUnit:            rules.UnitCelsius,
+			"personal_limit_c":    minSpread,
+			valKeyStationICAO:     stationICAO,
+			valKeyStationCategory: stationCategory,
+		},
+		StaleAt:  staleAt,
+		InputIDs: dedupUUIDs(inputIDs),
+	}
+	nc := NotCheckedItem{
+		ID:     mustUUIDv7(),
+		Item:   fmt.Sprintf("%s dewpoint spread (METAR missing temperature/dewpoint)", icao),
+		Reason: ReasonMissing,
+	}
+	return &f, &nc
+}
+
+func isEscalatingWeatherRating(rating string) bool {
+	return rating == RatingRed || rating == RatingAmber || rating == RatingPurple
+}
+
+func mergeWeatherCandidate(curr *mergedWeatherCheck, cand mergedWeatherCheck) *mergedWeatherCheck {
+	if curr == nil {
+		if cand.escalationOnly && !isEscalatingWeatherRating(cand.rating) {
+			return nil
+		}
+		cp := cand
+		return &cp
+	}
+
+	if cand.escalationOnly && !isEscalatingWeatherRating(cand.rating) {
+		return curr
+	}
+
+	combinedIDs := appendSliceCopy(curr.inputIDs, cand.inputIDs)
+	earliestStale := minTimePtr(curr.staleAt, cand.staleAt)
+
+	curRank := weather.RatingRank(curr.rating)
+	candRank := weather.RatingRank(cand.rating)
+
+	winner := *curr
+	if candRank > curRank || (candRank == curRank && isWeatherNumericallyWorse(cand, *curr)) {
+		winner = cand
+	}
+	if winner.tafTrendLabel == "" && cand.tafTrendLabel != "" {
+		winner.tafTrendLabel = cand.tafTrendLabel
+		winner.tafTrendRating = cand.tafTrendRating
+	}
+	winner.hasOwnOrRefSource = curr.hasOwnOrRefSource || cand.hasOwnOrRefSource
+	winner.inputIDs = combinedIDs
+	winner.staleAt = earliestStale
+	return &winner
+}
+
+func isOwnOrRefCategory(cat string) bool {
+	return cat == weather.StationCategoryOwn || cat == weather.StationCategoryReference
+}
+
+func isWeatherNumericallyWorse(cand, curr mergedWeatherCheck) bool {
+	if cand.adjustedCeilFt != nil && curr.adjustedCeilFt != nil {
+		return *cand.adjustedCeilFt < *curr.adjustedCeilFt
+	}
+	if cand.adjustedCeilFt != nil && curr.adjustedCeilFt == nil {
+		return true
+	}
+	if cand.visM != nil && curr.visM != nil {
+		return *cand.visM < *curr.visM
+	}
+	if cand.dewSpreadC != nil && curr.dewSpreadC != nil {
+		return *cand.dewSpreadC < *curr.dewSpreadC
+	}
+	return false
+}
+
+func applyWeatherGapCap(m *mergedWeatherCheck, wctx *aerodromeWeatherContext) {
+	if m == nil || m.rating != RatingGreen {
+		return
+	}
+	if wctx.weatherGapCapReason != "" {
+		sub := SubTypeIncomplete
+		m.rating = RatingPurple
+		m.subType = &sub
+		m.capReason = wctx.weatherGapCapReason
+		return
+	}
+	if !m.hasOwnOrRefSource {
+		sub := SubTypeIncomplete
+		m.rating = RatingPurple
+		m.subType = &sub
+		m.capReason = fmt.Sprintf("only distant proxy station %s available", m.stationICAO)
+	}
+}
+
+func resolveWeatherCapReason(m *mergedWeatherCheck, wctx *aerodromeWeatherContext) string {
+	if m != nil && m.capReason != "" {
+		return m.capReason
+	}
+	return wctx.weatherGapCapReason
+}
+
+func resolveCeilingState(m *mergedWeatherCheck) string {
+	switch {
+	case m.rating == RatingUnknown:
+		return CeilingStateUnavailable
+	case m.ceilingUnknown && m.rating == RatingPurple:
+		return CeilingStateUnreadable
+	case m.adjustedCeilFt != nil:
+		return CeilingStateMeasured
+	case m.ceilingUnknown:
+		return CeilingStateUnreadable
+	default:
+		return CeilingStateNoCeiling
+	}
+}
+
+func formatNilCeilingReason(
+	icao string,
+	src string,
+	m *mergedWeatherCheck,
+	wctx *aerodromeWeatherContext,
+) string {
+	switch m.rating {
+	case RatingUnknown:
+		return fmt.Sprintf("Ceiling unavailable at %s (%s)", icao, src)
+	case RatingPurple:
+		gapReason := resolveWeatherCapReason(m, wctx)
+		if m.ceilingUnknown {
+			if gapReason != "" {
+				return fmt.Sprintf("Ceiling group unreadable at %s (%s): %s", icao, src, gapReason)
+			}
+			return fmt.Sprintf("Ceiling group unreadable at %s (%s)", icao, src)
+		}
+		if gapReason != "" {
+			return fmt.Sprintf("No ceiling at %s (%s): %s", icao, src, gapReason)
+		}
+		return fmt.Sprintf("Ceiling group unreadable at %s (%s)", icao, src)
+	default:
+		label := m.cloudLabel
+		if label == "" {
+			label = "no ceiling"
+		}
+		return fmt.Sprintf("CIG %s at %s (%s)", label, icao, src)
+	}
+}
+
+func formatCeilingReason(
+	icao string,
+	m *mergedWeatherCheck,
+	personalMinFt int,
+	ceilingRedFt int,
+	wctx *aerodromeWeatherContext,
+) string {
+	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx)
+	if m.adjustedCeilFt == nil {
+		return formatNilCeilingReason(icao, src, m, wctx)
+	}
+
+	fieldStr := formatFeet(max(0, *m.adjustedCeilFt))
+	detail := src
+	if m.stationICAO != icao && m.rawBaseFt != nil && m.elevDiffFt != 0 {
+		cloudPart := m.cloudLabel
+		if cloudPart == "" {
+			cloudPart = fmt.Sprintf("%d ft", *m.rawBaseFt)
+		}
+		detail = fmt.Sprintf("%s %s, %+d ft elev", m.stationICAO, cloudPart, m.elevDiffFt)
+	}
+
+	calloutSuffix := formatCalloutSuffix(m.callout)
+	switch m.rating {
+	case RatingUnknown:
+		return fmt.Sprintf("Ceiling unavailable at %s (%s)", icao, detail)
+	case RatingRed:
+		return fmt.Sprintf("CIG %s at %s (%s) < %s legal/safety limit%s",
+			fieldStr, icao, detail, formatFeet(ceilingRedFt), calloutSuffix)
+	case RatingAmber:
+		if m.callout != "" {
+			return fmt.Sprintf("CIG %s at %s (%s)%s", fieldStr, icao, detail, calloutSuffix)
+		}
+		return fmt.Sprintf("CIG %s at %s (%s) < %s personal limit",
+			fieldStr, icao, detail, formatFeet(personalMinFt))
+	case RatingPurple:
+		gapReason := resolveWeatherCapReason(m, wctx)
+		if gapReason == "" {
+			gapReason = "ceiling group partially unreadable"
+		}
+		return fmt.Sprintf("CIG %s at %s (%s): %s", fieldStr, icao, detail, gapReason)
+	default:
+		return fmt.Sprintf("CIG %s at %s (%s)", fieldStr, icao, detail)
+	}
+}
+
+func formatVisibilityReason(
+	icao string,
+	m *mergedWeatherCheck,
+	personalMinKm float64,
+	visRedKm float64,
+	wctx *aerodromeWeatherContext,
+) string {
+	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx)
+	if m.visM == nil {
+		if m.rating == RatingUnknown {
+			return fmt.Sprintf("Visibility unavailable at %s (%s)", icao, src)
+		}
+		if m.rating == RatingPurple {
+			if gapReason := resolveWeatherCapReason(m, wctx); gapReason != "" {
+				return fmt.Sprintf("Visibility at %s (%s): %s", icao, src, gapReason)
+			}
+			return fmt.Sprintf("Visibility group missing or unreadable at %s (%s)", icao, src)
+		}
+		return fmt.Sprintf("Visibility clear at %s (%s)", icao, src)
+	}
+
+	const visTenKmM = 10000
+	visKm := float64(*m.visM) / metersPerKilometer
+	visStr := fmt.Sprintf("%.1f km", visKm)
+	if *m.visM >= visTenKmM {
+		visStr = ">= 10 km"
+	}
+	calloutSuffix := formatCalloutSuffix(m.callout)
+
+	switch m.rating {
+	case RatingUnknown:
+		return fmt.Sprintf("Visibility unavailable at %s (%s)", icao, src)
+	case RatingRed:
+		return fmt.Sprintf("VIS %s at %s < %.1f km legal limit (%s)%s", visStr, icao, visRedKm, src, calloutSuffix)
+	case RatingAmber:
+		if m.callout != "" {
+			return fmt.Sprintf("VIS %s at %s (%s)%s", visStr, icao, src, calloutSuffix)
+		}
+		return fmt.Sprintf("VIS %s at %s < %.1f km personal limit (%s)", visStr, icao, personalMinKm, src)
+	case RatingPurple:
+		gapReason := resolveWeatherCapReason(m, wctx)
+		if gapReason == "" {
+			gapReason = "visibility group partially unreadable"
+		}
+		return fmt.Sprintf("VIS %s at %s (%s): %s", visStr, icao, src, gapReason)
+	default:
+		return fmt.Sprintf("VIS %s at %s (%s)", visStr, icao, src)
+	}
+}
+
+func formatHazardReason(name, icao string, m *mergedWeatherCheck, wctx *aerodromeWeatherContext) string {
+	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx)
+	calloutSuffix := formatCalloutSuffix(m.callout)
+	switch m.rating {
+	case RatingUnknown:
+		return fmt.Sprintf("%s status unavailable at %s (%s)", name, icao, src)
+	case RatingRed:
+		return fmt.Sprintf("%s active at %s (%s)%s", name, icao, src, calloutSuffix)
+	case RatingAmber:
+		return fmt.Sprintf("%s forecast at %s (%s)%s", name, icao, src, calloutSuffix)
+	case RatingPurple:
+		gapReason := resolveWeatherCapReason(m, wctx)
+		if gapReason == "" {
+			gapReason = reasonWeatherSensorInop
+		}
+		return fmt.Sprintf("No %s reported at %s (%s): %s", strings.ToLower(name), icao, src, gapReason)
+	default:
+		return fmt.Sprintf("No %s at %s (%s)", strings.ToLower(name), icao, src)
+	}
+}
+
+func formatSourceWithSub(stationICAO, sourceKind, targetICAO string, wctx *aerodromeWeatherContext) string {
+	base := formatSourceLabel(stationICAO, sourceKind)
+	if stationICAO != "" && stationICAO != targetICAO && wctx.tafSubstitute == stationICAO && sourceKind == sourceTaf {
+		return fmt.Sprintf("%s substituting for %s", base, targetICAO)
+	}
+	if stationICAO != "" && stationICAO != targetICAO &&
+		wctx.metarSubstitute == stationICAO && sourceKind == sourceMetar {
+		return fmt.Sprintf("%s substituting for %s", base, targetICAO)
+	}
+	return base
+}
+
+func formatSourceLabel(stationICAO, sourceKind string) string {
+	if stationICAO == "" {
+		return strings.ToUpper(sourceKind)
+	}
+	return fmt.Sprintf("%s %s", stationICAO, strings.ToUpper(sourceKind))
+}
+
+func formatCalloutSuffix(callout string) string {
+	if strings.TrimSpace(callout) == "" {
+		return ""
+	}
+	return " (" + callout + ")"
+}
+
+func describeSkyLabel(el weather.Elements) string {
+	if el.CAVOK {
+		return "CAVOK"
+	}
+	if el.VerticalVisibilityFt != nil {
+		return fmt.Sprintf("VV%03d", *el.VerticalVisibilityFt/cloudBaseDivisor)
+	}
+	for _, cl := range el.Clouds {
+		if (cl.Cover == cloudCoverBKN || cl.Cover == cloudCoverOVC) && cl.BaseFtAGL != nil {
+			return fmt.Sprintf("%s%03d%s", cl.Cover, *cl.BaseFtAGL/cloudBaseDivisor, cl.ConvectiveType)
+		}
+	}
+	if len(el.Clouds) > 0 {
+		cl := el.Clouds[0]
+		if cl.BaseFtAGL != nil {
+			return fmt.Sprintf("%s%03d%s", cl.Cover, *cl.BaseFtAGL/cloudBaseDivisor, cl.ConvectiveType)
+		}
+		return cl.Cover
+	}
+	if el.ClearClouds {
+		return "NSC"
+	}
+	return ""
+}
+
+func describeTafCeilingLabel(eval weather.TafEvalResult, cr weather.CheckRating) string {
+	if cr.RawBaseAtStationFt != nil {
+		return matchTafBaseCeilingLabel(eval, *cr.RawBaseAtStationFt)
+	}
+	if cr.Rating == RatingPurple || cr.Rating == RatingUnknown {
+		return matchTafUnknownCeilingLabel(eval)
+	}
+	for _, seg := range eval.PrevailingSegments {
+		if lbl := describeSkyLabel(seg.Elements); lbl != "" {
+			return lbl
+		}
+	}
+	return ""
+}
+
+func matchTafBaseCeilingLabel(eval weather.TafEvalResult, rawBaseFt int) string {
+	for _, seg := range eval.PrevailingSegments {
+		if lbl := matchCeilingLabel(seg.Elements, rawBaseFt); lbl != "" {
+			return lbl
+		}
+	}
+	for _, g := range eval.OverlappingChangeGroups {
+		if lbl := matchCeilingLabel(g.Elements, rawBaseFt); lbl != "" {
+			return lbl
+		}
+	}
+	return fmt.Sprintf("BKN%03d", rawBaseFt/cloudBaseDivisor)
+}
+
+func matchTafUnknownCeilingLabel(eval weather.TafEvalResult) string {
+	for _, seg := range eval.PrevailingSegments {
+		if lbl := describeUnknownCeilingLabel(seg.Elements); lbl != "" {
+			return lbl
+		}
+	}
+	for _, g := range eval.OverlappingChangeGroups {
+		if lbl := describeUnknownCeilingLabel(g.Elements); lbl != "" {
+			return lbl
+		}
+	}
+	return ""
+}
+
+func describeUnknownCeilingLabel(el weather.Elements) string {
+	const unknownCloudSlashes = "///"
+	if !el.CeilingUnknown {
+		return ""
+	}
+	for _, cl := range el.Clouds {
+		if cl.Cover == "VV" && cl.BaseFtAGL == nil {
+			return "VV" + unknownCloudSlashes
+		}
+		if (cl.Cover == cloudCoverBKN || cl.Cover == cloudCoverOVC) && cl.BaseFtAGL == nil {
+			return cl.Cover + unknownCloudSlashes + cl.ConvectiveType
+		}
+		if cl.Cover == unknownCloudSlashes {
+			if cl.BaseFtAGL != nil {
+				return fmt.Sprintf("///%03d%s", *cl.BaseFtAGL/cloudBaseDivisor, cl.ConvectiveType)
+			}
+			return unknownCloudSlashes + unknownCloudSlashes + cl.ConvectiveType
+		}
+	}
+	return ""
+}
+
+func matchCeilingLabel(el weather.Elements, rawBaseFt int) string {
+	if el.VerticalVisibilityFt != nil && *el.VerticalVisibilityFt == rawBaseFt {
+		return fmt.Sprintf("VV%03d", rawBaseFt/cloudBaseDivisor)
+	}
+	for _, cl := range el.Clouds {
+		isCeilingCover := cl.Cover == cloudCoverBKN || cl.Cover == cloudCoverOVC
+		if isCeilingCover && cl.BaseFtAGL != nil && *cl.BaseFtAGL == rawBaseFt {
+			return fmt.Sprintf("%s%03d%s", cl.Cover, rawBaseFt/cloudBaseDivisor, cl.ConvectiveType)
+		}
+	}
+	return ""
+}
+
+func formatFeet(ft int) string {
+	const thousand = 1000
+	if ft >= thousand {
+		return fmt.Sprintf("%d,%03d ft", ft/thousand, ft%thousand)
+	}
+	return fmt.Sprintf("%d ft", ft)
+}
+
+func recordMissingInput(
+	wctx *aerodromeWeatherContext,
+	stationICAO string,
+	source string,
+	status string,
+	expectedAt *time.Time,
+) {
+	wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
+		Subject:    stationICAO,
+		Source:     source,
+		Status:     status,
+		ExpectedAt: expectedAt,
+	})
+
+	reason := ReasonMissing
+	item := fmt.Sprintf("%s %s", stationICAO, strings.ToUpper(source))
+	switch status {
+	case InputStatusNotYetAvailable:
+		reason = ReasonNotYetAvailable
+	case InputStatusStale:
+		reason = ReasonStale
+	case InputStatusFailed:
+		item = fmt.Sprintf("%s %s (could not be checked)", stationICAO, strings.ToUpper(source))
+	}
+	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+		ID:         mustUUIDv7(),
+		Item:       item,
+		Reason:     reason,
+		ResolvesAt: expectedAt,
+	})
+}
+
+func stationSupportsReport(st weather.Station, report string) bool {
+	for _, r := range st.Reports {
+		if strings.EqualFold(strings.TrimSpace(r), report) {
+			return true
+		}
+	}
+	return false
+}
+
+func intervalsOverlap(aStart, aEnd, bStart, bEnd time.Time) bool {
+	if bStart.Equal(bEnd) {
+		return !bStart.Before(aStart) && bStart.Before(aEnd)
+	}
+	return aStart.Before(bEnd) && aEnd.After(bStart)
+}
+
+func intervalsOverlapOutOfValidity(aStart, aEnd, bStart, bEnd time.Time) bool {
+	if aStart.Equal(aEnd) {
+		return !aStart.Before(bStart) && !aStart.After(bEnd)
+	}
+	return !aStart.After(bEnd) && aEnd.After(bStart)
+}
+
+func compassDirection(bearingDeg int) string {
+	dirs := [8]string{"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
+	const sectorDeg = 45.0
+	const halfSector = 22.5
+	const fullCircle = 360.0
+	const totalSectors = 8
+	idx := int(math.Floor(math.Mod(float64(bearingDeg)+halfSector, fullCircle)/sectorDeg)) % totalSectors
+	return dirs[idx]
+}
+
+func collectInputIDsForSubject(inputs []SnapshotInput, subject string) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(inputs))
+	for _, inp := range inputs {
+		if inp.Subject == subject {
+			ids = append(ids, inp.ID)
+		}
+	}
+	return ids
+}
+
+func unknownCheckFinding(checkCode, icao, reason string) Finding {
+	c := checkCode
+	r := RatingUnknown
+	return Finding{
+		ID:        mustUUIDv7(),
+		Kind:      KindCheck,
+		CheckCode: &c,
+		Subject:   icao,
+		Rating:    &r,
+		Reason:    reason,
+		Values:    map[string]any{},
+		InputIDs:  []uuid.UUID{},
+	}
+}

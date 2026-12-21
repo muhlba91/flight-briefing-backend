@@ -1,0 +1,1897 @@
+package briefing
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/crosswind"
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
+	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
+	"github.com/muhlba91/flight-briefing-backend/internal/logging"
+	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
+)
+
+type loadedEvalInputs struct {
+	nowUTC                time.Time
+	etdUTC                time.Time
+	effectiveBefore       int
+	effectiveAfter        int
+	timeDisplay           string
+	seed                  SeedInfo
+	seedState             SeedSourceState
+	minima                MinimaInput
+	aircraft              *AircraftInput
+	aerodrome             weather.AerodromeRef
+	aerodromeName         string
+	runways               []crosswind.Runway
+	selectedStations      []weather.SelectedStation
+	missingPinnedStations []string
+}
+
+type evaluatedQuickCheck struct {
+	evalRes      EvalResult
+	flightParams map[string]any
+	regLabel     *string
+	seedState    SeedSourceState
+}
+
+type seedAerodromeBundle struct {
+	seedInfo  SeedInfo
+	seedState SeedSourceState
+	aerodrome sqlc.GetSeedAerodromeByVersionAndICAORow
+	runways   []sqlc.ReferenceRunway
+	stations  []sqlc.ReferenceStation
+}
+
+type storedInputPayload struct {
+	StationICAO string `json:"station_icao,omitempty"`
+	RawText     string `json:"raw_text,omitempty"`
+}
+
+type loadedRegRow struct {
+	id      uuid.UUID
+	regCode string
+	typeID  uuid.UUID
+	typCode string
+	typName string
+}
+
+type parsedWeatherReport[T any] struct {
+	fetchedAt time.Time
+	rawText   string
+	parsed    *T
+	fetchErr  error
+	parseErr  error
+}
+
+func (s *Service) evaluateQuickCheckSnapshot(
+	ctx context.Context,
+	userID uuid.UUID,
+	targetICAO string,
+	etdUTC time.Time,
+	beforeMin *int,
+	afterMin *int,
+	registrationID *uuid.UUID,
+	allowDeletedAircraft bool,
+	bypassCache bool,
+	rejectPastWindow bool,
+) (evaluatedQuickCheck, error) {
+	inputs, err := s.loadEvaluationInputs(
+		ctx,
+		userID,
+		targetICAO,
+		etdUTC,
+		beforeMin,
+		afterMin,
+		registrationID,
+		allowDeletedAircraft,
+		rejectPastWindow,
+	)
+	if err != nil {
+		return evaluatedQuickCheck{}, err
+	}
+
+	stationReports := s.fetchAndParseStations(ctx, inputs.selectedStations, inputs.nowUTC, bypassCache)
+	evalRes, err := Evaluate(buildQuickCheckEvalInput(inputs, stationReports, s.rules))
+	if err != nil {
+		return evaluatedQuickCheck{}, fmt.Errorf("failed to evaluate quick check: %w", err)
+	}
+
+	flightParams := buildFlightParamsMap(
+		targetICAO,
+		inputs.aerodromeName,
+		etdUTC,
+		inputs.effectiveBefore,
+		inputs.effectiveAfter,
+		inputs.aircraft,
+	)
+	var regLabel *string
+	if inputs.aircraft != nil {
+		r := inputs.aircraft.Registration
+		regLabel = &r
+	}
+	return evaluatedQuickCheck{
+		evalRes:      evalRes,
+		flightParams: flightParams,
+		regLabel:     regLabel,
+		seedState:    inputs.seedState,
+	}, nil
+}
+
+func (s *Service) createQuickCheckFlightTx(
+	ctx context.Context,
+	userID uuid.UUID,
+	norm CreateQuickCheckParams,
+	flightParams map[string]any,
+	evalRes EvalResult,
+	seedState SeedSourceState,
+) (sqlc.AppFlight, sqlc.AppBriefingSnapshot, error) {
+	flightID := mustUUIDv7()
+	snapID := mustUUIDv7()
+
+	var createdFlight sqlc.AppFlight
+	var createdSnap sqlc.AppBriefingSnapshot
+	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		if norm.RegistrationID != nil {
+			if lockErr := lockActiveRegistrationForFlight(txCtx, q, userID, *norm.RegistrationID); lockErr != nil {
+				return lockErr
+			}
+		}
+
+		var createErr error
+		createdFlight, createErr = q.CreateQuickCheckFlight(txCtx, sqlc.CreateQuickCheckFlightParams{
+			ID:              flightID,
+			UserID:          userID,
+			Title:           norm.Title,
+			TargetAerodrome: &norm.TargetAerodrome,
+			EtdUtc:          norm.ETDUTC.UTC(),
+			EtdBeforeMin:    toInt32Ptr(norm.ETDBeforeMin),
+			EtdAfterMin:     toInt32Ptr(norm.ETDAfterMin),
+			RegistrationID:  norm.RegistrationID,
+		})
+		if createErr != nil {
+			return fmt.Errorf("failed to create flight: %w", createErr)
+		}
+
+		createdSnap, createErr = persistSnapshotTx(
+			txCtx,
+			q,
+			snapID,
+			createdFlight.ID,
+			1,
+			nil,
+			TriggerCreate,
+			s.appVersion,
+			flightParams,
+			evalRes,
+			seedState,
+		)
+		return createErr
+	})
+	if err != nil {
+		return sqlc.AppFlight{}, sqlc.AppBriefingSnapshot{}, err
+	}
+	return createdFlight, createdSnap, nil
+}
+
+func lockFlightForUpdate(ctx context.Context, q *sqlc.Queries, userID, flightID uuid.UUID) (sqlc.AppFlight, error) {
+	row, err := q.GetFlightByIDForUpdate(ctx, sqlc.GetFlightByIDForUpdateParams{
+		ID:     flightID,
+		UserID: userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sqlc.AppFlight{}, ErrFlightNotFound
+		}
+		return sqlc.AppFlight{}, fmt.Errorf("failed to lock flight: %w", err)
+	}
+	return row, nil
+}
+
+func flightBriefingInputsEqual(a, b sqlc.AppFlight) bool {
+	return a.EtdUtc.UTC().Equal(b.EtdUtc.UTC()) &&
+		int32PtrEqual(a.EtdBeforeMin, b.EtdBeforeMin) &&
+		int32PtrEqual(a.EtdAfterMin, b.EtdAfterMin) &&
+		uuidPtrEqual(a.RegistrationID, b.RegistrationID) &&
+		strPtrEqual(a.TargetAerodrome, b.TargetAerodrome)
+}
+
+func int32PtrEqual(a, b *int32) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func uuidPtrEqual(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func strPtrEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func resolveMarkTargetSnapshotID(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	flightID uuid.UUID,
+	snapshotID *uuid.UUID,
+) (uuid.UUID, error) {
+	if snapshotID != nil {
+		snap, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{
+			ID:     *snapshotID,
+			UserID: userID,
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return uuid.Nil, ErrSnapshotNotFound
+			}
+			return uuid.Nil, fmt.Errorf("failed to verify snapshot: %w", err)
+		}
+		if snap.FlightID != flightID {
+			return uuid.Nil, ErrSnapshotNotFound
+		}
+		return snap.ID, nil
+	}
+
+	latest, err := q.GetLatestSnapshotByFlightID(ctx, sqlc.GetLatestSnapshotByFlightIDParams{
+		FlightID: flightID,
+		UserID:   userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, ErrSnapshotNotFound
+		}
+		return uuid.Nil, fmt.Errorf("failed to load latest snapshot for mark: %w", err)
+	}
+	return latest.ID, nil
+}
+
+func resolveCachedRegistrationLabel(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	regID *uuid.UUID,
+	cache map[uuid.UUID]string,
+) *string {
+	if regID == nil {
+		return nil
+	}
+	if lbl, ok := cache[*regID]; ok {
+		cp := lbl
+		return &cp
+	}
+	loaded, err := loadRegistrationLabel(ctx, q, userID, *regID)
+	if err != nil || loaded == nil {
+		return nil
+	}
+	cache[*regID] = *loaded
+	cp := *loaded
+	return &cp
+}
+
+func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) FlightSummary {
+	return FlightSummary{
+		ID:                      r.ID,
+		Title:                   r.Title,
+		RouteID:                 r.RouteID,
+		TargetAerodrome:         r.TargetAerodrome,
+		ETDUTC:                  r.EtdUtc.UTC(),
+		ETDBeforeMin:            toIntPtr(r.EtdBeforeMin),
+		ETDAfterMin:             toIntPtr(r.EtdAfterMin),
+		AlternateICAO:           r.AlternateIcao,
+		RegistrationID:          r.RegistrationID,
+		Registration:            regLabel,
+		Keep:                    r.Keep,
+		KeepUntil:               r.KeepUntil,
+		BriefedSnapshotID:       r.BriefedSnapshotID,
+		BriefedAt:               r.BriefedAt,
+		CreatedAt:               r.CreatedAt.UTC(),
+		UpdatedAt:               r.UpdatedAt.UTC(),
+		LatestSnapshotID:        r.LatestSnapshotID,
+		LatestSnapshotCreatedAt: r.LatestSnapshotCreatedAt,
+		OldestInputAt:           r.LatestSnapshotOldestInputAt,
+		Overall:                 unmarshalDirection(r.LatestSnapshotOverall),
+		AutoDirection:           unmarshalDirection(r.LatestSnapshotAutoDirection),
+		EarliestGreenStaleAt:    r.EarliestGreenStaleAt,
+		HasExceedsRed:           r.HasExceedsRed,
+	}
+}
+
+func unmarshalDirection(raw []byte) *Direction {
+	if len(raw) == 0 {
+		return nil
+	}
+	var dir Direction
+	if err := json.Unmarshal(raw, &dir); err != nil {
+		return nil
+	}
+	return &dir
+}
+
+func (s *Service) loadEvaluationInputs(
+	ctx context.Context,
+	userID uuid.UUID,
+	aerodromeICAO string,
+	etdUTC time.Time,
+	etdBeforeMin *int,
+	etdAfterMin *int,
+	registrationID *uuid.UUID,
+	allowDeletedAircraft bool,
+	rejectPastWindow bool,
+) (loadedEvalInputs, error) {
+	nowUTC := s.nowUTC()
+
+	q := sqlc.New(s.pool)
+	settingsRow, err := loadSettingsOrEnsure(ctx, q, userID)
+	if err != nil {
+		return loadedEvalInputs{}, err
+	}
+	effBefore, effAfter := resolveEffectiveWindow(s.rules.Defaults, settingsRow, etdBeforeMin, etdAfterMin)
+	if rejectPastWindow && etdUTC.UTC().Add(time.Duration(effAfter)*time.Minute).Before(nowUTC) {
+		f := fieldETDUTC
+		return loadedEvalInputs{}, &ValidationError{Messages: []profiles.Message{{
+			Severity: profiles.SeverityError,
+			Code:     "departure_window_ended",
+			Field:    &f,
+			Message:  reasonPastDepWindow,
+		}}}
+	}
+
+	bundle, err := s.loadSeedAerodromeBundleTx(ctx, aerodromeICAO)
+	if err != nil {
+		return loadedEvalInputs{}, err
+	}
+	adRow := bundle.aerodrome
+
+	var aircraft *AircraftInput
+	if registrationID != nil {
+		aircraft, err = loadAircraftInput(ctx, q, userID, *registrationID, allowDeletedAircraft)
+		if err != nil {
+			return loadedEvalInputs{}, err
+		}
+	}
+
+	minima, err := loadMinimaInput(ctx, q, userID, s.rules)
+	if err != nil {
+		return loadedEvalInputs{}, err
+	}
+
+	pinRows, err := q.ListStationPins(ctx, sqlc.ListStationPinsParams{
+		UserID:        userID,
+		AerodromeIcao: &adRow.Icao,
+	})
+	if err != nil {
+		return loadedEvalInputs{}, fmt.Errorf("failed to list station pins: %w", err)
+	}
+
+	adRef := weather.AerodromeRef{
+		ICAO:        adRow.Icao,
+		Lat:         adRow.Lat,
+		Lon:         adRow.Lon,
+		ElevationFt: int(adRow.ElevationFt),
+		OwnMetar:    adRow.OwnMetar,
+		OwnTaf:      adRow.OwnTaf,
+	}
+	seedStations := mapSeedStations(bundle.stations)
+	validPins, missingPins := partitionStationPins(adRef.ICAO, mapStationPins(pinRows), seedStations)
+	selected := weather.SelectStations(
+		adRef,
+		validPins,
+		seedStations,
+		s.rules.ReferenceMaxDistanceNM(),
+		s.rules.ReferenceMaxElevDiffFt(),
+	)
+
+	return loadedEvalInputs{
+		nowUTC:                nowUTC,
+		etdUTC:                etdUTC.UTC(),
+		effectiveBefore:       effBefore,
+		effectiveAfter:        effAfter,
+		timeDisplay:           settingsRow.TimeDisplay,
+		seed:                  bundle.seedInfo,
+		seedState:             bundle.seedState,
+		minima:                minima,
+		aircraft:              aircraft,
+		aerodrome:             adRef,
+		aerodromeName:         adRow.Name,
+		runways:               mapSeedRunways(bundle.runways),
+		selectedStations:      selected,
+		missingPinnedStations: missingPins,
+	}, nil
+}
+
+func partitionStationPins(
+	aerodromeICAO string,
+	pins []weather.StationPin,
+	stations []weather.Station,
+) ([]weather.StationPin, []string) {
+	known := make(map[string]struct{}, len(stations))
+	for _, st := range stations {
+		known[strings.ToUpper(strings.TrimSpace(st.ICAO))] = struct{}{}
+	}
+
+	valid := make([]weather.StationPin, 0, len(pins))
+	missing := make([]string, 0)
+	seenMissing := make(map[string]struct{})
+	for _, p := range pins {
+		if !strings.EqualFold(strings.TrimSpace(p.AerodromeICAO), aerodromeICAO) {
+			continue
+		}
+		stICAO := strings.ToUpper(strings.TrimSpace(p.StationICAO))
+		if _, ok := known[stICAO]; ok {
+			valid = append(valid, p)
+			continue
+		}
+		if _, dup := seenMissing[stICAO]; !dup {
+			seenMissing[stICAO] = struct{}{}
+			missing = append(missing, stICAO)
+		}
+	}
+	return valid, missing
+}
+
+func (s *Service) loadSeedAerodromeBundleTx(
+	ctx context.Context,
+	aerodromeICAO string,
+) (seedAerodromeBundle, error) {
+	var bundle seedAerodromeBundle
+	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		tq := sqlc.New(tx)
+		var loadErr error
+		bundle.seedInfo, bundle.seedState, loadErr = loadSeedInfo(txCtx, tq)
+		if loadErr != nil {
+			return loadErr
+		}
+		if bundle.seedInfo.ID == nil {
+			return ErrAerodromeNotFound
+		}
+
+		bundle.aerodrome, loadErr = tq.GetSeedAerodromeByVersionAndICAO(
+			txCtx,
+			sqlc.GetSeedAerodromeByVersionAndICAOParams{
+				VersionID: *bundle.seedInfo.ID,
+				Icao:      aerodromeICAO,
+			},
+		)
+		if loadErr != nil {
+			if errors.Is(loadErr, pgx.ErrNoRows) {
+				return ErrAerodromeNotFound
+			}
+			return fmt.Errorf("failed to load aerodrome %q: %w", aerodromeICAO, loadErr)
+		}
+
+		bundle.runways, loadErr = tq.ListRunwaysByAerodromeID(txCtx, bundle.aerodrome.ID)
+		if loadErr != nil {
+			return fmt.Errorf("failed to list runways: %w", loadErr)
+		}
+
+		bundle.stations, loadErr = tq.ListSeedStationsByVersion(txCtx, *bundle.seedInfo.ID)
+		if loadErr != nil {
+			return fmt.Errorf("failed to list seed stations: %w", loadErr)
+		}
+		return nil
+	})
+	if err != nil {
+		return seedAerodromeBundle{}, err
+	}
+	return bundle, nil
+}
+
+func resolveEffectiveWindow(
+	defaults rules.Defaults,
+	settingsRow sqlc.AppSetting,
+	etdBeforeMin *int,
+	etdAfterMin *int,
+) (int, int) {
+	effBefore := defaults.ETDBeforeMin
+	if settingsRow.EtdBeforeMinDefault != nil {
+		effBefore = int(*settingsRow.EtdBeforeMinDefault)
+	}
+	if etdBeforeMin != nil {
+		effBefore = *etdBeforeMin
+	}
+
+	effAfter := defaults.ETDAfterMin
+	if settingsRow.EtdAfterMinDefault != nil {
+		effAfter = int(*settingsRow.EtdAfterMinDefault)
+	}
+	if etdAfterMin != nil {
+		effAfter = *etdAfterMin
+	}
+	return effBefore, effAfter
+}
+
+func (s *Service) fetchAndParseStations(
+	ctx context.Context,
+	selected []weather.SelectedStation,
+	nowUTC time.Time,
+	bypassCache bool,
+) []StationReportInput {
+	reports := make([]StationReportInput, len(selected))
+	for i, sel := range selected {
+		reports[i] = StationReportInput{Selected: sel}
+	}
+
+	type reqTarget struct {
+		stationIdx int
+		kind       string
+	}
+	reqs := make([]weather.FetchRequest, 0, len(selected))
+	targets := make([]reqTarget, 0, len(selected))
+
+	for i, sel := range selected {
+		if stationSupportsReport(sel.Station, sourceMetar) {
+			reqs = append(reqs, weather.FetchRequest{StationICAO: sel.Station.ICAO, Kind: weather.FetchKindMetar})
+			targets = append(targets, reqTarget{stationIdx: i, kind: sourceMetar})
+		}
+		if stationSupportsReport(sel.Station, sourceTaf) {
+			reqs = append(reqs, weather.FetchRequest{StationICAO: sel.Station.ICAO, Kind: weather.FetchKindTaf})
+			targets = append(targets, reqTarget{stationIdx: i, kind: sourceTaf})
+		}
+	}
+
+	if len(reqs) == 0 || s.weather == nil {
+		return reports
+	}
+
+	fetchCtx, cancelFetch := context.WithTimeout(ctx, s.effectiveFetchDeadline())
+	defer cancelFetch()
+
+	results, errs := s.weather.FetchBatch(fetchCtx, reqs, bypassCache)
+	for i, target := range targets {
+		res := results[i]
+		fetchErr := errs[i]
+		rep := &reports[target.stationIdx]
+
+		if target.kind == sourceMetar {
+			s.applyMetarFetchResult(ctx, rep, res, fetchErr, nowUTC)
+		} else {
+			s.applyTafFetchResult(ctx, rep, res, fetchErr, nowUTC)
+		}
+	}
+	return reports
+}
+
+func applyWeatherFetch[T any](
+	ctx context.Context,
+	s *Service,
+	stationICAO string,
+	kind string,
+	res weather.FetchResult,
+	fetchErr error,
+	nowUTC time.Time,
+	parseFn func(string, time.Time) (*T, error),
+	inspectFn func(*T) (string, int),
+) parsedWeatherReport[T] {
+	fetchedAt := res.FetchedAt
+	if fetchedAt.IsZero() {
+		fetchedAt = nowUTC
+	}
+	out := parsedWeatherReport[T]{fetchedAt: fetchedAt}
+	if fetchErr != nil {
+		out.fetchErr = fetchErr
+		s.logger.WarnContext(ctx, kind+" fetch failed",
+			slog.String(logging.KeyStation, stationICAO),
+			slog.Any(logging.KeyError, fetchErr),
+		)
+		return out
+	}
+	if res.Status != weather.FetchStatusOK || strings.TrimSpace(res.RawText) == "" {
+		return out
+	}
+	out.rawText = res.RawText
+	parsed, parseErr := parseFn(res.RawText, nowUTC)
+	if parseErr != nil {
+		out.parseErr = parseErr
+		s.logger.WarnContext(ctx, kind+" parse failed",
+			slog.String(logging.KeyStation, stationICAO),
+			slog.Any(logging.KeyError, parseErr),
+		)
+		return out
+	}
+	out.parsed = parsed
+	reportKind, unknownCount := inspectFn(parsed)
+	if s.weatherMetrics != nil && unknownCount > 0 {
+		s.weatherMetrics.RecordUnknownTokens(reportKind, unknownCount)
+	}
+	return out
+}
+
+func (s *Service) applyMetarFetchResult(
+	ctx context.Context,
+	rep *StationReportInput,
+	res weather.FetchResult,
+	fetchErr error,
+	nowUTC time.Time,
+) {
+	outcome := applyWeatherFetch(
+		ctx,
+		s,
+		rep.Selected.Station.ICAO,
+		sourceMetar,
+		res,
+		fetchErr,
+		nowUTC,
+		weather.SelectLatestMetar,
+		func(m *weather.Metar) (string, int) {
+			return m.ReportKind, len(m.UnrecognizedTokens) + len(m.SkippedUnparseableLines)
+		},
+	)
+	rep.MetarFetched = true
+	rep.MetarFetchedAt = outcome.fetchedAt
+	rep.MetarFetchErr = outcome.fetchErr
+	rep.MetarRaw = outcome.rawText
+	rep.MetarParseErr = outcome.parseErr
+	rep.Metar = outcome.parsed
+}
+
+func (s *Service) applyTafFetchResult(
+	ctx context.Context,
+	rep *StationReportInput,
+	res weather.FetchResult,
+	fetchErr error,
+	nowUTC time.Time,
+) {
+	outcome := applyWeatherFetch(
+		ctx,
+		s,
+		rep.Selected.Station.ICAO,
+		sourceTaf,
+		res,
+		fetchErr,
+		nowUTC,
+		weather.ParseTaf,
+		func(t *weather.Taf) (string, int) { return t.ReportKind, len(t.UnrecognizedTokens) },
+	)
+	rep.TafFetched = true
+	rep.TafFetchedAt = outcome.fetchedAt
+	rep.TafFetchErr = outcome.fetchErr
+	rep.TafRaw = outcome.rawText
+	rep.TafParseErr = outcome.parseErr
+	rep.Taf = outcome.parsed
+}
+
+func buildQuickCheckEvalInput(
+	in loadedEvalInputs,
+	reports []StationReportInput,
+	loadedRules *rules.Rules,
+) EvalInput {
+	wStart := in.etdUTC.Add(-time.Duration(in.effectiveBefore) * time.Minute)
+	wEnd := in.etdUTC.Add(time.Duration(in.effectiveAfter) * time.Minute)
+
+	return EvalInput{
+		NowUTC:              in.nowUTC,
+		FlightKind:          FlightKindQuickCheck,
+		ETD:                 in.etdUTC,
+		ETDBeforeMin:        in.effectiveBefore,
+		ETDAfterMin:         in.effectiveAfter,
+		PastDepartureWindow: wEnd.Before(in.nowUTC),
+		TimeDisplay:         in.timeDisplay,
+		Seed:                in.seed,
+		Minima:              in.minima,
+		Aircraft:            in.aircraft,
+		Aerodromes: []AerodromeEvalInput{{
+			Role:                  RoleTarget,
+			Aerodrome:             in.aerodrome,
+			Runways:               in.runways,
+			TargetTime:            in.etdUTC,
+			WindowStart:           wStart,
+			WindowEnd:             wEnd,
+			CoreStart:             wStart,
+			CoreEnd:               wEnd,
+			MissingPinnedStations: in.missingPinnedStations,
+			Stations:              reports,
+		}},
+		Rules: loadedRules,
+	}
+}
+
+func appendNextSnapshotTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	flightID uuid.UUID,
+	trigger string,
+	appVersion string,
+	flightParams map[string]any,
+	evalRes EvalResult,
+	seedState SeedSourceState,
+) error {
+	nextVer, err := q.GetNextSnapshotVersionNo(ctx, sqlc.GetNextSnapshotVersionNoParams{
+		FlightID: flightID,
+		UserID:   userID,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to compute next snapshot version: %w", err)
+	}
+
+	var supersedesID *uuid.UUID
+	prev, prevErr := q.GetLatestSnapshotByFlightID(ctx, sqlc.GetLatestSnapshotByFlightIDParams{
+		FlightID: flightID,
+		UserID:   userID,
+	})
+	if prevErr == nil {
+		id := prev.ID
+		supersedesID = &id
+	} else if !errors.Is(prevErr, pgx.ErrNoRows) {
+		return fmt.Errorf("failed to load previous snapshot: %w", prevErr)
+	}
+
+	_, err = persistSnapshotTx(
+		ctx,
+		q,
+		mustUUIDv7(),
+		flightID,
+		nextVer,
+		supersedesID,
+		trigger,
+		appVersion,
+		flightParams,
+		evalRes,
+		seedState,
+	)
+	return err
+}
+
+func persistSnapshotTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	snapshotID uuid.UUID,
+	flightID uuid.UUID,
+	versionNo int32,
+	supersedesID *uuid.UUID,
+	trigger string,
+	appVersion string,
+	flightParams map[string]any,
+	evalRes EvalResult,
+	seedState SeedSourceState,
+) (sqlc.AppBriefingSnapshot, error) {
+	if err := verifySeedStateForSnapshotTx(ctx, q, seedState); err != nil {
+		return sqlc.AppBriefingSnapshot{}, err
+	}
+	overallBytes, err := json.Marshal(evalRes.Overall)
+	if err != nil {
+		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal overall direction: %w", err)
+	}
+	autoDirBytes, err := json.Marshal(evalRes.AutoDirection)
+	if err != nil {
+		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal auto direction: %w", err)
+	}
+	inputsStatusBytes, err := json.Marshal(evalRes.InputsStatus)
+	if err != nil {
+		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal inputs status: %w", err)
+	}
+	flightParamsBytes, err := json.Marshal(flightParams)
+	if err != nil {
+		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal flight params: %w", err)
+	}
+	computedBytes, err := json.Marshal(evalRes.Computed)
+	if err != nil {
+		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal computed metadata: %w", err)
+	}
+
+	snapRow, err := q.CreateBriefingSnapshot(ctx, sqlc.CreateBriefingSnapshotParams{
+		ID:            snapshotID,
+		FlightID:      flightID,
+		VersionNo:     versionNo,
+		SupersedesID:  supersedesID,
+		Trigger:       trigger,
+		Overall:       overallBytes,
+		AutoDirection: autoDirBytes,
+		InputsStatus:  inputsStatusBytes,
+		FlightParams:  flightParamsBytes,
+		Computed:      computedBytes,
+		AppVersion:    appVersion,
+		OldestInputAt: evalRes.OldestInputAt,
+	})
+	if err != nil {
+		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to create briefing snapshot: %w", err)
+	}
+
+	if err = persistSnapshotChildrenTx(ctx, q, snapshotID, evalRes); err != nil {
+		return sqlc.AppBriefingSnapshot{}, err
+	}
+	return snapRow, nil
+}
+
+func verifySeedStateForSnapshotTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	evaluated SeedSourceState,
+) error {
+	if err := q.AcquireSeedAdvisoryLockShared(ctx, db.SeedAdvisoryLockKey); err != nil {
+		return fmt.Errorf("failed to acquire shared seed advisory lock: %w", err)
+	}
+	row, err := q.GetCurrentSeedStateForVerification(ctx)
+	var current SeedSourceState
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("failed to verify active reference seed state: %w", err)
+		}
+		current = SeedSourceState{Exists: false}
+	} else {
+		current = SeedSourceState{
+			Exists:           true,
+			Enabled:          row.Enabled,
+			Status:           row.Status,
+			CurrentVersionID: row.CurrentVersionID,
+			Hash:             row.Hash,
+			ValidTo:          row.ValidTo,
+		}
+	}
+	if !seedStatesEqual(evaluated, current) {
+		return fmt.Errorf("%w: reference seed state changed concurrently", ErrConflict)
+	}
+	return nil
+}
+
+func seedStatesEqual(a, b SeedSourceState) bool {
+	if a.Exists != b.Exists {
+		return false
+	}
+	if !a.Exists {
+		return true
+	}
+	return a.Enabled == b.Enabled &&
+		a.Status == b.Status &&
+		uuidPtrEqual(a.CurrentVersionID, b.CurrentVersionID) &&
+		strPtrEqual(a.Hash, b.Hash) &&
+		equalDatePtr(a.ValidTo, b.ValidTo)
+}
+
+func equalDatePtr(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return truncateToUTCDate(*a).Equal(truncateToUTCDate(*b))
+}
+
+func persistSnapshotChildrenTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	snapshotID uuid.UUID,
+	evalRes EvalResult,
+) error {
+	if err := persistSnapshotInputsTx(ctx, q, snapshotID, evalRes.Inputs); err != nil {
+		return err
+	}
+	if err := persistSnapshotReferencesTx(ctx, q, snapshotID, evalRes.References); err != nil {
+		return err
+	}
+	if err := persistSnapshotFindingsTx(ctx, q, snapshotID, evalRes.Findings); err != nil {
+		return err
+	}
+	return persistSnapshotNotCheckedTx(ctx, q, snapshotID, evalRes.NotChecked)
+}
+
+func persistSnapshotInputsTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	snapshotID uuid.UUID,
+	inputs []SnapshotInput,
+) error {
+	for _, inp := range inputs {
+		payloadBytes, err := encodeInputPayload(inp.StationICAO, inp.Payload)
+		if err != nil {
+			return err
+		}
+		if _, err = q.CreateSnapshotInput(ctx, sqlc.CreateSnapshotInputParams{
+			ID:              inp.ID,
+			SnapshotID:      snapshotID,
+			Source:          inp.Source,
+			Subject:         inp.Subject,
+			IssuedAt:        inp.IssuedAt,
+			ValidFrom:       inp.ValidFrom,
+			ValidTo:         inp.ValidTo,
+			FetchedAt:       inp.FetchedAt.UTC(),
+			Status:          inp.Status,
+			ExpectedAt:      inp.ExpectedAt,
+			Payload:         payloadBytes,
+			DistanceNm:      inp.DistanceNM,
+			BearingDeg:      toInt32Ptr(inp.BearingDeg),
+			ElevDiffFt:      toInt32Ptr(inp.ElevDiffFt),
+			StationCategory: inp.StationCategory,
+		}); err != nil {
+			return fmt.Errorf("failed to persist snapshot input: %w", err)
+		}
+	}
+	return nil
+}
+
+func persistSnapshotReferencesTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	snapshotID uuid.UUID,
+	refs []SnapshotReference,
+) error {
+	for _, ref := range refs {
+		if _, err := q.CreateSnapshotReference(ctx, sqlc.CreateSnapshotReferenceParams{
+			ID:         ref.ID,
+			SnapshotID: snapshotID,
+			Kind:       ref.Kind,
+			RefID:      ref.RefID,
+			Label:      ref.Label,
+			Hash:       ref.Hash,
+			Unverified: ref.Unverified,
+		}); err != nil {
+			return fmt.Errorf("failed to persist snapshot reference: %w", err)
+		}
+	}
+	return nil
+}
+
+func persistSnapshotFindingsTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	snapshotID uuid.UUID,
+	findings []Finding,
+) error {
+	for _, f := range findings {
+		valsBytes, err := json.Marshal(f.Values)
+		if err != nil {
+			return fmt.Errorf("failed to marshal finding values: %w", err)
+		}
+		if len(valsBytes) == 0 || string(valsBytes) == "null" {
+			valsBytes = []byte("{}")
+		}
+		inputIDs := f.InputIDs
+		if inputIDs == nil {
+			inputIDs = []uuid.UUID{}
+		}
+		if _, err = q.CreateFinding(ctx, sqlc.CreateFindingParams{
+			ID:         f.ID,
+			SnapshotID: snapshotID,
+			Kind:       f.Kind,
+			CheckCode:  f.CheckCode,
+			NoteID:     f.NoteID,
+			Subject:    f.Subject,
+			Rating:     f.Rating,
+			SubType:    f.SubType,
+			Basis:      f.Basis,
+			Reason:     f.Reason,
+			Values:     valsBytes,
+			ExceedsRed: f.ExceedsRed,
+			StaleAt:    f.StaleAt,
+			InputIds:   inputIDs,
+		}); err != nil {
+			return fmt.Errorf("failed to persist finding: %w", err)
+		}
+	}
+	return nil
+}
+
+func persistSnapshotNotCheckedTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	snapshotID uuid.UUID,
+	items []NotCheckedItem,
+) error {
+	for _, nc := range items {
+		if _, err := q.CreateNotCheckedItem(ctx, sqlc.CreateNotCheckedItemParams{
+			ID:         nc.ID,
+			SnapshotID: snapshotID,
+			Item:       nc.Item,
+			Reason:     nc.Reason,
+			ResolvesAt: nc.ResolvesAt,
+		}); err != nil {
+			return fmt.Errorf("failed to persist not-checked item: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Service) loadFlightDetailTx(ctx context.Context, userID, flightID uuid.UUID) (FlightDetail, error) {
+	var detail FlightDetail
+	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		if _, isoErr := tx.Exec(txCtx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); isoErr != nil {
+			return fmt.Errorf("failed to set read transaction isolation level: %w", isoErr)
+		}
+		tq := sqlc.New(tx)
+		flight, getErr := tq.GetFlightByID(txCtx, sqlc.GetFlightByIDParams{ID: flightID, UserID: userID})
+		if getErr != nil {
+			if errors.Is(getErr, pgx.ErrNoRows) {
+				return ErrFlightNotFound
+			}
+			return fmt.Errorf("failed to get flight: %w", getErr)
+		}
+		var loadErr error
+		detail, loadErr = loadFlightDetailInTx(txCtx, tq, userID, flight)
+		return loadErr
+	})
+	if err != nil {
+		return FlightDetail{}, err
+	}
+	return detail, nil
+}
+
+func loadFlightDetailInTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	flight sqlc.AppFlight,
+) (FlightDetail, error) {
+	var regLabel *string
+	if flight.RegistrationID != nil {
+		loaded, err := loadRegistrationLabel(ctx, q, userID, *flight.RegistrationID)
+		if err == nil {
+			regLabel = loaded
+		}
+	}
+
+	var latestSnap *SnapshotDetail
+	latestRow, err := q.GetLatestSnapshotByFlightID(ctx, sqlc.GetLatestSnapshotByFlightIDParams{
+		FlightID: flight.ID,
+		UserID:   userID,
+	})
+	if err == nil {
+		loaded, loadErr := loadSnapshotDetail(ctx, q, userID, latestRow)
+		if loadErr != nil {
+			return FlightDetail{}, loadErr
+		}
+		latestSnap = &loaded
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return FlightDetail{}, fmt.Errorf("failed to load latest snapshot: %w", err)
+	}
+
+	changes, err := loadChangeSinceMarkTx(ctx, q, userID, flight.BriefedSnapshotID, latestSnap)
+	if err != nil {
+		return FlightDetail{}, err
+	}
+
+	return FlightDetail{
+		Flight:          mapFlightSummary(flight, regLabel, latestSnap),
+		LatestSnapshot:  latestSnap,
+		ChangeSinceMark: changes,
+	}, nil
+}
+
+func loadChangeSinceMarkTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	briefedSnapshotID *uuid.UUID,
+	latestSnap *SnapshotDetail,
+) ([]SnapshotChangeItem, error) {
+	if latestSnap == nil || briefedSnapshotID == nil || *briefedSnapshotID == latestSnap.ID {
+		return []SnapshotChangeItem{}, nil
+	}
+
+	markedRow, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{
+		ID:     *briefedSnapshotID,
+		UserID: userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []SnapshotChangeItem{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to load marked snapshot: %w", err)
+	}
+
+	markedSnap, err := loadSnapshotDetail(ctx, q, userID, markedRow)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load marked snapshot details: %w", err)
+	}
+	return ComputeChangeSinceMark(markedSnap, *latestSnap), nil
+}
+
+func loadSnapshotDetail(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	row sqlc.AppBriefingSnapshot,
+) (SnapshotDetail, error) {
+	var overall Direction
+	if err := json.Unmarshal(row.Overall, &overall); err != nil {
+		return SnapshotDetail{}, fmt.Errorf("failed to decode snapshot overall direction: %w", err)
+	}
+	var autoDir Direction
+	if err := json.Unmarshal(row.AutoDirection, &autoDir); err != nil {
+		return SnapshotDetail{}, fmt.Errorf("failed to decode snapshot auto direction: %w", err)
+	}
+	var inputsStatus InputsStatus
+	if len(row.InputsStatus) > 0 {
+		if err := json.Unmarshal(row.InputsStatus, &inputsStatus); err != nil {
+			return SnapshotDetail{}, fmt.Errorf("failed to decode snapshot inputs status: %w", err)
+		}
+	}
+	if inputsStatus.MissingInputs == nil {
+		inputsStatus.MissingInputs = []InputsStatusMissingItem{}
+	}
+
+	var flightParams map[string]any
+	if len(row.FlightParams) > 0 {
+		_ = json.Unmarshal(row.FlightParams, &flightParams)
+	}
+	var computed map[string]any
+	if len(row.Computed) > 0 {
+		_ = json.Unmarshal(row.Computed, &computed)
+	}
+
+	inputRows, err := q.ListSnapshotInputs(ctx, sqlc.ListSnapshotInputsParams{SnapshotID: row.ID, UserID: userID})
+	if err != nil {
+		return SnapshotDetail{}, fmt.Errorf("failed to list snapshot inputs: %w", err)
+	}
+	refRows, err := q.ListSnapshotReferences(ctx, sqlc.ListSnapshotReferencesParams{SnapshotID: row.ID, UserID: userID})
+	if err != nil {
+		return SnapshotDetail{}, fmt.Errorf("failed to list snapshot references: %w", err)
+	}
+	findingRows, err := q.ListSnapshotFindings(ctx, sqlc.ListSnapshotFindingsParams{SnapshotID: row.ID, UserID: userID})
+	if err != nil {
+		return SnapshotDetail{}, fmt.Errorf("failed to list snapshot findings: %w", err)
+	}
+	ncRows, err := q.ListSnapshotNotCheckedItems(ctx, sqlc.ListSnapshotNotCheckedItemsParams{
+		SnapshotID: row.ID,
+		UserID:     userID,
+	})
+	if err != nil {
+		return SnapshotDetail{}, fmt.Errorf("failed to list snapshot not-checked items: %w", err)
+	}
+
+	inputs := mapDBSnapshotInputs(inputRows)
+	refs := mapDBSnapshotReferences(refRows, computed)
+	findings := mapDBFindings(findingRows)
+	SortFindings(findings)
+	notChecked := mapDBNotCheckedItems(ncRows)
+
+	return SnapshotDetail{
+		ID:            row.ID,
+		CreatedAt:     row.CreatedAt.UTC(),
+		Trigger:       row.Trigger,
+		Overall:       overall,
+		AutoDirection: autoDir,
+		InputsStatus:  inputsStatus,
+		FlightParams:  flightParams,
+		Computed:      computed,
+		OldestInputAt: row.OldestInputAt,
+		Inputs:        inputs,
+		Findings:      findings,
+		NotChecked:    notChecked,
+		References:    refs,
+	}, nil
+}
+
+func lockActiveRegistrationForFlight(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	regID uuid.UUID,
+) error {
+	reg, err := q.GetRegistrationByIDForKeyShare(ctx, sqlc.GetRegistrationByIDForKeyShareParams{
+		ID:     regID,
+		UserID: userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRegistrationNotFound
+		}
+		return fmt.Errorf("failed to lock registration: %w", err)
+	}
+	if !reg.Active {
+		return ErrInactiveRegistration
+	}
+	return nil
+}
+
+func loadAircraftInput(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	registrationID uuid.UUID,
+	allowDeleted bool,
+) (*AircraftInput, error) {
+	reg, err := loadRegistrationRow(ctx, q, userID, registrationID, allowDeleted)
+	if err != nil {
+		return nil, err
+	}
+
+	typeRev, err := q.GetLatestAircraftTypeRevisionIncludingDeleted(
+		ctx,
+		sqlc.GetLatestAircraftTypeRevisionIncludingDeletedParams{
+			TypeID: reg.typeID,
+			UserID: userID,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load aircraft type revision: %w", err)
+	}
+
+	regRev, err := q.GetLatestRegistrationRevisionIncludingDeleted(
+		ctx,
+		sqlc.GetLatestRegistrationRevisionIncludingDeletedParams{
+			RegistrationID: reg.id,
+			UserID:         userID,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load registration revision: %w", err)
+	}
+
+	var typeData profiles.AircraftTypeData
+	if err = json.Unmarshal(typeRev.Data, &typeData); err != nil {
+		return nil, fmt.Errorf("failed to decode aircraft type revision data: %w", err)
+	}
+
+	return &AircraftInput{
+		RegistrationID:     reg.id,
+		Registration:       reg.regCode,
+		TypeCode:           reg.typCode,
+		TypeName:           reg.typName,
+		TypeRevID:          typeRev.ID,
+		TypeRevHash:        typeRev.DataHash,
+		TypeUnverified:     typeRev.Status == statusUnverified,
+		RegRevID:           regRev.ID,
+		RegRevHash:         regRev.DataHash,
+		RegUnverified:      regRev.Status == statusUnverified,
+		MaxDemoCrosswindKt: typeData.Limitations.MaxDemonstratedCrosswindKt,
+	}, nil
+}
+
+func loadRegistrationRow(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	registrationID uuid.UUID,
+	allowDeleted bool,
+) (loadedRegRow, error) {
+	if allowDeleted {
+		row, err := q.GetRegistrationByIDIncludingDeleted(ctx, sqlc.GetRegistrationByIDIncludingDeletedParams{
+			ID:     registrationID,
+			UserID: userID,
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return loadedRegRow{}, ErrRegistrationNotFound
+			}
+			return loadedRegRow{}, fmt.Errorf("failed to load registration: %w", err)
+		}
+		return loadedRegRow{
+			id:      row.ID,
+			regCode: row.Registration,
+			typeID:  row.TypeID,
+			typCode: row.TypeCode,
+			typName: row.TypeName,
+		}, nil
+	}
+
+	row, err := q.GetRegistrationByID(ctx, sqlc.GetRegistrationByIDParams{
+		ID:     registrationID,
+		UserID: userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return loadedRegRow{}, ErrRegistrationNotFound
+		}
+		return loadedRegRow{}, fmt.Errorf("failed to load registration: %w", err)
+	}
+	if !row.Active {
+		return loadedRegRow{}, ErrInactiveRegistration
+	}
+	return loadedRegRow{
+		id:      row.ID,
+		regCode: row.Registration,
+		typeID:  row.TypeID,
+		typCode: row.TypeCode,
+		typName: row.TypeName,
+	}, nil
+}
+
+func loadMinimaInput(ctx context.Context, q *sqlc.Queries, userID uuid.UUID, r *rules.Rules) (MinimaInput, error) {
+	revs, err := q.GetLatestPersonalMinimaRevisions(ctx, userID)
+	if err != nil {
+		return MinimaInput{}, fmt.Errorf("failed to load personal minima: %w", err)
+	}
+	if len(revs) == 0 {
+		return MinimaInput{Data: defaultPersonalMinimaFromRules(r)}, nil
+	}
+	var data profiles.PersonalMinimaData
+	if err = json.Unmarshal(revs[0].Data, &data); err != nil {
+		return MinimaInput{}, fmt.Errorf("failed to decode personal minima: %w", err)
+	}
+	revID := revs[0].ID
+	return MinimaInput{
+		RevID: &revID,
+		Hash:  revs[0].DataHash,
+		Data:  data.PersonalMinima,
+	}, nil
+}
+
+func defaultPersonalMinimaFromRules(r *rules.Rules) profiles.PersonalMinimaThresholds {
+	pd := r.PersonalDefaults
+	return profiles.PersonalMinimaThresholds{
+		CeilingAALGreenMinFt:        pd.CeilingGreenMinFt,
+		VisibilityGreenMinKm:        pd.VisibilityGreenMinKm,
+		CrosswindGreenMaxKt:         int(math.Round(pd.CrosswindGreenMaxKt)),
+		TailwindGreenMaxKt:          int(math.Round(pd.TailwindGreenMaxKt)),
+		SurfaceWindGreenMaxKt:       int(math.Round(pd.SurfaceWindGreenMaxKt)),
+		GustSpreadGreenMaxKt:        int(math.Round(pd.GustSpreadGreenMaxKt)),
+		TempDewpointSpreadGreenMinC: pd.DewpointSpreadGreenMinC,
+	}
+}
+
+func loadSeedInfo(ctx context.Context, q *sqlc.Queries) (SeedInfo, SeedSourceState, error) {
+	row, err := q.GetCurrentSeedVersion(ctx)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SeedInfo{Enabled: false, Status: InputStatusMissing}, SeedSourceState{Exists: false}, nil
+		}
+		return SeedInfo{}, SeedSourceState{}, fmt.Errorf("failed to load active seed version: %w", err)
+	}
+	info := SeedInfo{
+		ID:        row.CurrentVersionID,
+		Enabled:   row.Enabled,
+		Status:    row.Status,
+		ValidFrom: row.ValidFrom,
+		ValidTo:   row.ValidTo,
+	}
+	if row.Edition != nil {
+		info.Edition = *row.Edition
+	}
+	if row.Hash != nil {
+		info.Hash = *row.Hash
+	}
+	state := SeedSourceState{
+		Exists:           true,
+		Enabled:          row.Enabled,
+		Status:           row.Status,
+		CurrentVersionID: row.CurrentVersionID,
+		Hash:             row.Hash,
+		ValidTo:          row.ValidTo,
+	}
+	return info, state, nil
+}
+
+func loadSettingsOrEnsure(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) (sqlc.AppSetting, error) {
+	row, err := q.GetSettings(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		row, err = q.EnsureSettings(ctx, userID)
+	}
+	if err != nil {
+		return sqlc.AppSetting{}, fmt.Errorf("failed to load settings: %w", err)
+	}
+	return row, nil
+}
+
+func loadPilotHomeBase(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) (string, bool, error) {
+	row, err := q.GetLatestPilotProfileRevision(ctx, userID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("failed to load pilot profile: %w", err)
+	}
+	var data profiles.PilotData
+	if err = json.Unmarshal(row.Data, &data); err != nil {
+		return "", false, fmt.Errorf("failed to decode pilot profile: %w", err)
+	}
+	if data.HomeBase == nil {
+		return "", false, nil
+	}
+	return *data.HomeBase, true, nil
+}
+
+func loadRegistrationLabel(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	regID uuid.UUID,
+) (*string, error) {
+	row, err := q.GetRegistrationByIDIncludingDeleted(ctx, sqlc.GetRegistrationByIDIncludingDeletedParams{
+		ID:     regID,
+		UserID: userID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to load registration label: %w", err)
+	}
+	lbl := row.Registration
+	return &lbl, nil
+}
+
+func resolvePreferredAircraft(
+	preferredID *uuid.UUID,
+	regs []sqlc.ListRegistrationsRow,
+	lastUsed *uuid.UUID,
+) (*uuid.UUID, string, bool) {
+	if preferredID != nil {
+		for _, r := range regs {
+			if r.ID == *preferredID && r.Active {
+				id := r.ID
+				return &id, ResolutionSourcePreferred, false
+			}
+		}
+		if lastUsed != nil {
+			id := *lastUsed
+			return &id, ResolutionSourceLastUsed, true
+		}
+		return nil, ResolutionSourceNone, true
+	}
+	if lastUsed != nil {
+		id := *lastUsed
+		return &id, ResolutionSourceLastUsed, false
+	}
+	return nil, ResolutionSourceNone, false
+}
+
+func resolveDefaultETD(nowUTC time.Time, rule *string) time.Time {
+	const (
+		etdOffsetShort = 30 * time.Minute
+		etdOffsetLong  = 2 * time.Hour
+	)
+	now := nowUTC.UTC()
+	if rule != nil {
+		switch strings.ToLower(strings.TrimSpace(*rule)) {
+		case "plus_30m":
+			return now.Add(etdOffsetShort).Truncate(time.Minute)
+		case "plus_1h":
+			return now.Add(time.Hour).Truncate(time.Minute)
+		case "plus_2h":
+			return now.Add(etdOffsetLong).Truncate(time.Minute)
+		}
+	}
+	base := now.Add(minETDRoundLead)
+	truncated := base.Truncate(time.Hour)
+	if base.After(truncated) {
+		return truncated.Add(time.Hour)
+	}
+	return truncated
+}
+
+func appendETDWindowValidation(msgs []profiles.Message, field string, val *int) []profiles.Message {
+	if val == nil || (*val >= 0 && *val <= maxETDWindowMinutes) {
+		return msgs
+	}
+	f := field
+	return append(msgs, profiles.Message{
+		Severity: profiles.SeverityError,
+		Code:     valCodeInvalidETDWin,
+		Field:    &f,
+		Message:  fmt.Sprintf("%s must be between 0 and %d", field, maxETDWindowMinutes),
+	})
+}
+
+func validateCreateQuickCheckParams(params CreateQuickCheckParams) (CreateQuickCheckParams, error) {
+	msgs := make([]profiles.Message, 0)
+	if strings.ContainsRune(params.TargetAerodrome, '\x00') {
+		f := fieldTargetAerodrome
+		msgs = append(msgs, profiles.Message{
+			Severity: profiles.SeverityError,
+			Code:     "invalid_characters",
+			Field:    &f,
+			Message:  "target_aerodrome must not contain NUL characters",
+		})
+	}
+	icao := strings.ToUpper(strings.TrimSpace(params.TargetAerodrome))
+	if !strings.ContainsRune(params.TargetAerodrome, '\x00') && !isValidICAO(icao) {
+		f := fieldTargetAerodrome
+		msgs = append(msgs, profiles.Message{
+			Severity: profiles.SeverityError,
+			Code:     "invalid_aerodrome_icao",
+			Field:    &f,
+			Message:  "target_aerodrome must be a 4-character alphanumeric ICAO code",
+		})
+	}
+	msgs = appendETDValidation(msgs, params.ETDUTC)
+	msgs = appendETDWindowValidation(msgs, fieldETDBeforeMin, params.ETDBeforeMin)
+	msgs = appendETDWindowValidation(msgs, fieldETDAfterMin, params.ETDAfterMin)
+	title, titleMsgs := validateQuickCheckTitle(params.Title, icao)
+	msgs = append(msgs, titleMsgs...)
+	if len(msgs) > 0 {
+		return CreateQuickCheckParams{}, &ValidationError{Messages: msgs}
+	}
+	out := params
+	out.TargetAerodrome = icao
+	out.Title = title
+	return out, nil
+}
+
+func appendETDValidation(msgs []profiles.Message, etd time.Time) []profiles.Message {
+	if etd.IsZero() {
+		f := fieldETDUTC
+		return append(msgs, profiles.Message{
+			Severity: profiles.SeverityError,
+			Code:     "required",
+			Field:    &f,
+			Message:  "etd_utc is required",
+		})
+	}
+	minETD := time.Date(minValidETDYear, time.January, 1, 0, 0, 0, 0, time.UTC)
+	maxETD := time.Date(maxValidETDYear, time.January, 1, 0, 0, 0, 0, time.UTC)
+	etdUTC := etd.UTC()
+	if etdUTC.Before(minETD) || etdUTC.After(maxETD) {
+		f := fieldETDUTC
+		return append(msgs, profiles.Message{
+			Severity: profiles.SeverityError,
+			Code:     "etd_out_of_range",
+			Field:    &f,
+			Message:  "etd_utc must be between 1970-01-01T00:00:00Z and 2100-01-01T00:00:00Z",
+		})
+	}
+	return msgs
+}
+
+func validateQuickCheckTitle(rawTitle *string, icao string) (*string, []profiles.Message) {
+	if rawTitle == nil {
+		def := "Quick check: " + icao
+		return &def, nil
+	}
+	if strings.ContainsRune(*rawTitle, '\x00') {
+		f := "title"
+		return nil, []profiles.Message{{
+			Severity: profiles.SeverityError,
+			Code:     "invalid_characters",
+			Field:    &f,
+			Message:  "title must not contain NUL characters",
+		}}
+	}
+	trimmed := strings.TrimSpace(*rawTitle)
+	if utf8.RuneCountInString(trimmed) > maxFlightTitleLen {
+		f := "title"
+		return nil, []profiles.Message{{
+			Severity: profiles.SeverityError,
+			Code:     "text_too_long",
+			Field:    &f,
+			Message:  fmt.Sprintf("title must be at most %d characters", maxFlightTitleLen),
+		}}
+	}
+	if trimmed == "" {
+		def := "Quick check: " + icao
+		return &def, nil
+	}
+	return &trimmed, nil
+}
+
+func mapSeedRunways(rows []sqlc.ReferenceRunway) []crosswind.Runway {
+	out := make([]crosswind.Runway, 0, len(rows))
+	for _, r := range rows {
+		hs := ""
+		if r.HeadingSource != nil {
+			hs = *r.HeadingSource
+		}
+		lengthM := 0
+		if r.LengthM != nil {
+			lengthM = int(*r.LengthM)
+		}
+		out = append(out, crosswind.Runway{
+			Designator:           r.Designator,
+			Status:               r.Status,
+			Usage:                r.Usage,
+			TrueHeading:          r.TrueHeading,
+			HeadingSource:        hs,
+			LengthM:              lengthM,
+			Surface:              r.Surface,
+			HasDeclaredDistances: r.HasDeclaredDistances,
+		})
+	}
+	return out
+}
+
+func mapSeedStations(rows []sqlc.ReferenceStation) []weather.Station {
+	out := make([]weather.Station, 0, len(rows))
+	for _, r := range rows {
+		var hours weather.StationHours
+		if len(r.Hours) > 0 {
+			_ = json.Unmarshal(r.Hours, &hours)
+		}
+		out = append(out, weather.Station{
+			ICAO:         r.Icao,
+			Name:         r.Name,
+			Lat:          r.Lat,
+			Lon:          r.Lon,
+			ElevationFt:  int(r.ElevationFt),
+			Reports:      r.Reports,
+			Hours:        hours,
+			TafValidityH: toIntPtr(r.TafValidityH),
+		})
+	}
+	return out
+}
+
+func mapStationPins(rows []sqlc.AppStationPin) []weather.StationPin {
+	out := make([]weather.StationPin, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, weather.StationPin{
+			AerodromeICAO: r.AerodromeIcao,
+			StationICAO:   r.StationIcao,
+			Role:          r.Role,
+		})
+	}
+	return out
+}
+
+func buildFlightParamsMap(
+	targetICAO string,
+	targetName string,
+	etdUTC time.Time,
+	beforeMin int,
+	afterMin int,
+	aircraft *AircraftInput,
+) map[string]any {
+	params := map[string]any{
+		fieldTargetAerodrome: targetICAO,
+		fieldETDUTC:          etdUTC.UTC().Format(time.RFC3339),
+		fieldETDBeforeMin:    beforeMin,
+		fieldETDAfterMin:     afterMin,
+	}
+	if targetName != "" {
+		params["target_aerodrome_name"] = targetName
+	}
+	if aircraft != nil {
+		params["registration_id"] = aircraft.RegistrationID.String()
+		params["registration"] = aircraft.Registration
+		params["aircraft_type"] = aircraft.TypeCode
+	}
+	return params
+}
+
+func assembleSnapshotDetail(
+	row sqlc.AppBriefingSnapshot,
+	flightParams map[string]any,
+	evalRes EvalResult,
+) SnapshotDetail {
+	return SnapshotDetail{
+		ID:            row.ID,
+		CreatedAt:     row.CreatedAt.UTC(),
+		Trigger:       row.Trigger,
+		Overall:       evalRes.Overall,
+		AutoDirection: evalRes.AutoDirection,
+		InputsStatus:  evalRes.InputsStatus,
+		FlightParams:  flightParams,
+		Computed:      evalRes.Computed,
+		OldestInputAt: evalRes.OldestInputAt,
+		Inputs:        evalRes.Inputs,
+		Findings:      evalRes.Findings,
+		NotChecked:    evalRes.NotChecked,
+		References:    evalRes.References,
+	}
+}
+
+func mapFlightSummary(
+	row sqlc.AppFlight,
+	regLabel *string,
+	latest *SnapshotDetail,
+) FlightSummary {
+	summary := FlightSummary{
+		ID:                row.ID,
+		Title:             row.Title,
+		RouteID:           row.RouteID,
+		TargetAerodrome:   row.TargetAerodrome,
+		ETDUTC:            row.EtdUtc.UTC(),
+		ETDBeforeMin:      toIntPtr(row.EtdBeforeMin),
+		ETDAfterMin:       toIntPtr(row.EtdAfterMin),
+		AlternateICAO:     row.AlternateIcao,
+		RegistrationID:    row.RegistrationID,
+		Registration:      regLabel,
+		Keep:              row.Keep,
+		KeepUntil:         row.KeepUntil,
+		BriefedSnapshotID: row.BriefedSnapshotID,
+		BriefedAt:         row.BriefedAt,
+		CreatedAt:         row.CreatedAt.UTC(),
+		UpdatedAt:         row.UpdatedAt.UTC(),
+	}
+	if latest != nil {
+		id := latest.ID
+		created := latest.CreatedAt
+		ov := latest.Overall
+		ad := latest.AutoDirection
+		summary.LatestSnapshotID = &id
+		summary.LatestSnapshotCreatedAt = &created
+		summary.Overall = &ov
+		summary.AutoDirection = &ad
+		summary.OldestInputAt = latest.OldestInputAt
+
+		var earliestGreen *time.Time
+		hasExceedsRed := false
+		for _, f := range latest.Findings {
+			if f.ExceedsRed {
+				hasExceedsRed = true
+			}
+			if f.Kind == KindCheck && f.Rating != nil && *f.Rating == RatingGreen && f.StaleAt != nil {
+				earliestGreen = minTimePtr(earliestGreen, f.StaleAt)
+			}
+		}
+		summary.EarliestGreenStaleAt = earliestGreen
+		summary.HasExceedsRed = hasExceedsRed
+	}
+	return summary
+}
+
+func encodeInputPayload(stationICAO, rawPayload *string) ([]byte, error) {
+	p := storedInputPayload{}
+	if stationICAO != nil {
+		p.StationICAO = *stationICAO
+	}
+	if rawPayload != nil {
+		p.RawText = *rawPayload
+	}
+	if p.StationICAO == "" && p.RawText == "" {
+		return nil, nil
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal snapshot input payload: %w", err)
+	}
+	return b, nil
+}
+
+func decodeInputPayload(raw []byte) (*string, *string) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var p storedInputPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, nil
+	}
+	var stationICAO *string
+	if p.StationICAO != "" {
+		s := p.StationICAO
+		stationICAO = &s
+	}
+	var rawPayload *string
+	if p.RawText != "" {
+		txt := p.RawText
+		rawPayload = &txt
+	}
+	return stationICAO, rawPayload
+}
+
+func mapDBSnapshotInputs(rows []sqlc.AppSnapshotInput) []SnapshotInput {
+	out := make([]SnapshotInput, 0, len(rows))
+	for _, r := range rows {
+		stationICAO, rawPayload := decodeInputPayload(r.Payload)
+		out = append(out, SnapshotInput{
+			ID:              r.ID,
+			Source:          r.Source,
+			Subject:         r.Subject,
+			StationICAO:     stationICAO,
+			StationCategory: r.StationCategory,
+			Status:          r.Status,
+			IssuedAt:        r.IssuedAt,
+			ValidFrom:       r.ValidFrom,
+			ValidTo:         r.ValidTo,
+			FetchedAt:       r.FetchedAt.UTC(),
+			ExpectedAt:      r.ExpectedAt,
+			DistanceNM:      r.DistanceNm,
+			BearingDeg:      toIntPtr(r.BearingDeg),
+			ElevDiffFt:      toIntPtr(r.ElevDiffFt),
+			Payload:         rawPayload,
+		})
+	}
+	return out
+}
+
+func mapDBSnapshotReferences(rows []sqlc.AppSnapshotReference, computed map[string]any) []SnapshotReference {
+	out := make([]SnapshotReference, 0, len(rows))
+	for _, r := range rows {
+		ref := SnapshotReference{
+			ID:         r.ID,
+			Kind:       r.Kind,
+			RefID:      r.RefID,
+			Label:      r.Label,
+			Hash:       r.Hash,
+			Unverified: r.Unverified,
+		}
+		if r.Kind == ReferenceKindReference {
+			enrichReferenceSeedMeta(&ref, computed)
+		}
+		out = append(out, ref)
+	}
+	return out
+}
+
+func enrichReferenceSeedMeta(ref *SnapshotReference, computed map[string]any) {
+	edition := ref.Label
+	if ed, ok := computed["seed_edition"].(string); ok && ed != "" {
+		edition = ed
+	}
+	ref.Edition = &edition
+	ref.ValidFrom = parseComputedDate(computed, "seed_valid_from")
+	ref.ValidTo = parseComputedDate(computed, "seed_valid_to")
+}
+
+func parseComputedDate(computed map[string]any, key string) *time.Time {
+	raw, ok := computed[key].(string)
+	if !ok {
+		return nil
+	}
+	parsed, err := time.Parse(time.DateOnly, raw)
+	if err != nil {
+		return nil
+	}
+	return &parsed
+}
+
+func mapDBFindings(rows []sqlc.AppFinding) []Finding {
+	out := make([]Finding, 0, len(rows))
+	for _, r := range rows {
+		var vals map[string]any
+		if len(r.Values) > 0 {
+			_ = json.Unmarshal(r.Values, &vals)
+		}
+		inputIDs := r.InputIds
+		if inputIDs == nil {
+			inputIDs = []uuid.UUID{}
+		}
+		out = append(out, Finding{
+			ID:         r.ID,
+			Kind:       r.Kind,
+			CheckCode:  r.CheckCode,
+			NoteID:     r.NoteID,
+			Subject:    r.Subject,
+			Rating:     r.Rating,
+			SubType:    r.SubType,
+			Basis:      r.Basis,
+			ExceedsRed: r.ExceedsRed,
+			Reason:     r.Reason,
+			Values:     vals,
+			StaleAt:    r.StaleAt,
+			InputIDs:   inputIDs,
+		})
+	}
+	return out
+}
+
+func mapDBNotCheckedItems(rows []sqlc.AppNotCheckedItem) []NotCheckedItem {
+	out := make([]NotCheckedItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, NotCheckedItem{
+			ID:         r.ID,
+			Item:       r.Item,
+			Reason:     r.Reason,
+			ResolvesAt: r.ResolvesAt,
+		})
+	}
+	return out
+}
+
+func isValidICAO(icao string) bool {
+	const icaoLen = 4
+	if len(icao) != icaoLen {
+		return false
+	}
+	for i := range icaoLen {
+		ch := icao[i]
+		isUpper := ch >= 'A' && ch <= 'Z'
+		isDigit := ch >= '0' && ch <= '9'
+		if !isUpper && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func toIntPtr(v *int32) *int {
+	if v == nil {
+		return nil
+	}
+	n := int(*v)
+	return &n
+}
+
+func toInt32Ptr(v *int) *int32 {
+	if v == nil {
+		return nil
+	}
+	//nolint:gosec // values are validated within bounded minute/degree/elevation ranges
+	n := int32(*v)
+	return &n
+}

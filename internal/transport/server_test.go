@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -121,15 +122,30 @@ func TestNew_Errors(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
-		method string
-		path   string
-		status int
-		logged bool
+		name        string
+		method      string
+		path        string
+		status      int
+		loggedInfo  bool
+		loggedDebug bool
 	}{
-		{name: "handler error", method: http.MethodGet, path: "/api/health", status: 500, logged: true},
-		{name: "panic", method: http.MethodGet, path: "/panic", status: 500, logged: true},
-		{name: "http error", method: http.MethodGet, path: "/http-error", status: 400, logged: true},
+		{
+			name:        "handler error",
+			method:      http.MethodGet,
+			path:        "/api/health",
+			status:      500,
+			loggedInfo:  true,
+			loggedDebug: true,
+		},
+		{name: "panic", method: http.MethodGet, path: "/panic", status: 500, loggedInfo: true, loggedDebug: true},
+		{
+			name:        "http error",
+			method:      http.MethodGet,
+			path:        "/http-error",
+			status:      400,
+			loggedInfo:  false,
+			loggedDebug: true,
+		},
 		{name: "unknown path", method: http.MethodGet, path: "/nope", status: 404},
 		{name: "wrong method", method: http.MethodPost, path: "/api/health", status: 405},
 		{name: "metrics are internal", method: http.MethodGet, path: "/metrics", status: 404},
@@ -139,8 +155,8 @@ func TestNew_Errors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			var logs bytes.Buffer
-			servers := transport.New(logging.New(&logs), failingHandler{})
+			var infoLogs bytes.Buffer
+			servers := transport.New(logging.New(&infoLogs), failingHandler{})
 			servers.API.GET("/panic", func(*echo.Context) error { panic(secret) })
 			servers.API.GET("/http-error", func(*echo.Context) error {
 				return echo.NewHTTPError(http.StatusBadRequest, secret)
@@ -153,8 +169,21 @@ func TestNew_Errors(t *testing.T) {
 			assert.Equal(t, tc.status, w.Code)
 			assert.Equal(t, http.StatusText(tc.status), body.Message)
 			assert.NotContains(t, w.Body.String(), secret)
-			if tc.logged {
-				assert.Contains(t, logs.String(), secret)
+			if tc.loggedInfo {
+				assert.Contains(t, infoLogs.String(), secret)
+			} else {
+				assert.Empty(t, infoLogs.String())
+			}
+
+			if tc.loggedDebug {
+				var debugLogs bytes.Buffer
+				debugServers := transport.New(logging.NewWithLevel(&debugLogs, slog.LevelDebug), failingHandler{})
+				debugServers.API.GET("/panic", func(*echo.Context) error { panic(secret) })
+				debugServers.API.GET("/http-error", func(*echo.Context) error {
+					return echo.NewHTTPError(http.StatusBadRequest, secret)
+				})
+				request(debugServers.API, tc.method, tc.path, nil)
+				assert.Contains(t, debugLogs.String(), secret)
 			}
 		})
 	}
@@ -162,6 +191,17 @@ func TestNew_Errors(t *testing.T) {
 
 func TestNew_RequestLog(t *testing.T) {
 	t.Parallel()
+
+	t.Run("quiet at default info level for statuses below 500", func(t *testing.T) {
+		t.Parallel()
+
+		var logs bytes.Buffer
+		servers := transport.New(logging.New(&logs), api.Handler{})
+
+		w := request(servers.API, http.MethodGet, "/api/health?token=x", nil)
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Empty(t, logs.String())
+	})
 
 	tests := []struct {
 		name string
@@ -179,7 +219,7 @@ func TestNew_RequestLog(t *testing.T) {
 			t.Parallel()
 
 			var logs bytes.Buffer
-			servers := transport.New(logging.New(&logs), api.Handler{})
+			servers := transport.New(logging.NewWithLevel(&logs, slog.LevelDebug), api.Handler{})
 
 			w := request(servers.API, http.MethodGet, "/api/health?token=x",
 				http.Header{echo.HeaderXRequestID: {tc.id}})
@@ -189,6 +229,7 @@ func TestNew_RequestLog(t *testing.T) {
 			assert.Equal(t, tc.kept, id == tc.id, "request id %q", id)
 			var line map[string]any
 			require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
+			assert.Equal(t, "DEBUG", line["level"])
 			assert.Equal(t, id, line[logging.KeyRequestID])
 			assert.Equal(t, "/api/health", line[logging.KeyPath])
 		})
@@ -826,4 +867,390 @@ func TestNew_IPExtractorTrustsPrivateProxyOnly(t *testing.T) {
 	servers.API.ServeHTTP(wPrivate, rPrivate)
 	assert.Equal(t, http.StatusOK, wPrivate.Code)
 	assert.Equal(t, "203.0.113.7", gotIP)
+}
+
+func TestNew_RejectsNULBytes(t *testing.T) {
+	t.Parallel()
+
+	servers := transport.New(logging.New(io.Discard), api.Handler{})
+	var echoedBody string
+	servers.API.POST("/api/echo-test", func(c *echo.Context) error {
+		raw, err := io.ReadAll(c.Request().Body)
+		if err != nil {
+			return err
+		}
+		echoedBody = string(raw)
+		return c.NoContent(http.StatusOK)
+	})
+
+	rejectCases := []struct {
+		name   string
+		method string
+		target string
+		body   string
+	}{
+		{
+			name:   "PATCH /api/settings display_name with JSON escaped NUL",
+			method: http.MethodPatch,
+			target: "/api/settings",
+			body:   `{"display_name":"Pilot\u0000Name"}`,
+		},
+		{
+			name:   "PATCH /api/settings etd_default_rule with JSON escaped NUL",
+			method: http.MethodPatch,
+			target: "/api/settings",
+			body:   `{"etd_default_rule":"next_hour\u0000"}`,
+		},
+		{
+			name:   "POST /api/aircraft/types name with JSON escaped NUL",
+			method: http.MethodPost,
+			target: "/api/aircraft/types",
+			body:   `{"code":"TST","name":"Type\u0000One","data":{"limitations":{"max_demonstrated_crosswind_kt":15,"mtow_kg":1150},"fuel":{"total_l":180,"unusable_l":8,"usable_l":172},"cruise_default":{"tas_kt":110,"fuel_flow_l_h":34}}}`,
+		},
+		{
+			name:   "POST /api/aircraft/types engine_model with JSON escaped NUL",
+			method: http.MethodPost,
+			target: "/api/aircraft/types",
+			body:   `{"code":"TST","name":"Type One","data":{"identity":{"engine_model":"O-360\u0000A4M"},"limitations":{"max_demonstrated_crosswind_kt":15,"mtow_kg":1150},"fuel":{"total_l":180,"unusable_l":8,"usable_l":172},"cruise_default":{"tas_kt":110,"fuel_flow_l_h":34}}}`,
+		},
+		{
+			name:   "POST body with uppercase JSON NUL escape",
+			method: http.MethodPatch,
+			target: "/api/settings",
+			body:   `{"display_name":"Pilot\U0000Name"}`,
+		},
+		{
+			name:   "POST body with three backslashes before u0000",
+			method: http.MethodPatch,
+			target: "/api/settings",
+			body:   `{"display_name":"Pilot\\\u0000Name"}`,
+		},
+		{
+			name:   "POST body with raw NUL byte",
+			method: http.MethodPatch,
+			target: "/api/settings",
+			body:   "{\"display_name\":\"Pilot\x00Name\"}",
+		},
+		{
+			name:   "GET /api/aerodromes query percent-encoded NUL",
+			method: http.MethodGet,
+			target: "/api/aerodromes?q=%00",
+		},
+		{
+			name:   "GET /api/aerodromes path percent-encoded NUL",
+			method: http.MethodGet,
+			target: "/api/aerodromes/LZ%00",
+		},
+	}
+
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var bodyReader io.Reader
+			if tc.body != "" {
+				bodyReader = strings.NewReader(tc.body)
+			}
+			r := httptest.NewRequestWithContext(context.Background(), tc.method, tc.target, bodyReader)
+			if tc.body != "" {
+				r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			}
+			w := httptest.NewRecorder()
+
+			servers.API.ServeHTTP(w, r)
+
+			assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+			var errResp api.ValidationError
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &errResp))
+			assert.Equal(t, http.StatusText(http.StatusUnprocessableEntity), errResp.Message)
+			require.NotEmpty(t, errResp.Messages)
+			assert.Equal(t, "invalid_nul_byte", errResp.Messages[0].Code)
+		})
+	}
+
+	t.Run("escaped literal backslash before u0000 is allowed and body preserved", func(t *testing.T) {
+		payload := `{"display_name":"literal \\u0000 text"}`
+		r := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/api/echo-test",
+			strings.NewReader(payload),
+		)
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+
+		servers.API.ServeHTTP(w, r)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, payload, echoedBody)
+	})
+}
+
+type failingReader struct {
+	err error
+}
+
+func (f failingReader) Read([]byte) (int, error) {
+	return 0, f.err
+}
+
+func TestNew_BodylessAndBrokenBodies(t *testing.T) {
+	t.Parallel()
+
+	t.Run("GET /api/health ignores broken request body and returns 200", func(t *testing.T) {
+		t.Parallel()
+
+		servers := transport.New(logging.New(io.Discard), api.Handler{})
+		r := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodGet,
+			"/api/health",
+			io.NopCloser(failingReader{err: io.ErrUnexpectedEOF}),
+		)
+		r.ContentLength = -1
+		w := httptest.NewRecorder()
+
+		servers.API.ServeHTTP(w, r)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.JSONEq(t, `{"status":"ok"}`, w.Body.String())
+	})
+
+	t.Run("POST with broken body returns 400 Bad Request without error log", func(t *testing.T) {
+		t.Parallel()
+
+		var logs bytes.Buffer
+		servers := transport.New(logging.New(&logs), api.Handler{})
+		r := httptest.NewRequestWithContext(
+			context.Background(),
+			http.MethodPost,
+			"/api/flights",
+			io.NopCloser(failingReader{err: io.ErrUnexpectedEOF}),
+		)
+		r.ContentLength = -1
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+
+		servers.API.ServeHTTP(w, r)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.JSONEq(t, `{"message":"Bad Request"}`, w.Body.String())
+		assert.NotContains(t, logs.String(), `"level":"ERROR"`)
+	})
+}
+
+func TestNew_RejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+
+	servers := transport.New(logging.New(io.Discard), api.Handler{})
+
+	cases := []struct {
+		name   string
+		method string
+		target string
+		body   []byte
+	}{
+		{
+			name:   "GET /api/aerodromes query invalid UTF-8",
+			method: http.MethodGet,
+			target: "/api/aerodromes?q=%ff",
+		},
+		{
+			name:   "GET /api/aerodromes path invalid UTF-8",
+			method: http.MethodGet,
+			target: "/api/aerodromes/%ff",
+		},
+		{
+			name:   "PATCH /api/settings body invalid UTF-8",
+			method: http.MethodPatch,
+			target: "/api/settings",
+			body:   []byte("{\"display_name\":\"bad\xffbyte\"}"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var bodyReader io.Reader
+			if len(tc.body) > 0 {
+				bodyReader = bytes.NewReader(tc.body)
+			}
+			r := httptest.NewRequestWithContext(context.Background(), tc.method, tc.target, bodyReader)
+			if len(tc.body) > 0 {
+				r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			}
+			w := httptest.NewRecorder()
+
+			servers.API.ServeHTTP(w, r)
+
+			assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+			var errResp api.ValidationError
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &errResp))
+			assert.Equal(t, http.StatusText(http.StatusUnprocessableEntity), errResp.Message)
+			require.NotEmpty(t, errResp.Messages)
+			assert.Equal(t, "invalid_utf8", errResp.Messages[0].Code)
+		})
+	}
+}
+
+func TestNew_ImportsMiddleware422MatchesImportResponseSchema(t *testing.T) {
+	t.Parallel()
+
+	servers := transport.New(logging.New(io.Discard), api.Handler{})
+
+	cases := []struct {
+		name     string
+		body     []byte
+		wantCode string
+		wantKind string
+	}{
+		{
+			name: "NUL escape in POST /api/imports body with registration kind",
+			body: []byte(
+				`{"kind":"registration","document":"format_version: 1\nkind: registration\nregistration: OE-\u0000"}`,
+			),
+			wantCode: "invalid_nul_byte",
+			wantKind: string(api.Registration),
+		},
+		{
+			name:     "invalid UTF-8 in POST /api/imports body with minima kind",
+			body:     []byte("{\"kind\":\"minima\",\"document\":\"format_version: 1\\nkind: minima\\n\xff\"}"),
+			wantCode: "invalid_utf8",
+			wantKind: string(api.Minima),
+		},
+		{
+			name:     "missing kind in rejected POST /api/imports does not fabricate pilot or nil UUID",
+			body:     []byte(`{"document":"format_version: 1\n\u0000"}`),
+			wantCode: "invalid_nul_byte",
+			wantKind: "",
+		},
+		{
+			name:     "bogus kind in rejected POST /api/imports does not fabricate pilot or nil UUID",
+			body:     []byte(`{"kind":"bogus","document":"format_version: 1\n\u0000"}`),
+			wantCode: "invalid_nul_byte",
+			wantKind: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := httptest.NewRequestWithContext(
+				context.Background(),
+				http.MethodPost,
+				"/api/imports",
+				bytes.NewReader(tc.body),
+			)
+			r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			w := httptest.NewRecorder()
+
+			servers.API.ServeHTTP(w, r)
+
+			assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+
+			var raw map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &raw))
+			assert.Nil(t, raw["import_id"], "middleware-rejected import must not emit a fabricated import_id")
+			if tc.wantKind == "" {
+				assert.Nil(t, raw["kind"], "missing or unknown kind must not fabricate pilot")
+			} else {
+				assert.Equal(t, tc.wantKind, raw["kind"])
+			}
+			assert.Contains(t, raw, "result")
+			assert.Contains(t, raw, "file_sha256")
+			assert.Contains(t, raw, "messages")
+			assert.Contains(t, raw, "diff_from_previous")
+
+			var resp api.ImportResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			assert.Equal(t, api.ImportResultRejected, resp.Result)
+			assert.Len(t, resp.FileSha256, 64)
+			assert.NotNil(t, resp.DiffFromPrevious)
+			assert.Empty(t, resp.DiffFromPrevious)
+			require.NotEmpty(t, resp.Messages)
+			assert.Equal(t, tc.wantCode, resp.Messages[0].Code)
+		})
+	}
+}
+
+func TestNew_RejectsJSONLoneSurrogates(t *testing.T) {
+	t.Parallel()
+
+	servers := transport.New(logging.New(io.Discard), api.Handler{})
+
+	rejectCases := []struct {
+		name string
+		body string
+	}{
+		{name: "lone high surrogate d800", body: `{"display_name":"bad\ud800"}`},
+		{name: "lone high surrogate dbff", body: `{"display_name":"bad\udbff"}`},
+		{name: "lone low surrogate dc00", body: `{"display_name":"bad\udc00"}`},
+		{name: "lone low surrogate dfff", body: `{"display_name":"bad\udfff"}`},
+		{name: "reversed surrogate pair dc00 d800", body: `{"display_name":"bad\udc00\ud800"}`},
+		{name: "odd backslash run before lone surrogate", body: `{"display_name":"bad\\\ud800"}`},
+		{name: "high followed by high then low", body: `{"display_name":"bad\ud83d\ud83d\ude00"}`},
+		{name: "valid pair followed by lone low", body: `{"display_name":"ok\ud83d\ude00\udc00"}`},
+	}
+
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := httptest.NewRequestWithContext(
+				context.Background(),
+				http.MethodPatch,
+				"/api/settings",
+				strings.NewReader(tc.body),
+			)
+			r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			w := httptest.NewRecorder()
+
+			servers.API.ServeHTTP(w, r)
+
+			assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+			var errResp api.ValidationError
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &errResp))
+			require.NotEmpty(t, errResp.Messages)
+			assert.Equal(t, "invalid_utf8", errResp.Messages[0].Code)
+			assert.Contains(t, errResp.Messages[0].Message, "unpaired UTF-16 surrogates")
+		})
+	}
+
+	allowCases := []struct {
+		name string
+		body string
+	}{
+		{name: "valid surrogate pair lowercase", body: `{"display_name":"ok\ud83d\ude00"}`},
+		{name: "valid surrogate pair uppercase", body: `{"display_name":"ok\uD83D\uDE00"}`},
+		{name: "escaped literal backslash u d800", body: `{"display_name":"ok\\ud800"}`},
+	}
+
+	for _, tc := range allowCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := httptest.NewRequestWithContext(
+				context.Background(),
+				http.MethodPatch,
+				"/api/settings",
+				strings.NewReader(tc.body),
+			)
+			r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			w := httptest.NewRecorder()
+
+			servers.API.ServeHTTP(w, r)
+
+			assert.NotEqual(t, http.StatusUnprocessableEntity, w.Code)
+		})
+	}
+}
+
+func TestTimeoutConstants(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, 60*time.Second, transport.WriteTimeout)
+	assert.Equal(t, 65*time.Second, transport.ShutdownTimeout)
+	assert.Greater(t, transport.ShutdownTimeout, transport.WriteTimeout)
 }

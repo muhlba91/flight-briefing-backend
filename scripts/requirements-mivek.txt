@@ -1,0 +1,3 @@
+# Dev-only reference parser for METAR/TAF golden comparison tests (D-011).
+# License: MIT. Never imported at runtime.
+metar-taf-parser-mivek==1.13.1

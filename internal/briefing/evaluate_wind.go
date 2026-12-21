@@ -1,0 +1,1120 @@
+package briefing
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/crosswind"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
+)
+
+func evaluateWindChecks(
+	wctx *aerodromeWeatherContext,
+	in EvalInput,
+	seedInvalid bool,
+	seedCapReason string,
+	seedStaleAt *time.Time,
+) ([]Finding, []NotCheckedItem, error) {
+	icao := wctx.aerodrome.Aerodrome.ICAO
+	if !wctx.hasUsableWeather {
+		findings, nc := buildOutageWindFindings(icao, wctx.aerodrome.Runways, wctx.inputs, in.Aircraft)
+		return findings, nc, nil
+	}
+
+	var acLimits *crosswind.AircraftLimits
+	if in.Aircraft != nil {
+		acLimits = &crosswind.AircraftLimits{
+			MaxDemonstratedCrosswindKt: in.Aircraft.MaxDemoCrosswindKt,
+			Unverified:                 in.Aircraft.TypeUnverified,
+		}
+	}
+	fixedLimits := crosswind.FixedLimits{
+		TailwindRedKt:                in.Rules.TailwindSafetyRedKt(),
+		SurfaceWindRedKt:             in.Rules.SurfaceWindSafetyRedKt(),
+		GustSpreadRedKt:              in.Rules.GustSpreadSafetyRedKt(),
+		AircraftCrosswindRedMarginKt: in.Rules.AircraftCrosswindRedMarginKt(),
+	}
+	personal := crosswind.PersonalMinima{
+		CrosswindGreenMaxKt:   float64(in.Minima.Data.CrosswindGreenMaxKt),
+		TailwindGreenMaxKt:    float64(in.Minima.Data.TailwindGreenMaxKt),
+		SurfaceWindGreenMaxKt: float64(in.Minima.Data.SurfaceWindGreenMaxKt),
+		GustSpreadGreenMaxKt:  float64(in.Minima.Data.GustSpreadGreenMaxKt),
+	}
+
+	windCases, inputIDs, baseStaleAt, err := extractWindInputs(wctx, icao, acLimits, fixedLimits, personal)
+	if err != nil {
+		return nil, nil, err
+	}
+	cwRes, err := crosswind.Evaluate(crosswind.EvalInput{
+		AerodromeICAO: icao,
+		Runways:       wctx.aerodrome.Runways,
+		WindCases:     windCases,
+		Aircraft:      acLimits,
+		Fixed:         fixedLimits,
+		Personal:      personal,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to evaluate crosswind for %s: %w", icao, err)
+	}
+
+	missingMetarWindReason := ""
+	if wctx.requiresCurrentMetar && !hasCurrentOwnOrRefMetarWind(wctx) {
+		missingMetarWindReason = "no current own or reference METAR wind available"
+	}
+
+	dedupIDs := dedupUUIDs(inputIDs)
+	xwStale := minTimePtr(windCheckStaleAt(cwRes.Crosswind, cwRes.StaleAt, baseStaleAt), seedStaleAt)
+	twStale := minTimePtr(windCheckStaleAt(cwRes.Tailwind, cwRes.StaleAt, baseStaleAt), seedStaleAt)
+	swStale := windCheckStaleAt(cwRes.SurfaceWind, cwRes.StaleAt, baseStaleAt)
+	gsStale := windCheckStaleAt(cwRes.GustSpread, cwRes.StaleAt, baseStaleAt)
+
+	hasOwnOrRefWind, hasOwnOrRefSteady := windOwnOrRefCoverage(windCases)
+	xwFinding := buildCrosswindFinding(
+		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, xwStale, dedupIDs,
+	)
+	twFinding := buildTailwindFinding(
+		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, twStale, dedupIDs,
+	)
+	swFinding := buildSurfaceWindFinding(
+		icao, cwRes, in, wctx, missingMetarWindReason, hasOwnOrRefWind, swStale, dedupIDs,
+	)
+	gsFinding := buildGustSpreadFinding(
+		icao, cwRes, in, wctx, missingMetarWindReason, hasOwnOrRefSteady, gsStale, dedupIDs,
+	)
+
+	findings := []Finding{xwFinding, twFinding, swFinding, gsFinding}
+	if note := buildEstimatedHeadingNote(icao, cwRes); note != nil {
+		findings = append(findings, *note)
+	}
+
+	notChecked := make([]NotCheckedItem, 0, len(cwRes.NotChecked)+1)
+	for _, nc := range cwRes.NotChecked {
+		notChecked = append(notChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   nc.Item,
+			Reason: nc.Reason,
+		})
+	}
+	if missingMetarWindReason != "" {
+		notChecked = append(notChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   "current surface wind observation",
+			Reason: ReasonMissing,
+		})
+	}
+	return findings, notChecked, nil
+}
+
+func buildOutageWindFindings(
+	icao string,
+	runways []crosswind.Runway,
+	inputs []SnapshotInput,
+	aircraft *AircraftInput,
+) ([]Finding, []NotCheckedItem) {
+	ids := collectInputIDsForSubject(inputs, icao)
+	codes := []string{
+		rules.CheckCrosswind,
+		rules.CheckTailwind,
+		rules.CheckSurfaceWind,
+		rules.CheckGustSpread,
+	}
+	reason := fmt.Sprintf("Weather at %s unavailable: no own, reference, or fallback station data available", icao)
+	findings := make([]Finding, 0, len(codes)+1)
+	for _, code := range codes {
+		c := code
+		r := RatingUnknown
+		findings = append(findings, Finding{
+			ID:        mustUUIDv7(),
+			Kind:      KindCheck,
+			CheckCode: &c,
+			Subject:   icao,
+			Rating:    &r,
+			Reason:    reason,
+			Values:    map[string]any{"station_status": InputStatusMissing},
+			InputIDs:  ids,
+		})
+	}
+	for _, rwy := range runways {
+		if rwy.Status == crosswind.RunwayStatusOpen &&
+			rwy.Usage == crosswind.RunwayUsageNormal &&
+			rwy.HeadingSource == crosswind.HeadingSourceEstimated &&
+			rwy.TrueHeading != nil {
+			findings = append(findings, makeEstimatedHeadingNoteFinding(icao, rwy.Designator, *rwy.TrueHeading))
+			break
+		}
+	}
+
+	var notChecked []NotCheckedItem
+	if aircraft == nil {
+		notChecked = append(notChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   "aircraft crosswind limit",
+			Reason: ReasonNotProvided,
+		})
+	} else if aircraft.TypeUnverified {
+		notChecked = append(notChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   "aircraft crosswind limit (unverified profile)",
+			Reason: ReasonMissing,
+		})
+	}
+	return findings, notChecked
+}
+
+func extractWindInputs(
+	wctx *aerodromeWeatherContext,
+	icao string,
+	acLimits *crosswind.AircraftLimits,
+	fixedLimits crosswind.FixedLimits,
+	personal crosswind.PersonalMinima,
+) ([]crosswind.WindInput, []uuid.UUID, *time.Time, error) {
+	baseCases := make([]crosswind.WindInput, 0)
+	ids := make([]uuid.UUID, 0)
+	var baseStaleAt *time.Time
+	escMetars := make([]preparedMetar, 0)
+
+	for _, pm := range wctx.ratedMetars {
+		if pm.mode == metarModeEscalation {
+			escMetars = append(escMetars, pm)
+			continue
+		}
+		stale := pm.staleAt
+		wcs := metarToCrosswindInputs(pm, wctx.aerodrome, &stale)
+		baseCases = append(baseCases, wcs...)
+		ids = append(ids, pm.inputID)
+		for _, wc := range wcs {
+			if wc.SpeedKt != nil || wc.GustKt != nil {
+				baseStaleAt = minTimePtr(baseStaleAt, &stale)
+				break
+			}
+		}
+	}
+
+	for _, pt := range wctx.overlappingTafs {
+		tafCases := extractTafWindInputs(pt, wctx.aerodrome)
+		if len(tafCases) > 0 {
+			stale := pt.staleAt
+			ids = append(ids, pt.inputID)
+			baseCases = append(baseCases, tafCases...)
+			baseStaleAt = minTimePtr(baseStaleAt, &stale)
+		}
+	}
+
+	if len(escMetars) == 0 {
+		return baseCases, ids, baseStaleAt, nil
+	}
+
+	var baseRes *crosswind.EvalResult
+	if len(baseCases) > 0 {
+		r, err := crosswind.Evaluate(crosswind.EvalInput{
+			AerodromeICAO: icao,
+			Runways:       wctx.aerodrome.Runways,
+			WindCases:     baseCases,
+			Aircraft:      acLimits,
+			Fixed:         fixedLimits,
+			Personal:      personal,
+		})
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("failed to evaluate base wind for %s: %w", icao, err)
+		}
+		baseRes = &r
+	}
+
+	cases, ids, err := appendEscalationMetarWinds(
+		icao,
+		wctx.aerodrome,
+		baseCases,
+		ids,
+		escMetars,
+		acLimits,
+		fixedLimits,
+		personal,
+		baseRes,
+	)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return cases, ids, baseStaleAt, nil
+}
+
+func appendEscalationMetarWinds(
+	icao string,
+	ad AerodromeEvalInput,
+	baseCases []crosswind.WindInput,
+	ids []uuid.UUID,
+	escMetars []preparedMetar,
+	acLimits *crosswind.AircraftLimits,
+	fixedLimits crosswind.FixedLimits,
+	personal crosswind.PersonalMinima,
+	baseRes *crosswind.EvalResult,
+) ([]crosswind.WindInput, []uuid.UUID, error) {
+	cases := append([]crosswind.WindInput(nil), baseCases...)
+	for _, pm := range escMetars {
+		stale := pm.staleAt
+		wcs := metarToCrosswindInputs(pm, ad, &stale)
+		added := false
+		for _, wc := range wcs {
+			applies, err := escalationWindApplies(
+				icao,
+				ad.Runways,
+				wc,
+				acLimits,
+				fixedLimits,
+				personal,
+				baseRes,
+			)
+			if err != nil {
+				return nil, nil, err
+			}
+			if applies {
+				cases = append(cases, wc)
+				added = true
+			}
+		}
+		if added {
+			ids = append(ids, pm.inputID)
+		}
+	}
+	return cases, ids, nil
+}
+
+func metarToCrosswindInputs(
+	pm preparedMetar,
+	ad AerodromeEvalInput,
+	staleAt *time.Time,
+) []crosswind.WindInput {
+	if pm.metar == nil {
+		return []crosswind.WindInput{{
+			StationICAO:     pm.selected.Station.ICAO,
+			StationCategory: pm.selected.Category,
+			SourceKind:      crosswind.SourceMetar,
+			StaleAt:         staleAt,
+		}}
+	}
+
+	trendWinds := weather.OverlappingMetarTrendWinds(
+		pm.metar,
+		ad.WindowStart.UTC(),
+		ad.WindowEnd.UTC(),
+		ad.CoreStart.UTC(),
+		ad.CoreEnd.UTC(),
+	)
+
+	out := make([]crosswind.WindInput, 0, 1+len(trendWinds))
+	out = append(out, packGroupWindInput(
+		pm.metar.Elements.Wind,
+		pm.selected.Station.ICAO,
+		pm.selected.Category,
+		crosswind.SourceMetar,
+		pm.metar.IssuedAtUTC,
+		staleAt,
+	))
+
+	for i := range trendWinds {
+		tw := &trendWinds[i]
+		srcKind := mapMetarTrendWindSourceKind(*tw)
+		out = append(out, packGroupWindInput(
+			&tw.Wind,
+			pm.selected.Station.ICAO,
+			pm.selected.Category,
+			srcKind,
+			pm.metar.IssuedAtUTC,
+			staleAt,
+		))
+	}
+	return out
+}
+
+func mapMetarTrendWindSourceKind(tw weather.MetarTrendWind) string {
+	if tw.InTransition {
+		return crosswind.SourceMetarBecmgTransition
+	}
+	if tw.TrendKind == weather.GroupKindTEMPO && !tw.InCore {
+		return crosswind.SourceMetarTempoOuter
+	}
+	return crosswind.SourceMetar
+}
+
+func escalationWindApplies(
+	icao string,
+	runways []crosswind.Runway,
+	wc crosswind.WindInput,
+	acLimits *crosswind.AircraftLimits,
+	fixedLimits crosswind.FixedLimits,
+	personal crosswind.PersonalMinima,
+	baseRes *crosswind.EvalResult,
+) (bool, error) {
+	if wc.SpeedKt == nil || math.IsNaN(*wc.SpeedKt) || *wc.SpeedKt < 0 {
+		return true, nil
+	}
+	escRes, err := crosswind.Evaluate(crosswind.EvalInput{
+		AerodromeICAO: icao,
+		Runways:       runways,
+		WindCases:     []crosswind.WindInput{wc},
+		Aircraft:      acLimits,
+		Fixed:         fixedLimits,
+		Personal:      personal,
+	})
+	if err != nil {
+		return false, fmt.Errorf("failed to evaluate escalation wind for %s: %w", icao, err)
+	}
+	if baseRes == nil {
+		return isEscalatingWindCheck(escRes.Crosswind) ||
+			isEscalatingWindCheck(escRes.Tailwind) ||
+			isEscalatingWindCheck(escRes.SurfaceWind) ||
+			isEscalatingWindCheck(escRes.GustSpread), nil
+	}
+	return windCheckEscalatesBase(escRes.Crosswind, baseRes.Crosswind) ||
+		windCheckEscalatesBase(escRes.Tailwind, baseRes.Tailwind) ||
+		windCheckEscalatesBase(escRes.SurfaceWind, baseRes.SurfaceWind) ||
+		windCheckEscalatesBase(escRes.GustSpread, baseRes.GustSpread), nil
+}
+
+func isEscalatingWindCheck(c crosswind.CheckResult) bool {
+	return c.Rating == RatingRed || c.Rating == RatingAmber || c.Rating == RatingPurple
+}
+
+func windCheckEscalatesBase(esc, base crosswind.CheckResult) bool {
+	if !isEscalatingWindCheck(esc) {
+		return false
+	}
+	return windCheckSeverityRank(esc) > windCheckSeverityRank(base)
+}
+
+func windCheckSeverityRank(c crosswind.CheckResult) int {
+	switch c.Rating {
+	case RatingRed:
+		return windRankRed
+	case RatingAmber:
+		if c.ExceedsRed {
+			return windRankAmberRed
+		}
+		return windRankAmber
+	case RatingPurple:
+		if c.SubType == SubTypeJudgement {
+			if c.ExceedsRed {
+				return windRankJudgementRed
+			}
+			return windRankJudgement
+		}
+		return windRankIncomplete
+	case RatingGreen:
+		return windRankGreen
+	default:
+		return windRankUnknown
+	}
+}
+
+func windOwnOrRefCoverage(cases []crosswind.WindInput) (bool, bool) {
+	hasWind := false
+	hasSteady := false
+	for _, wc := range cases {
+		if !isOwnOrRefCategory(wc.StationCategory) {
+			continue
+		}
+		if hasReadingSpeed(wc) {
+			hasWind = true
+			hasSteady = true
+		} else if hasReadingGust(wc) {
+			hasWind = true
+		}
+		for _, cr := range wc.ConflictingReadings {
+			if hasReadingSpeed(cr) {
+				hasWind = true
+				hasSteady = true
+			} else if hasReadingGust(cr) {
+				hasWind = true
+			}
+		}
+	}
+	return hasWind, hasSteady
+}
+
+func hasReadingSpeed(wc crosswind.WindInput) bool {
+	return wc.SpeedKt != nil && !math.IsNaN(*wc.SpeedKt) && *wc.SpeedKt >= 0
+}
+
+func hasReadingGust(wc crosswind.WindInput) bool {
+	return wc.GustKt != nil && !math.IsNaN(*wc.GustKt) && *wc.GustKt >= 0
+}
+
+func hasCurrentOwnOrRefMetarWind(wctx *aerodromeWeatherContext) bool {
+	for _, pm := range wctx.ratedMetars {
+		if pm.selected.Category != weather.StationCategoryOwn &&
+			pm.selected.Category != weather.StationCategoryReference {
+			continue
+		}
+		if pm.metar == nil {
+			continue
+		}
+		for _, w := range pm.metar.Elements.AllWinds() {
+			if w.SpeedKt != nil && !math.IsNaN(*w.SpeedKt) && *w.SpeedKt >= 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func windCheckStaleAt(check crosswind.CheckResult, mergedStaleAt, baseStaleAt *time.Time) *time.Time {
+	if check.Rating == RatingGreen && check.SourceKind != crosswind.SourceMetar && baseStaleAt != nil {
+		return baseStaleAt
+	}
+	return mergedStaleAt
+}
+
+func extractTafWindInputs(pt preparedTaf, ad AerodromeEvalInput) []crosswind.WindInput {
+	out := make([]crosswind.WindInput, 0, len(pt.eval.PrevailingSegments))
+	stale := pt.staleAt
+	stICAO := pt.selected.Station.ICAO
+	stCat := pt.selected.Category
+
+	for idx, seg := range pt.eval.PrevailingSegments {
+		if seg.Kind == weather.GroupKindBECMGTransition && seg.Before != nil {
+			out = append(out, tafWindInputs(
+				seg.Before.Wind, stICAO, stCat, crosswind.SourceTafPrevailing, pt.taf.IssuedAtUTC, &stale,
+			)...)
+			if srcKind, ok := tafBecmgTransitionAfterSource(pt, idx, seg, ad); ok {
+				out = append(out, tafWindInputs(
+					seg.Elements.Wind, stICAO, stCat, srcKind, pt.taf.IssuedAtUTC, &stale,
+				)...)
+			}
+			continue
+		}
+		out = append(out, tafWindInputs(
+			seg.Elements.Wind, stICAO, stCat, crosswind.SourceTafPrevailing, pt.taf.IssuedAtUTC, &stale,
+		)...)
+	}
+
+	for _, g := range pt.eval.OverlappingChangeGroups {
+		if !g.HasWind || g.Elements.Wind == nil {
+			continue
+		}
+		srcKind := mapTafOverlaySourceKind(g, ad.CoreStart.UTC(), ad.CoreEnd.UTC())
+		out = append(out, tafWindInputs(g.Elements.Wind, stICAO, stCat, srcKind, pt.taf.IssuedAtUTC, &stale)...)
+	}
+	return out
+}
+
+func tafBecmgTransitionAfterSource(
+	pt preparedTaf,
+	idx int,
+	seg weather.TafSegment,
+	ad AerodromeEvalInput,
+) (string, bool) {
+	if seg.OutOfValidity {
+		return crosswind.SourceTafPrevailing, true
+	}
+	hasNext := idx+1 < len(pt.eval.PrevailingSegments)
+	if hasNext &&
+		pt.eval.PrevailingSegments[idx+1].Kind == weather.GroupKindBECMG &&
+		intervalsOverlap(
+			pt.eval.PrevailingSegments[idx+1].StartUTC,
+			pt.eval.PrevailingSegments[idx+1].EndUTC,
+			ad.CoreStart.UTC(),
+			ad.CoreEnd.UTC(),
+		) {
+		return "", false
+	}
+	supersededAtEnd := hasNext && !pt.eval.PrevailingSegments[idx+1].StartUTC.After(seg.EndUTC)
+	if !supersededAtEnd && !seg.EndUTC.Before(pt.taf.ValidToUTC) && ad.CoreEnd.UTC().After(seg.EndUTC) {
+		return crosswind.SourceTafPrevailing, true
+	}
+	return crosswind.SourceTafBecmgTransition, true
+}
+
+func tafWindInputs(
+	w *weather.Wind,
+	stationICAO string,
+	stationCategory string,
+	sourceKind string,
+	issuedAt time.Time,
+	staleAt *time.Time,
+) []crosswind.WindInput {
+	return []crosswind.WindInput{
+		packGroupWindInput(w, stationICAO, stationCategory, sourceKind, issuedAt, staleAt),
+	}
+}
+
+func packGroupWindInput(
+	w *weather.Wind,
+	stationICAO string,
+	stationCategory string,
+	sourceKind string,
+	issuedAt time.Time,
+	staleAt *time.Time,
+) crosswind.WindInput {
+	if w == nil {
+		return crosswind.WindInput{
+			StationICAO:     stationICAO,
+			StationCategory: stationCategory,
+			SourceKind:      sourceKind,
+			IssuedAt:        issuedAt.UTC(),
+			StaleAt:         staleAt,
+		}
+	}
+	readings := w.CompositeReadings()
+	if len(readings) == 0 {
+		return crosswind.WindInput{
+			StationICAO:     stationICAO,
+			StationCategory: stationCategory,
+			SourceKind:      sourceKind,
+			IssuedAt:        issuedAt.UTC(),
+			StaleAt:         staleAt,
+		}
+	}
+	primary := toCrosswindInput(&readings[0], stationICAO, stationCategory, sourceKind, issuedAt, staleAt)
+	if len(readings) > 1 {
+		primary.ConflictingReadings = make([]crosswind.WindInput, 0, len(readings)-1)
+		for i := 1; i < len(readings); i++ {
+			primary.ConflictingReadings = append(primary.ConflictingReadings, toCrosswindInput(
+				&readings[i], stationICAO, stationCategory, sourceKind, issuedAt, staleAt,
+			))
+		}
+	}
+	return primary
+}
+
+func mapTafOverlaySourceKind(g weather.TafGroup, coreStart, coreEnd time.Time) string {
+	switch g.Kind {
+	case weather.GroupKindPROB30, weather.GroupKindPROB40,
+		weather.GroupKindPROB30TEMPO, weather.GroupKindPROB40TEMPO:
+		return crosswind.SourceTafProb
+	default:
+		inCore := intervalsOverlap(g.ValidFromUTC.UTC(), g.ValidToUTC.UTC(), coreStart, coreEnd)
+		if g.OutOfValidity {
+			inCore = intervalsOverlapOutOfValidity(g.ValidFromUTC.UTC(), g.ValidToUTC.UTC(), coreStart, coreEnd)
+		}
+		if inCore {
+			return crosswind.SourceTafTempoCore
+		}
+		return crosswind.SourceTafTempoOuter
+	}
+}
+
+func toCrosswindInput(
+	w *weather.Wind,
+	stationICAO string,
+	stationCategory string,
+	sourceKind string,
+	issuedAt time.Time,
+	staleAt *time.Time,
+) crosswind.WindInput {
+	out := crosswind.WindInput{
+		StationICAO:      stationICAO,
+		StationCategory:  stationCategory,
+		SourceKind:       sourceKind,
+		IssuedAt:         issuedAt.UTC(),
+		StaleAt:          staleAt,
+		IsCalm:           w.IsCalm,
+		IsVariable:       w.IsVariable || w.DirectionUnknown,
+		DirectionUnknown: w.DirectionUnknown,
+		SpeedKt:          w.SpeedKt,
+		GustKt:           w.GustKt,
+	}
+	if w.DirectionDeg != nil {
+		d := float64(*w.DirectionDeg)
+		out.DirTrueDeg = &d
+	}
+	if w.VarFromDeg != nil {
+		d := float64(*w.VarFromDeg)
+		out.VarFromDeg = &d
+	}
+	if w.VarToDeg != nil {
+		d := float64(*w.VarToDeg)
+		out.VarToDeg = &d
+	}
+	if len(w.ExtraVarRanges) > 0 {
+		out.ExtraVarRanges = make([][2]float64, len(w.ExtraVarRanges))
+		for i, rng := range w.ExtraVarRanges {
+			out.ExtraVarRanges[i] = [2]float64{float64(rng[0]), float64(rng[1])}
+		}
+	}
+	return out
+}
+
+func buildCrosswindFinding(
+	icao string,
+	res crosswind.EvalResult,
+	in EvalInput,
+	wctx *aerodromeWeatherContext,
+	windGapReason string,
+	seedInvalid bool,
+	seedCapReason string,
+	hasOwnOrRefSource bool,
+	staleAt *time.Time,
+	inputIDs []uuid.UUID,
+) Finding {
+	check := res.Crosswind
+	rating, subType, reason := finalizeWindCheck(
+		check,
+		wctx,
+		windGapReason,
+		seedInvalid,
+		seedCapReason,
+		hasOwnOrRefSource,
+		icao,
+	)
+
+	vals := buildCrosswindValuesMap(res, in)
+	if rating == RatingPurple && subType != nil && *subType == SubTypeIncomplete {
+		capRunwayEndsGreenToPurple(vals)
+	}
+	code := rules.CheckCrosswind
+	var basis *string
+	if check.Basis != "" {
+		b := check.Basis
+		basis = &b
+	}
+	return Finding{
+		ID:         mustUUIDv7(),
+		Kind:       KindCheck,
+		CheckCode:  &code,
+		Subject:    icao,
+		Rating:     &rating,
+		SubType:    subType,
+		Basis:      basis,
+		ExceedsRed: check.ExceedsRed,
+		Reason:     reason,
+		Values:     vals,
+		StaleAt:    staleAt,
+		InputIDs:   inputIDs,
+	}
+}
+
+func buildTailwindFinding(
+	icao string,
+	res crosswind.EvalResult,
+	in EvalInput,
+	wctx *aerodromeWeatherContext,
+	windGapReason string,
+	seedInvalid bool,
+	seedCapReason string,
+	hasOwnOrRefSource bool,
+	staleAt *time.Time,
+	inputIDs []uuid.UUID,
+) Finding {
+	check := res.Tailwind
+	rating, subType, reason := finalizeWindCheck(
+		check,
+		wctx,
+		windGapReason,
+		seedInvalid,
+		seedCapReason,
+		hasOwnOrRefSource,
+		icao,
+	)
+
+	twDesig := res.GoverningTailwindDesignator
+	twComp := res.GoverningTailwindComponents
+	if twDesig == "" {
+		twDesig = res.ChosenDesignator
+		twComp = res.Components
+	}
+	twHeading, twSource := lookupRunwayHeading(wctx.aerodrome.Runways, twDesig, res.HeadingTrueDeg, res.HeadingSource)
+
+	vals := map[string]any{
+		valKeyChosenDesignator: twDesig,
+		valKeyHeadingTrueDeg:   twHeading,
+		valKeyHeadingSource:    twSource,
+		valKeySteadyTailwind:   twComp.SteadyTailwindKt,
+		valKeySteadyTWDisplay:  twComp.TailwindDisplayKt,
+		valKeyPersonalLimitKt:  float64(in.Minima.Data.TailwindGreenMaxKt),
+		valKeyRedLimitKt:       in.Rules.TailwindSafetyRedKt(),
+		valKeyStationICAO:      check.StationICAO,
+		valKeyStationCategory:  check.StationCategory,
+	}
+	if twComp.GustTailwindKt != nil {
+		vals["gust_tailwind_kt"] = *twComp.GustTailwindKt
+	}
+	if twComp.GustTailwindDisplayKt != nil {
+		vals["gust_tailwind_display_kt"] = *twComp.GustTailwindDisplayKt
+	}
+
+	code := rules.CheckTailwind
+	var basis *string
+	if check.Basis != "" {
+		b := check.Basis
+		basis = &b
+	}
+	return Finding{
+		ID:         mustUUIDv7(),
+		Kind:       KindCheck,
+		CheckCode:  &code,
+		Subject:    icao,
+		Rating:     &rating,
+		SubType:    subType,
+		Basis:      basis,
+		ExceedsRed: check.ExceedsRed,
+		Reason:     reason,
+		Values:     vals,
+		StaleAt:    staleAt,
+		InputIDs:   inputIDs,
+	}
+}
+
+func lookupRunwayHeading(
+	runways []crosswind.Runway,
+	designator string,
+	fallbackDeg float64,
+	fallbackSource string,
+) (float64, string) {
+	for _, r := range runways {
+		if r.Designator == designator && r.TrueHeading != nil {
+			return *r.TrueHeading, r.HeadingSource
+		}
+	}
+	return fallbackDeg, fallbackSource
+}
+
+func buildScalarWindFinding(
+	icao string,
+	checkCode string,
+	check crosswind.CheckResult,
+	rawValue float64,
+	personalLimitKt float64,
+	redLimitKt float64,
+	wctx *aerodromeWeatherContext,
+	windGapReason string,
+	hasOwnOrRefSource bool,
+	staleAt *time.Time,
+	inputIDs []uuid.UUID,
+) Finding {
+	rating, subType, reason := finalizeWindCheck(check, wctx, windGapReason, false, "", hasOwnOrRefSource, icao)
+
+	vals := map[string]any{
+		valKeyRawValue:        rawValue,
+		valKeyDisplayValue:    fmt.Sprintf("%.0f", rawValue),
+		valKeyUnit:            rules.UnitKnots,
+		valKeyPersonalLimitKt: personalLimitKt,
+		valKeyRedLimitKt:      redLimitKt,
+		valKeyStationICAO:     check.StationICAO,
+		valKeyStationCategory: check.StationCategory,
+	}
+
+	code := checkCode
+	var basis *string
+	if check.Basis != "" {
+		b := check.Basis
+		basis = &b
+	}
+	return Finding{
+		ID:        mustUUIDv7(),
+		Kind:      KindCheck,
+		CheckCode: &code,
+		Subject:   icao,
+		Rating:    &rating,
+		SubType:   subType,
+		Basis:     basis,
+		Reason:    reason,
+		Values:    vals,
+		StaleAt:   staleAt,
+		InputIDs:  inputIDs,
+	}
+}
+
+func buildSurfaceWindFinding(
+	icao string,
+	res crosswind.EvalResult,
+	in EvalInput,
+	wctx *aerodromeWeatherContext,
+	windGapReason string,
+	hasOwnOrRefSource bool,
+	staleAt *time.Time,
+	inputIDs []uuid.UUID,
+) Finding {
+	return buildScalarWindFinding(
+		icao,
+		rules.CheckSurfaceWind,
+		res.SurfaceWind,
+		res.GoverningSurfaceWindKt,
+		float64(in.Minima.Data.SurfaceWindGreenMaxKt),
+		in.Rules.SurfaceWindSafetyRedKt(),
+		wctx,
+		windGapReason,
+		hasOwnOrRefSource,
+		staleAt,
+		inputIDs,
+	)
+}
+
+func buildGustSpreadFinding(
+	icao string,
+	res crosswind.EvalResult,
+	in EvalInput,
+	wctx *aerodromeWeatherContext,
+	windGapReason string,
+	hasOwnOrRefSource bool,
+	staleAt *time.Time,
+	inputIDs []uuid.UUID,
+) Finding {
+	return buildScalarWindFinding(
+		icao,
+		rules.CheckGustSpread,
+		res.GustSpread,
+		res.GoverningGustSpreadKt,
+		float64(in.Minima.Data.GustSpreadGreenMaxKt),
+		in.Rules.GustSpreadSafetyRedKt(),
+		wctx,
+		windGapReason,
+		hasOwnOrRefSource,
+		staleAt,
+		inputIDs,
+	)
+}
+
+func finalizeWindCheck(
+	check crosswind.CheckResult,
+	wctx *aerodromeWeatherContext,
+	windGapReason string,
+	seedInvalid bool,
+	seedCapReason string,
+	hasOwnOrRefSource bool,
+	targetICAO string,
+) (string, *string, string) {
+	rating := check.Rating
+	var subType *string
+	if check.SubType != "" {
+		s := check.SubType
+		subType = &s
+	}
+
+	reason := check.Reason
+	if check.StationICAO != "" {
+		srcKind := resolveWindSourceKind(check, wctx)
+		src := formatSourceWithSub(check.StationICAO, srcKind, targetICAO, wctx)
+		reason = fmt.Sprintf("%s (%s)", reason, src)
+	}
+
+	if rating == RatingGreen && wctx.weatherGapCapReason != "" {
+		rating = RatingPurple
+		s := SubTypeIncomplete
+		subType = &s
+		reason = fmt.Sprintf("%s: %s", reason, wctx.weatherGapCapReason)
+	}
+	if rating == RatingGreen && !hasOwnOrRefSource {
+		rating = RatingPurple
+		s := SubTypeIncomplete
+		subType = &s
+		reason = fmt.Sprintf("%s: only distant proxy station %s available", reason, check.StationICAO)
+	}
+	if rating == RatingGreen && windGapReason != "" {
+		rating = RatingPurple
+		s := SubTypeIncomplete
+		subType = &s
+		reason = fmt.Sprintf("%s: %s", reason, windGapReason)
+	}
+	if rating == RatingGreen && seedInvalid {
+		rating = RatingPurple
+		s := SubTypeIncomplete
+		subType = &s
+		if seedCapReason == "" {
+			seedCapReason = reasonSeedOutsideValidity
+		}
+		reason = fmt.Sprintf("%s: %s", reason, seedCapReason)
+	}
+	return rating, subType, reason
+}
+
+func resolveWindSourceKind(check crosswind.CheckResult, _ *aerodromeWeatherContext) string {
+	if !strings.HasPrefix(check.SourceKind, "taf") {
+		return sourceMetar
+	}
+	return sourceTaf
+}
+
+func buildCrosswindValuesMap(
+	res crosswind.EvalResult,
+	in EvalInput,
+) map[string]any {
+	vals := map[string]any{
+		valKeyChosenDesignator:        res.ChosenDesignator,
+		"reciprocal_designator":       reciprocalDesignator(res.ChosenDesignator),
+		valKeyHeadingTrueDeg:          res.HeadingTrueDeg,
+		valKeyHeadingSource:           res.HeadingSource,
+		"steady_crosswind_kt":         res.Components.SteadyCrosswindKt,
+		"steady_crosswind_display_kt": res.Components.CrosswindDisplayKt,
+		"crosswind_side":              res.Components.CrosswindSide,
+		"steady_headwind_kt":          res.Components.SteadyHeadwindKt,
+		"steady_headwind_display_kt":  res.Components.HeadwindDisplayKt,
+		valKeySteadyTailwind:          res.Components.SteadyTailwindKt,
+		valKeySteadyTWDisplay:         res.Components.TailwindDisplayKt,
+		valKeyPersonalLimitKt:         float64(in.Minima.Data.CrosswindGreenMaxKt),
+		"assumed_reason":              res.AssumedReason,
+		valKeyStationICAO:             res.Crosswind.StationICAO,
+		valKeyStationCategory:         res.Crosswind.StationCategory,
+		"runway_ends":                 buildRunwayEndsPayload(res.RunwayEvaluations),
+	}
+
+	applyGustComponentValues(vals, res.Components)
+	applyChosenRunwayMeta(vals, res.RunwayEvaluations, res.ChosenDesignator)
+	applyPrimaryWindValues(vals, res.GoverningWind)
+
+	if in.Aircraft != nil {
+		redLimit := max(0.0, in.Aircraft.MaxDemoCrosswindKt-in.Rules.AircraftCrosswindRedMarginKt())
+		vals["poh_limit_kt"] = in.Aircraft.MaxDemoCrosswindKt
+		vals[valKeyRedLimitKt] = redLimit
+		vals["unverified_aircraft"] = in.Aircraft.TypeUnverified
+	}
+	return vals
+}
+
+func applyGustComponentValues(vals map[string]any, comp crosswind.ComponentValues) {
+	if comp.GustCrosswindKt != nil {
+		vals["gust_crosswind_kt"] = *comp.GustCrosswindKt
+	}
+	if comp.GustCrosswindDisplayKt != nil {
+		vals["gust_crosswind_display_kt"] = *comp.GustCrosswindDisplayKt
+	}
+	if comp.GustTailwindKt != nil {
+		vals["gust_tailwind_kt"] = *comp.GustTailwindKt
+	}
+	if comp.GustTailwindDisplayKt != nil {
+		vals["gust_tailwind_display_kt"] = *comp.GustTailwindDisplayKt
+	}
+}
+
+func applyChosenRunwayMeta(vals map[string]any, evals []crosswind.RunwayEvaluation, designator string) {
+	for _, ev := range evals {
+		if ev.Runway.Designator != designator {
+			continue
+		}
+		if ev.Runway.Surface != "" {
+			vals["surface"] = ev.Runway.Surface
+		}
+		if ev.Runway.LengthM > 0 {
+			vals["length_m"] = ev.Runway.LengthM
+		}
+		return
+	}
+}
+
+func applyPrimaryWindValues(vals map[string]any, primaryWind *crosswind.WindInput) {
+	if primaryWind == nil {
+		return
+	}
+	vals["is_calm"] = primaryWind.IsCalm
+	vals["is_variable"] = primaryWind.IsVariable
+	if primaryWind.DirTrueDeg != nil {
+		vals["wind_dir_true_deg"] = *primaryWind.DirTrueDeg
+	}
+	if primaryWind.SpeedKt != nil {
+		vals["wind_speed_kt"] = *primaryWind.SpeedKt
+	}
+	if primaryWind.GustKt != nil {
+		vals["wind_gust_kt"] = *primaryWind.GustKt
+	}
+	if primaryWind.VarFromDeg != nil {
+		vals["var_from_deg"] = *primaryWind.VarFromDeg
+	}
+	if primaryWind.VarToDeg != nil {
+		vals["var_to_deg"] = *primaryWind.VarToDeg
+	}
+}
+
+func buildRunwayEndsPayload(evals []crosswind.RunwayEvaluation) []map[string]any {
+	ends := make([]map[string]any, 0, len(evals))
+	for _, ev := range evals {
+		if ev.Runway.TrueHeading == nil {
+			continue
+		}
+		item := map[string]any{
+			"designator":                  ev.Runway.Designator,
+			"reciprocal":                  reciprocalDesignator(ev.Runway.Designator),
+			valKeyHeadingTrueDeg:          *ev.Runway.TrueHeading,
+			valKeyHeadingSource:           ev.Runway.HeadingSource,
+			"steady_crosswind_kt":         ev.Components.SteadyCrosswindKt,
+			"steady_crosswind_display_kt": ev.Components.CrosswindDisplayKt,
+			"crosswind_side":              ev.Components.CrosswindSide,
+			"steady_headwind_kt":          ev.Components.SteadyHeadwindKt,
+			"steady_headwind_display_kt":  ev.Components.HeadwindDisplayKt,
+			valKeySteadyTailwind:          ev.Components.SteadyTailwindKt,
+			valKeySteadyTWDisplay:         ev.Components.TailwindDisplayKt,
+			"surface":                     ev.Runway.Surface,
+			"length_m":                    ev.Runway.LengthM,
+			"rating":                      ev.Crosswind.Rating,
+			"exceeds_red":                 ev.Crosswind.ExceedsRed,
+		}
+		if ev.Crosswind.SubType != "" {
+			item["sub_type"] = ev.Crosswind.SubType
+		}
+		applyGustComponentValues(item, ev.Components)
+		ends = append(ends, item)
+	}
+	return ends
+}
+
+func buildEstimatedHeadingNote(icao string, res crosswind.EvalResult) *Finding {
+	if res.HeadingSource == crosswind.HeadingSourceEstimated && res.ChosenDesignator != "" {
+		f := makeEstimatedHeadingNoteFinding(icao, res.ChosenDesignator, res.HeadingTrueDeg)
+		return &f
+	}
+	if len(res.Notes) > 0 {
+		n := res.Notes[0]
+		f := makeEstimatedHeadingNoteFinding(icao, n.Designator, n.NominalHeadingDeg)
+		return &f
+	}
+	return nil
+}
+
+func makeEstimatedHeadingNoteFinding(icao, designator string, nominalHeadingDeg float64) Finding {
+	noteID := NoteIDEstimatedHeading
+	recip := reciprocalDesignator(designator)
+	pairLabel := designator
+	headingPair := fmt.Sprintf("%.0f", nominalHeadingDeg)
+	const fullCircleDeg = 360
+	if recip != "" {
+		pairLabel = designator + "/" + recip
+		recipDeg := int(nominalHeadingDeg+reciprocalHalfCircle) % fullCircleDeg
+		headingPair = fmt.Sprintf("%03.0f/%03d", nominalHeadingDeg, recipDeg)
+	}
+	return Finding{
+		ID:      mustUUIDv7(),
+		Kind:    KindNote,
+		NoteID:  &noteID,
+		Subject: icao,
+		Rating:  nil,
+		Reason: fmt.Sprintf(
+			"RWY %s direction estimated (%s deg T +/-%d deg): not published in reference data",
+			pairLabel,
+			headingPair,
+			estimatedHeadingBandDeg,
+		),
+		Values: map[string]any{
+			valKeyChosenDesignator: designator,
+			valKeyHeadingTrueDeg:   nominalHeadingDeg,
+			valKeyHeadingSource:    crosswind.HeadingSourceEstimated,
+			"band_deg":             estimatedHeadingBandDeg,
+		},
+		InputIDs: []uuid.UUID{},
+	}
+}
+
+func reciprocalDesignator(designator string) string {
+	d := strings.ToUpper(strings.TrimSpace(designator))
+	if len(d) < reciprocalDigitsMinLen {
+		return ""
+	}
+	num, err := strconv.Atoi(d[:reciprocalDigitsMinLen])
+	if err != nil || num < 1 || num > reciprocalModRunway {
+		return ""
+	}
+	recipNum := num + reciprocalRunwayShift
+	if recipNum > reciprocalModRunway {
+		recipNum -= reciprocalModRunway
+	}
+	suffix := d[reciprocalDigitsMinLen:]
+	switch suffix {
+	case "L":
+		suffix = "R"
+	case "R":
+		suffix = "L"
+	}
+	return fmt.Sprintf("%02d%s", recipNum, suffix)
+}

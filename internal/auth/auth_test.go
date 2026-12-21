@@ -38,6 +38,7 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 )
 
 const (
@@ -1062,7 +1063,7 @@ func TestOIDC_DexEndToEnd(t *testing.T) {
 		SessionSlidingTTL: time.Hour,
 		SessionMaxTTL:     2 * time.Hour,
 		AuthRateLimit:     50,
-	}, auth.NewPGStore(appPool), logging.New(io.Discard), prometheus.NewRegistry())
+	}, auth.NewPGStore(appPool).WithRules(rules.MustLoad()), logging.New(io.Discard), prometheus.NewRegistry())
 
 	router := newAuthTestRouter(svc)
 	router.GET("/", func(c *echo.Context) error {

@@ -1,5 +1,11 @@
 package profiles
 
+import (
+	"math"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
+)
+
 // Severity indicates whether a plausibility finding blocks saving or only warns.
 type Severity string
 
@@ -391,19 +397,29 @@ func DefaultPilotData() PilotData {
 	}
 }
 
-// DefaultPersonalMinima returns the initial personal minima payload seeded on first login.
+// DefaultPersonalMinima returns the initial personal minima payload derived from embedded rules.
 func DefaultPersonalMinima() PersonalMinimaData {
+	return DefaultPersonalMinimaFromRules(rules.MustLoad())
+}
+
+// DefaultPersonalMinimaFromRules returns the initial personal minima payload derived from loadedRules.
+// loadedRules: The validated briefing rules providing default personal minima; falls back to embedded rules if nil.
+func DefaultPersonalMinimaFromRules(loadedRules *rules.Rules) PersonalMinimaData {
+	if loadedRules == nil {
+		loadedRules = rules.MustLoad()
+	}
+	pd := loadedRules.PersonalDefaults
 	headwind := defaultHeadwindEnrouteGreenMaxKt
 	clearance := defaultCloudClearanceMarginFt
 	return PersonalMinimaData{
 		PersonalMinima: PersonalMinimaThresholds{
-			CeilingAALGreenMinFt:        defaultCeilingAALGreenMinFt,
-			VisibilityGreenMinKm:        defaultVisibilityGreenMinKm,
-			CrosswindGreenMaxKt:         defaultCrosswindGreenMaxKt,
-			TailwindGreenMaxKt:          defaultTailwindGreenMaxKt,
-			SurfaceWindGreenMaxKt:       defaultSurfaceWindGreenMaxKt,
-			GustSpreadGreenMaxKt:        defaultGustSpreadGreenMaxKt,
-			TempDewpointSpreadGreenMinC: defaultTempDewpointSpreadGreenMin,
+			CeilingAALGreenMinFt:        pd.CeilingGreenMinFt,
+			VisibilityGreenMinKm:        pd.VisibilityGreenMinKm,
+			CrosswindGreenMaxKt:         int(math.Round(pd.CrosswindGreenMaxKt)),
+			TailwindGreenMaxKt:          int(math.Round(pd.TailwindGreenMaxKt)),
+			SurfaceWindGreenMaxKt:       int(math.Round(pd.SurfaceWindGreenMaxKt)),
+			GustSpreadGreenMaxKt:        int(math.Round(pd.GustSpreadGreenMaxKt)),
+			TempDewpointSpreadGreenMinC: pd.DewpointSpreadGreenMinC,
 			HeadwindEnrouteGreenMaxKt:   &headwind,
 			CloudClearanceMarginFt:      &clearance,
 		},

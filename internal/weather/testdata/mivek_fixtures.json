@@ -1,0 +1,127 @@
+{
+  "anchor_utc": "2026-12-26T09:15:00Z",
+  "metars": [
+    {
+      "id": "metar_normal_cavok",
+      "raw": "METAR ZZAA 260900Z 27008KT CAVOK 10/05 Q1018 NOSIG"
+    },
+    {
+      "id": "metar_vrb_nsc_negative_temp",
+      "raw": "METAR ZZAB 260900Z VRB03KT 9999 NSC M02/M05 Q1024"
+    },
+    {
+      "id": "metar_var_wind_gust_cb_rvr_dirvis",
+      "raw": "METAR ZZAC 260900Z 27012G22KT 240V300 4000 1800NE R26/1100U +TSRA FEW025CB BKN040 12/09 Q1009"
+    },
+    {
+      "id": "metar_calm_tcu_inHg",
+      "raw": "SPECI ZZAD 260900Z 00000KT 6000 BR SCT030TCU 08/07 A3012"
+    },
+    {
+      "id": "metar_fzra_vv",
+      "raw": "METAR ZZAE 260900Z 09010KT 0600 -FZRA FG VV002 M01/M01 Q1011"
+    },
+    {
+      "id": "metar_auto_missing_groups",
+      "raw": "METAR ZZAF 260900Z AUTO ///// //// // BKN/// ///// Q////"
+    },
+    {
+      "id": "metar_nil",
+      "raw": "METAR ZZAG 260900Z NIL"
+    },
+    {
+      "id": "metar_trend_tempo_fm_tl",
+      "raw": "METAR ZZAH 260900Z 26008KT 9999 FEW045 09/04 Q1016 TEMPO FM0930 TL1030 27035G45KT 1200 TSRA BKN015CB"
+    },
+    {
+      "id": "metar_trend_becmg_at",
+      "raw": "METAR ZZAI 260900Z 26008KT 9999 FEW045 09/04 Q1016 BECMG AT1000 3000 BR OVC008"
+    },
+    {
+      "id": "metar_trend_becmg_fm_tl",
+      "raw": "METAR ZZAJ 260900Z 26008KT 9999 FEW045 09/04 Q1016 BECMG FM0930 TL1030 1500 BR BKN005"
+    },
+    {
+      "id": "metar_diff_cor_prefix",
+      "raw": "METAR COR ZZAK 260900Z 27010KT 9999 FEW040 10/05 Q1015"
+    },
+    {
+      "id": "metar_diff_unknown_token",
+      "raw": "METAR ZZAL 260900Z 18008KT 9999 XYZZY FEW040 05/01 Q1024 RMK AO2"
+    },
+    {
+      "id": "metar_diff_partial_wind_mild",
+      "raw": "METAR ZZAM 260900Z ///04KT 9999 FEW045 04/M02 Q1022"
+    },
+    {
+      "id": "metar_diff_partial_wind_gust",
+      "raw": "METAR ZZAN 260900Z ///35G48KT 9999 FEW045 04/M02 Q1022"
+    },
+    {
+      "id": "metar_diff_partial_speed_gust",
+      "raw": "METAR ZZAO 260900Z 240//G48KT 9999 FEW045 04/M02 Q1022"
+    },
+    {
+      "id": "metar_diff_partial_cloud_cb",
+      "raw": "METAR ZZAP 260900Z 31006KT 9999 ///025CB 04/M02 Q1022"
+    },
+    {
+      "id": "metar_diff_repeated_var_wind",
+      "raw": "METAR ZZAQ 260900Z 31014KT 040V220 290V320 9999 FEW045 04/M02 Q1022"
+    },
+    {
+      "id": "metar_diff_conflicting_wind",
+      "raw": "METAR ZZAR 260900Z 31006G24KT 31022KT 9999 FEW045 04/M02 Q1022"
+    },
+    {
+      "id": "metar_diff_cavok_conflict",
+      "raw": "METAR ZZAS 260900Z 27008KT 0300 FG VV001 CAVOK 02/02 Q1015"
+    }
+  ],
+  "tafs": [
+    {
+      "id": "taf_full_groups_amd_multiline",
+      "raw": "TAF AMD ZZAA 260800Z 2609/2709 27010KT 9999 FEW040 TX08/2614Z TNM01/2705Z\n  FM261200 28015G25KT 6000 -RA BKN020\n  BECMG 2615/2617 2000 BR OVC005\n  TEMPO 2618/2622 0400 FG VV001\n  PROB30\n    TEMPO 2700/2704 TSRA BKN025CB\n  PROB40 2704/2708 3000 -DZ="
+    },
+    {
+      "id": "taf_cor_cavok_ws",
+      "raw": "TAF COR ZZAB 260800Z 2609/2618 24012KT CAVOK WS020/27045KT"
+    },
+    {
+      "id": "taf_cnl",
+      "raw": "TAF ZZAC 260800Z 2609/2618 CNL"
+    },
+    {
+      "id": "taf_hour24_rollover",
+      "raw": "TAF ZZAD 260800Z 2609/2624 18008KT 9999 SCT035 TEMPO 2618/2624 4000 -RA BKN012"
+    },
+    {
+      "id": "taf_diff_nil",
+      "raw": "TAF ZZAE 260800Z 2609/2618 NIL"
+    },
+    {
+      "id": "taf_diff_nil_no_validity",
+      "raw": "TAF ZZAJ 260800Z NIL"
+    },
+    {
+      "id": "taf_diff_corrupt_temp0",
+      "raw": "TAF ZZAF 260800Z 2609/2618 18008KT 9999 FEW040 TEMP0 2612/2615 3000 BR"
+    },
+    {
+      "id": "taf_diff_out_of_validity_fm",
+      "raw": "TAF ZZAG 260800Z 2609/2618 26008KT CAVOK FM260830 27040KT 0500 +TSRA OVC003CB"
+    },
+    {
+      "id": "taf_diff_out_of_validity_becmg",
+      "raw": "TAF ZZAH 260800Z 2609/2618 26008KT CAVOK BECMG 2616/2620 27040KT 0500 +TSRA OVC003CB"
+    },
+    {
+      "id": "taf_diff_tempo_partial_wind",
+      "raw": "TAF ZZAI 260800Z 2609/2618 26006KT CAVOK TEMPO 2609/2612 ///04KT"
+    },
+    {
+      "id": "taf_trend_ws_and_neg_tx",
+      "raw": "TAF ZZAK 260800Z 2609/2618 24012KT CAVOK TXM02/2614Z TN01/2617Z FM261200 26015KT 9999 FEW040 WS015/29040KT"
+    }
+  ]
+}

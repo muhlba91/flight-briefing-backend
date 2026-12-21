@@ -19,12 +19,16 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 )
 
+// WriteTimeout is the maximum duration before timing out writes of an HTTP response.
+const WriteTimeout = 60 * time.Second
+
+// ShutdownTimeout is the maximum duration allowed for in-flight HTTP requests to drain on shutdown.
+const ShutdownTimeout = 65 * time.Second
+
 const (
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 15 * time.Second
-	writeTimeout      = 30 * time.Second
 	idleTimeout       = 2 * time.Minute
-	shutdownTimeout   = 10 * time.Second
 	bodyLimit         = 1 << 20 // bytes
 	importBodyLimit   = 2 << 20 // bytes; accommodates a 1 MiB YAML document inside JSON
 )
@@ -102,7 +106,7 @@ func New(logger *slog.Logger, handler api.StrictServerInterface, opts ...Option)
 		middleware.BodyLimitWithConfig(middleware.BodyLimitConfig{
 			LimitBytes: bodyLimit,
 			Skipper: func(c *echo.Context) bool {
-				return c.Request().URL.Path == "/api/imports"
+				return c.Request().URL.Path == apiImportsPath
 			},
 		}),
 	)
@@ -118,7 +122,7 @@ func New(logger *slog.Logger, handler api.StrictServerInterface, opts ...Option)
 			authService:     cfg.authService,
 		}
 	}
-	public.Use(requireJSONContentType())
+	public.Use(requireJSONContentType(), rejectNULBytes())
 	regOpts := api.RegisterHandlersOptions{
 		OperationMiddlewares: authOperationMiddlewares(middleware.BodyLimit(importBodyLimit)),
 	}
@@ -181,14 +185,14 @@ func (s *Servers) serve(ctx context.Context, handler http.Handler, listener net.
 		Listener:        listener,
 		HideBanner:      true,
 		HidePort:        true,
-		GracefulTimeout: shutdownTimeout,
+		GracefulTimeout: ShutdownTimeout,
 		OnShutdownError: func(err error) { shutdownErr = fmt.Errorf("failed to shut down: %w", err) },
 		BeforeServeFunc: func(server *http.Server) error {
 			server.ReadHeaderTimeout = readHeaderTimeout
 			server.ReadTimeout = readTimeout
 			//nolint:godox // reminder for future SSE endpoints (ADR 2)
 			// TODO: clear WriteTimeout per request via http.ResponseController when SSE endpoints are added.
-			server.WriteTimeout = writeTimeout
+			server.WriteTimeout = WriteTimeout
 			server.IdleTimeout = idleTimeout
 			return nil
 		},

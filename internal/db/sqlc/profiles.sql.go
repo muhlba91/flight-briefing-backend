@@ -839,6 +839,39 @@ func (q *Queries) GetLastUsedActiveRegistration(ctx context.Context, userID uuid
 	return registration_id, err
 }
 
+const getLatestAircraftTypeRevisionIncludingDeleted = `-- name: GetLatestAircraftTypeRevisionIncludingDeleted :one
+SELECT r.id, r.type_id, r.rev_no, r.code, r.name, r.data, r.data_hash, r.import_id, r.status, r.confirmed_at, r.created_at
+FROM app.aircraft_type_revision r
+JOIN app.aircraft_type t ON t.id = r.type_id
+WHERE r.type_id = $1 AND t.user_id = $2
+ORDER BY r.rev_no DESC
+LIMIT 1
+`
+
+type GetLatestAircraftTypeRevisionIncludingDeletedParams struct {
+	TypeID uuid.UUID `json:"type_id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetLatestAircraftTypeRevisionIncludingDeleted(ctx context.Context, arg GetLatestAircraftTypeRevisionIncludingDeletedParams) (AppAircraftTypeRevision, error) {
+	row := q.db.QueryRow(ctx, getLatestAircraftTypeRevisionIncludingDeleted, arg.TypeID, arg.UserID)
+	var i AppAircraftTypeRevision
+	err := row.Scan(
+		&i.ID,
+		&i.TypeID,
+		&i.RevNo,
+		&i.Code,
+		&i.Name,
+		&i.Data,
+		&i.DataHash,
+		&i.ImportID,
+		&i.Status,
+		&i.ConfirmedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getLatestAircraftTypeRevisions = `-- name: GetLatestAircraftTypeRevisions :many
 SELECT r.id, r.type_id, r.rev_no, r.code, r.name, r.data, r.data_hash, r.import_id, r.status, r.confirmed_at, r.created_at
 FROM app.aircraft_type_revision r
@@ -939,6 +972,41 @@ func (q *Queries) GetLatestPilotProfileRevision(ctx context.Context, userID uuid
 		&i.Data,
 		&i.DataHash,
 		&i.ImportID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getLatestRegistrationRevisionIncludingDeleted = `-- name: GetLatestRegistrationRevisionIncludingDeleted :one
+SELECT rr.id, rr.registration_id, rr.rev_no, rr.registration, rr.type_id, rr.type_code, rr.active, rr.data, rr.data_hash, rr.import_id, rr.status, rr.confirmed_at, rr.created_at
+FROM app.registration_revision rr
+JOIN app.registration r ON r.id = rr.registration_id
+WHERE rr.registration_id = $1 AND r.user_id = $2
+ORDER BY rr.rev_no DESC
+LIMIT 1
+`
+
+type GetLatestRegistrationRevisionIncludingDeletedParams struct {
+	RegistrationID uuid.UUID `json:"registration_id"`
+	UserID         uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetLatestRegistrationRevisionIncludingDeleted(ctx context.Context, arg GetLatestRegistrationRevisionIncludingDeletedParams) (AppRegistrationRevision, error) {
+	row := q.db.QueryRow(ctx, getLatestRegistrationRevisionIncludingDeleted, arg.RegistrationID, arg.UserID)
+	var i AppRegistrationRevision
+	err := row.Scan(
+		&i.ID,
+		&i.RegistrationID,
+		&i.RevNo,
+		&i.Registration,
+		&i.TypeID,
+		&i.TypeCode,
+		&i.Active,
+		&i.Data,
+		&i.DataHash,
+		&i.ImportID,
+		&i.Status,
+		&i.ConfirmedAt,
 		&i.CreatedAt,
 	)
 	return i, err

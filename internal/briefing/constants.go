@@ -1,0 +1,194 @@
+package briefing
+
+import (
+	"time"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/crosswind"
+)
+
+const (
+	// RatingGreen indicates values meet personal and fixed safety/legal/aircraft limits.
+	RatingGreen = "green"
+	// RatingAmber indicates values breach personal limits or carry an outer/probability callout.
+	RatingAmber = "amber"
+	// RatingRed indicates values breach a fixed legal, aircraft, or safety boundary.
+	RatingRed = "red"
+	// RatingPurple indicates a gust judgement call or an incomplete input cap.
+	RatingPurple = "purple"
+	// RatingUnknown indicates all critical inputs for a check were unavailable or failed.
+	RatingUnknown = "unknown"
+
+	// SubTypeIncomplete marks a check degraded by missing, expired, unverified, or unknown-group inputs.
+	SubTypeIncomplete = "incomplete"
+	// SubTypeJudgement marks steady wind within limit with gusts beyond a limit.
+	SubTypeJudgement = "judgement"
+
+	// BasisLegal identifies a legal VFR minimum.
+	BasisLegal = "legal"
+	// BasisAircraft identifies an aircraft operating limitation.
+	BasisAircraft = "aircraft"
+	// BasisSafety identifies a general flight safety boundary.
+	BasisSafety = "safety"
+	// BasisPersonal identifies a pilot personal minimum.
+	BasisPersonal = "personal"
+
+	// KindCheck identifies a rated briefing check finding.
+	KindCheck = "check"
+	// KindNote identifies an unrated informational awareness note.
+	KindNote = "note"
+
+	// NoteIDEstimatedHeading is the awareness note emitted for estimated runway headings.
+	NoteIDEstimatedHeading = crosswind.NoteIDEstimatedHeading
+
+	// TriggerCreate identifies the initial snapshot created with a flight.
+	TriggerCreate = "create"
+	// TriggerRefresh identifies a snapshot created by an explicit weather refresh.
+	TriggerRefresh = "refresh"
+	// TriggerScheduled identifies a snapshot created by a scheduled refresh.
+	TriggerScheduled = "scheduled"
+
+	// FlightKindQuickCheck identifies a single-aerodrome route-less briefing.
+	FlightKindQuickCheck = "quick_check"
+	// FlightKindRoute identifies a multi-aerodrome route briefing.
+	FlightKindRoute = "route"
+
+	// RoleTarget identifies the single aerodrome of a quick check.
+	RoleTarget = "target"
+	// RoleDeparture identifies the departure aerodrome of a route flight.
+	RoleDeparture = "departure"
+	// RoleDestination identifies the destination aerodrome of a route flight.
+	RoleDestination = "destination"
+	// RoleAlternate identifies the alternate aerodrome of a route flight.
+	RoleAlternate = "alternate"
+
+	// InputStatusOK indicates a current weather report was fetched and parsed.
+	InputStatusOK = "ok"
+	// InputStatusMissing indicates no report was available for the station.
+	InputStatusMissing = "missing"
+	// InputStatusStale indicates the fetched report was already expired or too old.
+	InputStatusStale = "stale"
+	// InputStatusFailed indicates fetching or parsing the report failed.
+	InputStatusFailed = "failed"
+	// InputStatusNotYetAvailable indicates the station or forecast window has not opened yet.
+	InputStatusNotYetAvailable = "not_yet_available"
+	// InputStatusNotProvided indicates a check input is not provided by the active report type.
+	InputStatusNotProvided = "not_provided"
+
+	// ReasonLaterPhase marks a planned feature not included in the current release.
+	ReasonLaterPhase = "later_phase"
+	// ReasonMissing marks unavailable source data or an unverified aircraft limit.
+	ReasonMissing = "missing"
+	// ReasonStale marks expired reference data or stale weather observations.
+	ReasonStale = "stale"
+	// ReasonUnknownGroup marks an unrecognized token in a parsed METAR or TAF.
+	ReasonUnknownGroup = "unknown_group"
+	// ReasonNotYetAvailable marks a station outside opening hours or a forecast beyond current horizon.
+	ReasonNotYetAvailable = "not_yet_available"
+	// ReasonNotProvided marks an optional input omitted by the user or report format.
+	ReasonNotProvided = "not_provided"
+
+	// ReferenceKindReference identifies the active aeronautical reference seed edition.
+	ReferenceKindReference = "reference"
+	// ReferenceKindProfile identifies a pilot, minima, aircraft type, or registration revision.
+	ReferenceKindProfile = "profile"
+	// ReferenceKindRules identifies the embedded limits rules document.
+	ReferenceKindRules = "rules"
+
+	// ResolutionSourcePreferred indicates the user's preferred aircraft was selected.
+	ResolutionSourcePreferred = "preferred"
+	// ResolutionSourceLastUsed indicates the most recently used active aircraft was selected.
+	ResolutionSourceLastUsed = "last_used"
+	// ResolutionSourceNone indicates no active aircraft could be pre-filled.
+	ResolutionSourceNone = "none"
+
+	// DefaultFetchDeadline is the maximum total time spent fetching weather reports for one briefing evaluation.
+	DefaultFetchDeadline = 40 * time.Second
+
+	// CeilingStateMeasured indicates a numeric cloud ceiling or vertical visibility was resolved.
+	CeilingStateMeasured = "measured"
+	// CeilingStateNoCeiling indicates clear sky or no BKN/OVC/VV ceiling layer was reported.
+	CeilingStateNoCeiling = "no_ceiling"
+	// CeilingStateUnreadable indicates a ceiling or cloud group was partially or wholly unreadable.
+	CeilingStateUnreadable = "unreadable"
+	// CeilingStateUnavailable indicates no ceiling data was available for the evaluation window.
+	CeilingStateUnavailable = "unavailable"
+
+	sourceMetar               = "metar"
+	sourceTaf                 = "taf"
+	sourceReference           = "reference"
+	seedSourceName            = "seed"
+	seedStatusRunning         = "running"
+	reasonSeedOutsideValidity = "reference seed outside validity"
+	itemSeedDataUnavailable   = "Aerodrome and runway reference data (unavailable)"
+	deleteReasonFlight        = "flight_delete"
+	statusUnverified          = "unverified"
+	reasonWeatherSensorInop   = "present weather sensor inoperative (//)"
+	reasonPastDepWindow       = "departure window has already ended"
+	fieldTargetAerodrome      = "target_aerodrome"
+	fieldETDUTC               = "etd_utc"
+	fieldETDBeforeMin         = "etd_before_min"
+	fieldETDAfterMin          = "etd_after_min"
+	minValidETDYear           = 1970
+	maxValidETDYear           = 2100
+	valCodeInvalidETDWin      = "invalid_etd_window"
+	valKeyStationICAO         = "station_icao"
+	valKeyStationCategory     = "station_category"
+	valKeyCeilingState        = "ceiling_state"
+	valKeyUnit                = "unit"
+	valKeyRawValue            = "raw_value"
+	valKeyDisplayValue        = "display_value"
+	valKeyChosenDesignator    = "chosen_designator"
+	valKeyHeadingTrueDeg      = "heading_true_deg"
+	valKeyHeadingSource       = "heading_source"
+	valKeySteadyTailwind      = "steady_tailwind_kt"
+	valKeySteadyTWDisplay     = "steady_tailwind_display_kt"
+	valKeyPersonalLimitKt     = "personal_limit_kt"
+	valKeyRedLimitKt          = "red_limit_kt"
+	cloudCoverBKN             = "BKN"
+	cloudCoverOVC             = "OVC"
+	cloudBaseDivisor          = 100
+	departurePhaseMaxLead     = 2 * time.Hour
+	metarEscalationMaxLead    = 3 * time.Hour
+	dayOfFlightPhaseMaxLead   = 12 * time.Hour
+	defaultTafLeadHorizon     = 24 * time.Hour
+	minETDRoundLead           = 15 * time.Minute
+	maxFlightTitleLen         = 128
+	maxETDWindowMinutes       = 1440
+	defaultFlightsListLimit   = 50
+	maxFlightsListLimit       = 200
+	metersPerKilometer        = 1000.0
+	reciprocalHalfCircle      = 180
+	reciprocalModRunway       = 36
+	reciprocalRunwayShift     = 18
+	reciprocalDigitsMinLen    = 2
+	endOfDayHour              = 23
+	endOfDayMinute            = 59
+	endOfDaySecond            = 59
+	floatEps                  = 1e-12
+	estimatedHeadingBandDeg   = 7
+	sortPriorityRed           = 0
+	sortPriorityAmberRed      = 1
+	sortPriorityJudgeRed      = 2
+	sortPriorityUnknown       = 3
+	sortPriorityAmber         = 4
+	sortPriorityJudge         = 5
+	sortPriorityIncomplete    = 6
+	sortPriorityGreen         = 7
+	sortPriorityNote          = 8
+	dirRankGreen              = 0
+	dirRankIncomplete         = 1
+	dirRankJudgement          = 2
+	dirRankAmber              = 3
+	dirRankJudgementRed       = 4
+	dirRankAmberRed           = 5
+	dirRankUnknown            = 6
+	dirRankRed                = 7
+	windRankUnknown           = -1
+	windRankGreen             = 0
+	windRankIncomplete        = 1
+	windRankJudgement         = 2
+	windRankAmber             = 3
+	windRankJudgementRed      = 4
+	windRankAmberRed          = 5
+	windRankRed               = 6
+)

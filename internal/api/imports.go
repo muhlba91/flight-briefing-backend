@@ -89,8 +89,8 @@ func (h Handler) recordRejectedImport(
 		}, nil
 	}
 	return CreateImport422JSONResponse{
-		ImportId:         importID,
-		Kind:             kind,
+		ImportId:         &importID,
+		Kind:             &kind,
 		Result:           ImportResultRejected,
 		FileSha256:       fileSHA,
 		Messages:         toPlausibilityMessages(msgs),
@@ -179,8 +179,8 @@ func (h Handler) commitImport(
 	}
 
 	return CreateImport200JSONResponse{
-		ImportId:         importID,
-		Kind:             kind,
+		ImportId:         &importID,
+		Kind:             &kind,
 		Result:           ImportResultOk,
 		FileSha256:       fileSHA,
 		Messages:         toPlausibilityMessages(msgs),

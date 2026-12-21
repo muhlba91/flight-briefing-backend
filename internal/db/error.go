@@ -21,6 +21,8 @@ var (
 	ErrInvalidSeedData = errors.New("invalid reference seed data")
 	// ErrOlderSeedEdition is returned when an incoming seed edition is older than the currently active edition.
 	ErrOlderSeedEdition = errors.New("seed edition is older than current edition")
+	// ErrSeedEditionImmutable is returned when a seed reload attempts to modify an edition cited by briefings.
+	ErrSeedEditionImmutable = errors.New("seed edition is cited by briefings and cannot be modified")
 
 	errMissingAerodromeICAO = errors.New("runway references unknown aerodrome")
 	errSeedYAMLTooComplex   = errors.New("reference seed yaml exceeds nesting depth or node count limits")

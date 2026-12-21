@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
@@ -18,10 +19,13 @@ import (
 
 	"github.com/muhlba91/flight-briefing-backend/internal/api"
 	"github.com/muhlba91/flight-briefing-backend/internal/auth"
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/configuration"
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 	"github.com/muhlba91/flight-briefing-backend/internal/transport"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
 // Version and Gitsha of the current build.
@@ -41,7 +45,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// the first signal restores the default handling, so that a second one ends the process
 	context.AfterFunc(ctx, stop)
-	err := run(ctx, logger, os.Args[1:])
+	err := run(ctx, os.Args[1:])
 	stop()
 
 	if err != nil {
@@ -50,11 +54,12 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, logger *slog.Logger, args []string) error {
+func run(ctx context.Context, args []string) error {
 	cli, err := configuration.Parse(args)
 	if err != nil {
 		return fmt.Errorf("failed to parse configuration: %w", err)
 	}
+	logger := logging.NewWithLevel(os.Stdout, cli.LogLevel)
 
 	switch cli.Command {
 	case configuration.CommandMigrate:
@@ -100,6 +105,11 @@ func runSeed(ctx context.Context, logger *slog.Logger, cfg configuration.SeedCon
 }
 
 func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config) error {
+	loadedRules, err := rules.Load()
+	if err != nil {
+		return fmt.Errorf("failed to load embedded briefing rules: %w", err)
+	}
+
 	pool, err := db.OpenPool(ctx, cfg.DatabaseAppURL)
 	if err != nil {
 		return fmt.Errorf("failed to open database pool: %w", err)
@@ -127,9 +137,20 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 		SessionSlidingTTL: cfg.SessionSlidingTTL,
 		SessionMaxTTL:     cfg.SessionMaxTTL,
 		AuthRateLimit:     cfg.AuthRateLimit,
-	}, auth.NewPGStore(pool), logger, registry)
+	}, auth.NewPGStore(pool).WithRules(loadedRules), logger, registry)
 
-	apiHandler := api.NewHandler(pool, logger)
+	weatherMetrics := weather.NewMetrics(registry)
+	awcClient := weather.NewAWCClient(weather.AWCConfig{
+		BaseURL:         cfg.AWCBaseURL,
+		Timeout:         cfg.AWCTimeout,
+		MetarTTL:        cfg.AWCMetarCacheTTL,
+		TafTTL:          cfg.AWCTafCacheTTL,
+		RefreshCooldown: cfg.AWCRefreshCooldown,
+		MaxConcurrency:  cfg.AWCMaxConcurrency,
+	}, weatherMetrics)
+	briefingService := briefing.NewService(pool, loadedRules, awcClient, weatherMetrics, Version, logger)
+
+	apiHandler := api.NewHandler(pool, logger).WithBriefingService(briefingService)
 	servers := transport.New(
 		logger,
 		apiHandler,

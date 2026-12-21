@@ -1,8 +1,10 @@
 package profiles
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,9 +13,21 @@ import (
 	"go.yaml.in/yaml/v4/plugin/loaderlimits"
 )
 
+const (
+	yamlBinaryTag      = "!!binary"
+	codeInvalidNULByte = "invalid_nul_byte"
+	codeInvalidUTF8    = "invalid_utf8"
+	codeYAMLBinary     = "yaml_binary_forbidden"
+	msgInvalidNULByte  = "document must not contain NUL bytes"
+	msgInvalidUTF8     = "document must be valid UTF-8"
+)
+
 var (
-	errYAMLAliasForbidden = errors.New("yaml aliases are forbidden")
-	errYAMLTooComplex     = errors.New("yaml document exceeds structural limits")
+	errYAMLAliasForbidden  = errors.New("yaml aliases are forbidden")
+	errYAMLBinaryForbidden = errors.New("yaml binary tags are forbidden")
+	errYAMLTooComplex      = errors.New("yaml document exceeds structural limits")
+	errYAMLNULByte         = errors.New("yaml document must not contain NUL bytes")
+	errYAMLInvalidUTF8     = errors.New("yaml document must be valid UTF-8")
 )
 
 type importEnvelope struct {
@@ -178,20 +192,12 @@ func ParseImportDocument(expectedKind string, raw string) (*ParsedImport, []Mess
 			fmt.Sprintf("document exceeds maximum size of %d bytes", MaxImportBytes))}
 	}
 	if !utf8.ValidString(raw) {
-		return nil, []Message{errMsg("invalid_utf8", fieldDocument, "document must be valid UTF-8")}
+		return nil, []Message{errMsg(codeInvalidUTF8, fieldDocument, msgInvalidUTF8)}
 	}
 
 	root, err := parseSafeYAMLNode([]byte(raw))
 	if err != nil {
-		if errors.Is(err, errYAMLAliasForbidden) {
-			return nil, []Message{errMsg(codeYAMLAliasesForbidden, fieldDocument, "YAML aliases are not allowed")}
-		}
-		if errors.Is(err, errYAMLTooComplex) {
-			return nil, []Message{
-				errMsg(codeYAMLTooComplex, fieldDocument, "YAML document exceeds nesting depth or node count limits"),
-			}
-		}
-		return nil, []Message{errMsg(codeInvalidYAML, fieldDocument, "document is not valid YAML or JSON")}
+		return nil, classifySafeYAMLNodeError(err)
 	}
 
 	var env importEnvelope
@@ -207,15 +213,44 @@ func ParseImportDocument(expectedKind string, raw string) (*ParsedImport, []Mess
 			fmt.Sprintf("document kind %q does not match requested kind %q", env.Kind, expectedKind))}
 	}
 
+	parsed, msgs := parseImportByKind(expectedKind, root, env.FormatVersion)
+	if parsed != nil {
+		if strErr := validateNoNULOrInvalidUTF8(parsed); strErr != nil {
+			return nil, classifySafeYAMLNodeError(strErr)
+		}
+	}
+	return parsed, msgs
+}
+
+func classifySafeYAMLNodeError(err error) []Message {
+	switch {
+	case errors.Is(err, errYAMLAliasForbidden):
+		return []Message{errMsg(codeYAMLAliasesForbidden, fieldDocument, "YAML aliases are not allowed")}
+	case errors.Is(err, errYAMLBinaryForbidden):
+		return []Message{errMsg(codeYAMLBinary, fieldDocument, "YAML binary tags are not allowed")}
+	case errors.Is(err, errYAMLTooComplex):
+		return []Message{
+			errMsg(codeYAMLTooComplex, fieldDocument, "YAML document exceeds nesting depth or node count limits"),
+		}
+	case errors.Is(err, errYAMLNULByte):
+		return []Message{errMsg(codeInvalidNULByte, fieldDocument, msgInvalidNULByte)}
+	case errors.Is(err, errYAMLInvalidUTF8):
+		return []Message{errMsg(codeInvalidUTF8, fieldDocument, msgInvalidUTF8)}
+	default:
+		return []Message{errMsg(codeInvalidYAML, fieldDocument, "document is not valid YAML or JSON")}
+	}
+}
+
+func parseImportByKind(expectedKind string, root *yaml.Node, formatVersion int) (*ParsedImport, []Message) {
 	switch expectedKind {
 	case KindPilot:
-		return parsePilotImport(root, env.FormatVersion)
+		return parsePilotImport(root, formatVersion)
 	case KindMinima:
-		return parseMinimaImport(root, env.FormatVersion)
+		return parseMinimaImport(root, formatVersion)
 	case KindAircraftType:
-		return parseAircraftTypeImport(root, env.FormatVersion)
+		return parseAircraftTypeImport(root, formatVersion)
 	case KindRegistration:
-		return parseRegistrationImport(root, env.FormatVersion)
+		return parseRegistrationImport(root, formatVersion)
 	default:
 		return nil, []Message{errMsg("unknown_kind", fieldKind, "unsupported import kind")}
 	}
@@ -269,6 +304,15 @@ func inspectYAMLNode(node *yaml.Node, depth int, count *int) error {
 	}
 	if node.Kind == yaml.AliasNode {
 		return errYAMLAliasForbidden
+	}
+	if node.Tag == yamlBinaryTag || node.ShortTag() == yamlBinaryTag {
+		return errYAMLBinaryForbidden
+	}
+	if strings.IndexByte(node.Value, 0) >= 0 {
+		return errYAMLNULByte
+	}
+	if !utf8.ValidString(node.Value) {
+		return errYAMLInvalidUTF8
 	}
 	nextDepth := depth
 	if node.Kind != yaml.DocumentNode {
@@ -864,4 +908,101 @@ func normalizeAnySlice(s []any) ([]any, bool) {
 		out[i] = norm
 	}
 	return out, false
+}
+
+func validateNoNULOrInvalidUTF8(v any) error {
+	if v == nil {
+		return nil
+	}
+	return validateReflectValue(reflect.ValueOf(v))
+}
+
+func validateReflectValue(val reflect.Value) error {
+	if !val.IsValid() {
+		return nil
+	}
+	kind := val.Kind()
+	if kind == reflect.String {
+		return validateStringContent(val.String())
+	}
+	if kind == reflect.Pointer || kind == reflect.Interface {
+		if val.IsNil() {
+			return nil
+		}
+		return validateReflectValue(val.Elem())
+	}
+	if kind == reflect.Slice {
+		return validateReflectSlice(val)
+	}
+	if kind == reflect.Array {
+		return validateReflectSeq(val)
+	}
+	if kind == reflect.Map {
+		return validateReflectMap(val)
+	}
+	if kind == reflect.Struct {
+		return validateReflectStruct(val)
+	}
+	return nil
+}
+
+func validateStringContent(s string) error {
+	if strings.IndexByte(s, 0) >= 0 {
+		return errYAMLNULByte
+	}
+	if !utf8.ValidString(s) {
+		return errYAMLInvalidUTF8
+	}
+	return nil
+}
+
+func validateReflectSlice(val reflect.Value) error {
+	if val.IsNil() {
+		return nil
+	}
+	if val.Type().Elem().Kind() == reflect.Uint8 {
+		raw := val.Bytes()
+		if bytes.IndexByte(raw, 0) >= 0 {
+			return errYAMLNULByte
+		}
+		if !utf8.Valid(raw) {
+			return errYAMLInvalidUTF8
+		}
+		return nil
+	}
+	return validateReflectSeq(val)
+}
+
+func validateReflectSeq(val reflect.Value) error {
+	for i := range val.Len() {
+		if err := validateReflectValue(val.Index(i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateReflectMap(val reflect.Value) error {
+	if val.IsNil() {
+		return nil
+	}
+	iter := val.MapRange()
+	for iter.Next() {
+		if err := validateReflectValue(iter.Key()); err != nil {
+			return err
+		}
+		if err := validateReflectValue(iter.Value()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateReflectStruct(val reflect.Value) error {
+	for i := range val.NumField() {
+		if err := validateReflectValue(val.Field(i)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

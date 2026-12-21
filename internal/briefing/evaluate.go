@@ -1,0 +1,633 @@
+package briefing
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/daylight"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
+)
+
+// Evaluate deterministically evaluates weather, runway wind, and daylight checks across all
+// target aerodromes of a quick check or route flight.
+// in: Complete deterministic evaluation inputs using an injected clock and validated rules.
+func Evaluate(in EvalInput) (EvalResult, error) {
+	if in.Rules == nil {
+		return EvalResult{}, ErrNilRules
+	}
+
+	seedInvalid, seedCapReason, seedNC, seedMissing := checkSeedValidity(in.Seed, in.ETD)
+	seedStaleAt := seedValidityEndTimestamp(in.Seed.ValidTo)
+	pastWindow := isPastDepartureWindow(in)
+
+	allInputs := make([]SnapshotInput, 0)
+	allFindings := make([]Finding, 0)
+	runtimeNotChecked, missingItems := initGlobalEvalGaps(in, pastWindow, seedNC, seedMissing)
+	depAerodrome := findDepartureDaylightAerodrome(in.Aerodromes)
+
+	for _, ad := range in.Aerodromes {
+		if ad.OutOfSeed {
+			runtimeNotChecked = append(runtimeNotChecked, NotCheckedItem{
+				ID:     mustUUIDv7(),
+				Item:   fmt.Sprintf("Alternate aerodrome (%s): outside verified reference data", ad.Aerodrome.ICAO),
+				Reason: ReasonMissing,
+			})
+			missingItems = append(missingItems, InputsStatusMissingItem{
+				Subject: ad.Aerodrome.ICAO,
+				Source:  sourceReference,
+				Status:  InputStatusMissing,
+			})
+			continue
+		}
+
+		adInputs, adFindings, adNC, adMissing, err := evaluateAerodrome(
+			ad,
+			depAerodrome,
+			in,
+			seedInvalid,
+			seedCapReason,
+			seedStaleAt,
+		)
+		if err != nil {
+			return EvalResult{}, err
+		}
+		allInputs = append(allInputs, adInputs...)
+		allFindings = append(allFindings, adFindings...)
+		runtimeNotChecked = append(runtimeNotChecked, adNC...)
+		missingItems = append(missingItems, adMissing...)
+	}
+
+	if pastWindow {
+		capPastDepartureWindowFindings(allFindings)
+	}
+
+	SortFindings(allFindings)
+	autoDir := AggregateDirection(allFindings)
+	if pastWindow && autoDir.Rating == RatingGreen {
+		sub := SubTypeIncomplete
+		autoDir = Direction{Rating: RatingPurple, SubType: &sub}
+	}
+
+	return EvalResult{
+		Overall:       autoDir,
+		AutoDirection: autoDir,
+		InputsStatus:  buildInputsStatus(allFindings, missingItems, len(in.Rules.LaterFeatures)),
+		OldestInputAt: computeOldestInputAt(allInputs),
+		Computed:      buildComputedMetadata(in),
+		Inputs:        allInputs,
+		Findings:      allFindings,
+		NotChecked:    buildNotCheckedList(runtimeNotChecked, in.Rules),
+		References:    buildSnapshotReferences(in),
+	}, nil
+}
+
+func initGlobalEvalGaps(
+	in EvalInput,
+	pastWindow bool,
+	seedNC *NotCheckedItem,
+	seedMissing *InputsStatusMissingItem,
+) ([]NotCheckedItem, []InputsStatusMissingItem) {
+	runtimeNotChecked := make([]NotCheckedItem, 0)
+	missingItems := make([]InputsStatusMissingItem, 0)
+	if pastWindow {
+		runtimeNotChecked = append(runtimeNotChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   reasonPastDepWindow,
+			Reason: ReasonStale,
+		})
+	}
+	if seedNC != nil {
+		runtimeNotChecked = append(runtimeNotChecked, *seedNC)
+	}
+	if seedMissing != nil {
+		missingItems = append(missingItems, *seedMissing)
+	}
+	if in.Aircraft != nil && in.Aircraft.RegUnverified {
+		runtimeNotChecked = append(runtimeNotChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   fmt.Sprintf("aircraft registration profile %s (unverified)", in.Aircraft.Registration),
+			Reason: ReasonMissing,
+		})
+	}
+	return runtimeNotChecked, missingItems
+}
+
+func findDepartureDaylightAerodrome(aerodromes []AerodromeEvalInput) *daylight.Aerodrome {
+	for _, ad := range aerodromes {
+		if ad.Role == RoleDeparture || ad.Role == RoleTarget {
+			cp := daylight.Aerodrome{
+				ICAO: ad.Aerodrome.ICAO,
+				Lat:  ad.Aerodrome.Lat,
+				Lon:  ad.Aerodrome.Lon,
+			}
+			return &cp
+		}
+	}
+	return nil
+}
+
+func evaluateAerodrome(
+	ad AerodromeEvalInput,
+	depAerodrome *daylight.Aerodrome,
+	in EvalInput,
+	seedInvalid bool,
+	seedCapReason string,
+	seedStaleAt *time.Time,
+) ([]SnapshotInput, []Finding, []NotCheckedItem, []InputsStatusMissingItem, error) {
+	wctx := prepareAerodromeWeather(ad, in)
+	findings := make([]Finding, 0)
+	notChecked := append([]NotCheckedItem(nil), wctx.notChecked...)
+
+	weatherFindings, weatherNC := evaluateNonWindWeatherChecks(&wctx, in, seedInvalid, seedCapReason)
+	findings = append(findings, weatherFindings...)
+	notChecked = append(notChecked, weatherNC...)
+
+	windFindings, windNC, windErr := evaluateWindChecks(&wctx, in, seedInvalid, seedCapReason, seedStaleAt)
+	if windErr != nil {
+		return nil, nil, nil, nil, windErr
+	}
+	findings = append(findings, windFindings...)
+	notChecked = append(notChecked, windNC...)
+
+	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
+	return wctx.inputs, findings, notChecked, wctx.missingItems, nil
+}
+
+func checkSeedValidity(seed SeedInfo, etdUTC time.Time) (bool, string, *NotCheckedItem, *InputsStatusMissingItem) {
+	if !seed.Enabled {
+		return invalidSeedOutcome(
+			"Aerodrome and runway reference data (disabled)",
+			ReasonMissing,
+			InputStatusMissing,
+			"reference seed disabled",
+		)
+	}
+	switch seed.Status {
+	case InputStatusMissing:
+		return invalidSeedOutcome(
+			itemSeedDataUnavailable,
+			ReasonMissing,
+			InputStatusMissing,
+			"reference seed unavailable",
+		)
+	case InputStatusFailed:
+		return invalidSeedOutcome(
+			"Aerodrome and runway reference data (refresh failed)",
+			ReasonMissing,
+			InputStatusFailed,
+			"reference seed refresh failed",
+		)
+	case seedStatusRunning:
+		return invalidSeedOutcome(
+			"Aerodrome and runway reference data (refresh running)",
+			ReasonNotYetAvailable,
+			InputStatusNotYetAvailable,
+			"reference seed refresh in progress",
+		)
+	}
+	if seed.ValidFrom == nil || seed.ValidTo == nil {
+		return invalidSeedOutcome(
+			itemSeedDataUnavailable,
+			ReasonMissing,
+			InputStatusMissing,
+			"reference seed unavailable",
+		)
+	}
+
+	flightDay := truncateToUTCDate(etdUTC)
+	validFrom := truncateToUTCDate(*seed.ValidFrom)
+	validTo := truncateToUTCDate(*seed.ValidTo)
+
+	if flightDay.Before(validFrom) || flightDay.After(validTo) {
+		return invalidSeedOutcome(
+			fmt.Sprintf(
+				"Aerodrome and runway reference data (edition %s outside validity %s to %s)",
+				seed.Edition,
+				validFrom.Format(time.DateOnly),
+				validTo.Format(time.DateOnly),
+			),
+			ReasonStale,
+			InputStatusStale,
+			reasonSeedOutsideValidity,
+		)
+	}
+	if seed.Status == InputStatusStale {
+		item := "Aerodrome and runway reference data (stale)"
+		if seed.Edition != "" {
+			item = fmt.Sprintf("Aerodrome and runway reference data (edition %s stale)", seed.Edition)
+		}
+		return invalidSeedOutcome(item, ReasonStale, InputStatusStale, "reference seed stale")
+	}
+	if seed.Status != InputStatusOK {
+		return invalidSeedOutcome(
+			fmt.Sprintf("Aerodrome and runway reference data (status %s)", seed.Status),
+			ReasonStale,
+			InputStatusStale,
+			fmt.Sprintf("reference seed status %s", seed.Status),
+		)
+	}
+	return false, "", nil, nil
+}
+
+func invalidSeedOutcome(
+	item string,
+	ncReason string,
+	missingStatus string,
+	capReason string,
+) (bool, string, *NotCheckedItem, *InputsStatusMissingItem) {
+	nc := NotCheckedItem{
+		ID:     mustUUIDv7(),
+		Item:   item,
+		Reason: ncReason,
+	}
+	mi := InputsStatusMissingItem{
+		Subject: seedSourceName,
+		Source:  sourceReference,
+		Status:  missingStatus,
+	}
+	return true, capReason, &nc, &mi
+}
+
+func evaluateAerodromeDaylight(
+	ad AerodromeEvalInput,
+	depAerodrome *daylight.Aerodrome,
+	in EvalInput,
+	seedInvalid bool,
+	seedCapReason string,
+) Finding {
+	icao := ad.Aerodrome.ICAO
+	dlRes := daylight.Evaluate(buildDaylightEvalInput(ad, depAerodrome, in))
+
+	rating := dlRes.Rating
+	var subType *string
+	reason := dlRes.Reason
+	if rating == RatingGreen && seedInvalid {
+		rating = RatingPurple
+		s := SubTypeIncomplete
+		subType = &s
+		if seedCapReason == "" {
+			seedCapReason = reasonSeedOutsideValidity
+		}
+		reason = fmt.Sprintf("%s: %s", reason, seedCapReason)
+	}
+
+	var basis *string
+	if dlRes.Basis != "" {
+		b := dlRes.Basis
+		basis = &b
+	}
+
+	vals := map[string]any{
+		"margin_before_sunset_min":     dlRes.MarginBeforeSunsetMin,
+		"margin_before_sunset_min_raw": dlRes.MarginBeforeSunsetMinRaw,
+		"margin_before_ecet_min":       dlRes.MarginBeforeECETMin,
+		"margin_before_ecet_min_raw":   dlRes.MarginBeforeECETMinRaw,
+		"margin_display":               dlRes.MarginDisplay,
+		"in_civil_twilight":            dlRes.InCivilTwilight,
+	}
+	if !dlRes.ArrSun.BCMT.IsZero() {
+		vals["bcmt_utc"] = dlRes.ArrSun.BCMT.UTC().Format(time.RFC3339)
+		vals["sunrise_utc"] = dlRes.ArrSun.Sunrise.UTC().Format(time.RFC3339)
+		vals["sunset_utc"] = dlRes.ArrSun.Sunset.UTC().Format(time.RFC3339)
+		vals["ecet_utc"] = dlRes.ArrSun.ECET.UTC().Format(time.RFC3339)
+		vals["bcmt_display"] = dlRes.ArrSun.BCMTDisplay
+		vals["sunrise_display"] = dlRes.ArrSun.SunriseDisplay
+		vals["sunset_display"] = dlRes.ArrSun.SunsetDisplay
+		vals["ecet_display"] = dlRes.ArrSun.ECETDisplay
+	}
+
+	code := rules.CheckDaylight
+	return Finding{
+		ID:        mustUUIDv7(),
+		Kind:      KindCheck,
+		CheckCode: &code,
+		Subject:   icao,
+		Rating:    &rating,
+		SubType:   subType,
+		Basis:     basis,
+		Reason:    reason,
+		Values:    vals,
+		StaleAt:   dlRes.StaleAt,
+		InputIDs:  []uuid.UUID{},
+	}
+}
+
+func buildDaylightEvalInput(
+	ad AerodromeEvalInput,
+	depAerodrome *daylight.Aerodrome,
+	in EvalInput,
+) daylight.EvalInput {
+	curAD := daylight.Aerodrome{
+		ICAO: ad.Aerodrome.ICAO,
+		Lat:  ad.Aerodrome.Lat,
+		Lon:  ad.Aerodrome.Lon,
+	}
+	dlIn := daylight.EvalInput{
+		ETD:                  in.ETD.UTC(),
+		SunsetGreenMarginMin: in.Rules.DaylightSunsetMarginMin(),
+		SeedValidTo:          in.Seed.ValidTo,
+		TimeDisplay:          in.TimeDisplay,
+	}
+	switch {
+	case in.FlightKind == FlightKindQuickCheck || ad.Role == RoleTarget:
+		dlIn.FlightKind = daylight.FlightKindQuickCheck
+		dlIn.Dep = curAD
+		dlIn.ETDBeforeMin = in.ETDBeforeMin
+		dlIn.ETDAfterMin = in.ETDAfterMin
+	case ad.Role == RoleDeparture:
+		target := ad.TargetTime.UTC()
+		dlIn.FlightKind = daylight.FlightKindRoute
+		dlIn.Dep = curAD
+		dlIn.Arr = &curAD
+		dlIn.ETA = &target
+	default:
+		dep := curAD
+		if depAerodrome != nil {
+			dep = *depAerodrome
+		}
+		target := ad.TargetTime.UTC()
+		dlIn.FlightKind = daylight.FlightKindRoute
+		dlIn.Dep = dep
+		dlIn.Arr = &curAD
+		dlIn.ETA = &target
+	}
+	return dlIn
+}
+
+func computeOldestInputAt(inputs []SnapshotInput) *time.Time {
+	var oldest *time.Time
+	for _, inp := range inputs {
+		if inp.Status != InputStatusOK {
+			continue
+		}
+		if inp.Source != sourceMetar && inp.Source != sourceTaf {
+			continue
+		}
+		t := inp.FetchedAt.UTC()
+		if oldest == nil || t.Before(*oldest) {
+			cp := t
+			oldest = &cp
+		}
+	}
+	return oldest
+}
+
+func buildNotCheckedList(runtimeItems []NotCheckedItem, r *rules.Rules) []NotCheckedItem {
+	seen := make(map[string]struct{}, len(runtimeItems))
+	out := make([]NotCheckedItem, 0, len(r.LaterFeatures))
+
+	for _, item := range runtimeItems {
+		key := item.Reason + "|" + item.Item
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, item)
+	}
+	for _, lf := range r.LaterFeatures {
+		out = append(out, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   lf.Item,
+			Reason: lf.Reason,
+		})
+	}
+	return out
+}
+
+func buildInputsStatus(
+	findings []Finding,
+	missingItems []InputsStatusMissingItem,
+	laterPhaseCount int,
+) InputsStatus {
+	degraded := 0
+	for _, f := range findings {
+		if f.Kind != KindCheck || f.Rating == nil {
+			continue
+		}
+		if *f.Rating == RatingUnknown || (f.SubType != nil && *f.SubType == SubTypeIncomplete) {
+			degraded++
+		}
+	}
+
+	summary := formatInputsStatusSummary(missingItems, laterPhaseCount)
+	if missingItems == nil {
+		missingItems = []InputsStatusMissingItem{}
+	}
+	return InputsStatus{
+		DegradedChecks:  degraded,
+		MissingInputs:   missingItems,
+		LaterPhaseCount: laterPhaseCount,
+		Summary:         summary,
+	}
+}
+
+func formatInputsStatusSummary(missing []InputsStatusMissingItem, laterCount int) string {
+	parts := make([]string, 0, len(missing)+1)
+	for _, m := range missing {
+		part := fmt.Sprintf("%s %s %s", m.Subject, strings.ToUpper(m.Source), strings.ReplaceAll(m.Status, "_", " "))
+		if m.ExpectedAt != nil {
+			part += " until " + m.ExpectedAt.UTC().Format("1504Z")
+		}
+		if m.Substitute != nil && *m.Substitute != "" {
+			part += fmt.Sprintf(" (using %s)", *m.Substitute)
+		}
+		parts = append(parts, part)
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "All active weather inputs current")
+	}
+	parts = append(parts, fmt.Sprintf("%d planned checks not included yet", laterCount))
+	return strings.Join(parts, "; ")
+}
+
+func buildSnapshotReferences(in EvalInput) []SnapshotReference {
+	const maxStaticRefs = 5
+	refs := make([]SnapshotReference, 0, maxStaticRefs)
+
+	if in.Seed.ID != nil || in.Seed.Edition != "" {
+		edition := in.Seed.Edition
+		refs = append(refs, SnapshotReference{
+			ID:        mustUUIDv7(),
+			Kind:      ReferenceKindReference,
+			RefID:     in.Seed.ID,
+			Label:     in.Seed.Edition,
+			Hash:      in.Seed.Hash,
+			Edition:   &edition,
+			ValidFrom: in.Seed.ValidFrom,
+			ValidTo:   in.Seed.ValidTo,
+		})
+	}
+
+	if in.Minima.RevID != nil {
+		refs = append(refs, SnapshotReference{
+			ID:    mustUUIDv7(),
+			Kind:  ReferenceKindProfile,
+			RefID: in.Minima.RevID,
+			Label: "personal_minima",
+			Hash:  in.Minima.Hash,
+		})
+	}
+
+	if in.Aircraft != nil {
+		typeRevID := in.Aircraft.TypeRevID
+		refs = append(refs, SnapshotReference{
+			ID:         mustUUIDv7(),
+			Kind:       ReferenceKindProfile,
+			RefID:      &typeRevID,
+			Label:      "aircraft_type:" + in.Aircraft.TypeCode,
+			Hash:       in.Aircraft.TypeRevHash,
+			Unverified: in.Aircraft.TypeUnverified,
+		})
+
+		regRevID := in.Aircraft.RegRevID
+		refs = append(refs, SnapshotReference{
+			ID:         mustUUIDv7(),
+			Kind:       ReferenceKindProfile,
+			RefID:      &regRevID,
+			Label:      "registration:" + in.Aircraft.Registration,
+			Hash:       in.Aircraft.RegRevHash,
+			Unverified: in.Aircraft.RegUnverified,
+		})
+	}
+
+	refs = append(refs, SnapshotReference{
+		ID:    mustUUIDv7(),
+		Kind:  ReferenceKindRules,
+		Label: in.Rules.Jurisdiction + "/" + in.Rules.Version,
+		Hash:  in.Rules.SHA256,
+	})
+	return refs
+}
+
+func buildComputedMetadata(in EvalInput) map[string]any {
+	computed := map[string]any{
+		"evaluated_at":       in.NowUTC.UTC().Format(time.RFC3339),
+		"flight_kind":        in.FlightKind,
+		"rules_jurisdiction": in.Rules.Jurisdiction,
+		"rules_version":      in.Rules.Version,
+	}
+	if in.Seed.Edition != "" {
+		computed["seed_edition"] = in.Seed.Edition
+	}
+	if in.Seed.ValidFrom != nil {
+		computed["seed_valid_from"] = truncateToUTCDate(*in.Seed.ValidFrom).Format(time.DateOnly)
+	}
+	if in.Seed.ValidTo != nil {
+		computed["seed_valid_to"] = truncateToUTCDate(*in.Seed.ValidTo).Format(time.DateOnly)
+	}
+	return computed
+}
+
+func isPastDepartureWindow(in EvalInput) bool {
+	if in.PastDepartureWindow {
+		return true
+	}
+	if in.ETD.IsZero() || in.NowUTC.IsZero() || in.ETDAfterMin < 0 {
+		return false
+	}
+	return in.ETD.UTC().Add(time.Duration(in.ETDAfterMin) * time.Minute).Before(in.NowUTC.UTC())
+}
+
+func capPastDepartureWindowFindings(findings []Finding) {
+	for i := range findings {
+		if findings[i].Kind != KindCheck {
+			continue
+		}
+		capRunwayEndsGreenToPurple(findings[i].Values)
+		if findings[i].Rating == nil || *findings[i].Rating != RatingGreen {
+			continue
+		}
+		rating := RatingPurple
+		sub := SubTypeIncomplete
+		findings[i].Rating = &rating
+		findings[i].SubType = &sub
+		findings[i].Reason = fmt.Sprintf("%s: %s", findings[i].Reason, reasonPastDepWindow)
+	}
+}
+
+func capRunwayEndsGreenToPurple(vals map[string]any) {
+	if vals == nil {
+		return
+	}
+	raw, ok := vals["runway_ends"]
+	if !ok {
+		return
+	}
+	switch ends := raw.(type) {
+	case []map[string]any:
+		for _, end := range ends {
+			if r, isStr := end["rating"].(string); isStr && r == RatingGreen {
+				end["rating"] = RatingPurple
+				end["sub_type"] = SubTypeIncomplete
+			}
+		}
+	case []any:
+		for _, item := range ends {
+			end, isMap := item.(map[string]any)
+			if !isMap {
+				continue
+			}
+			if r, isStr := end["rating"].(string); isStr && r == RatingGreen {
+				end["rating"] = RatingPurple
+				end["sub_type"] = SubTypeIncomplete
+			}
+		}
+	}
+}
+
+func seedValidityEndTimestamp(validTo *time.Time) *time.Time {
+	if validTo == nil || validTo.IsZero() {
+		return nil
+	}
+	u := validTo.UTC()
+	end := time.Date(u.Year(), u.Month(), u.Day(), endOfDayHour, endOfDayMinute, endOfDaySecond, 0, time.UTC)
+	return &end
+}
+
+func truncateToUTCDate(t time.Time) time.Time {
+	u := t.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func minTimePtr(a, b *time.Time) *time.Time {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	if b.Before(*a) {
+		return b
+	}
+	return a
+}
+
+func appendSliceCopy(a, b []uuid.UUID) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(a))
+	out = append(out, a...)
+	out = append(out, b...)
+	return out
+}
+
+func dedupUUIDs(ids []uuid.UUID) []uuid.UUID {
+	if len(ids) == 0 {
+		return []uuid.UUID{}
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	out := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func mustUUIDv7() uuid.UUID {
+	return uuid.Must(uuid.NewV7())
+}

@@ -16,6 +16,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/auth"
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
@@ -47,9 +48,10 @@ func (e *aircraftTypeDeleteConflictError) Error() string {
 
 // Handler implements the operations of the API contract.
 type Handler struct {
-	pool   *pgxpool.Pool
-	logger *slog.Logger
-	now    func() time.Time
+	pool     *pgxpool.Pool
+	logger   *slog.Logger
+	now      func() time.Time
+	briefing *briefing.Service
 }
 
 // NewHandler creates an API handler backed by pool and logger.
@@ -67,6 +69,13 @@ func NewHandler(pool *pgxpool.Pool, logger *slog.Logger) Handler {
 // nowFn: The clock function used for seed validity and weighing-date checks.
 func (h Handler) WithClock(nowFn func() time.Time) Handler {
 	h.now = nowFn
+	return h
+}
+
+// WithBriefingService returns a shallow copy of Handler wired to the briefing orchestration service.
+// svc: The briefing service handling quick-check defaults, flights, and snapshots.
+func (h Handler) WithBriefingService(svc *briefing.Service) Handler {
+	h.briefing = svc
 	return h
 }
 

@@ -1,0 +1,32 @@
+package weather
+
+import "errors"
+
+var (
+	// ErrEmptyReport is returned when raw METAR or TAF text is blank.
+	ErrEmptyReport = errors.New("empty weather report")
+	// ErrInvalidWeatherText is returned when raw weather text contains NUL bytes or invalid UTF-8.
+	ErrInvalidWeatherText = errors.New("invalid weather report text")
+	// ErrInvalidHeader is returned when the report header lacks a valid ICAO code or structure.
+	ErrInvalidHeader = errors.New("invalid weather report header")
+	// ErrInvalidTimestamp is returned when a report timestamp cannot be parsed or resolved.
+	ErrInvalidTimestamp = errors.New("invalid weather report timestamp")
+	// ErrInvalidValidity is returned when a TAF validity window is malformed, inverted, or exceeds 48 hours.
+	ErrInvalidValidity = errors.New("invalid taf validity period")
+	// ErrNilOrCanceledTaf is returned when evaluating a NIL or CNL TAF.
+	ErrNilOrCanceledTaf = errors.New("taf is nil or canceled")
+	// ErrNilOrCanceledMetar is returned when evaluating a NIL or CNL METAR.
+	ErrNilOrCanceledMetar = errors.New("metar is nil or canceled")
+	// ErrInvalidThresholds is returned when required fixed red weather thresholds are missing or invalid.
+	ErrInvalidThresholds = errors.New("invalid weather evaluation thresholds")
+	// ErrInvalidStation is returned when a station ICAO code is invalid for upstream requests.
+	ErrInvalidStation = errors.New("invalid station icao")
+	// ErrStationMismatch is returned when an upstream weather report header does not match the requested station.
+	ErrStationMismatch = errors.New("upstream weather report station mismatch")
+	// ErrResponseTooLarge is returned when an upstream response exceeds MaxAWCResponseBytes.
+	ErrResponseTooLarge = errors.New("upstream weather response exceeds size limit")
+	// ErrUpstreamStatus is returned when NOAA AWC returns a non-success HTTP status code.
+	ErrUpstreamStatus = errors.New("upstream weather service error")
+	// ErrNoValidMetar is returned when no valid METAR line is found in a multi-line payload.
+	ErrNoValidMetar = errors.New("no valid metar in payload")
+)

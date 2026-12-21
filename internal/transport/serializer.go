@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -24,7 +23,10 @@ type strictJSONSerializer struct {
 func (s strictJSONSerializer) Deserialize(c *echo.Context, target any) error {
 	raw, err := io.ReadAll(c.Request().Body)
 	if err != nil {
-		return fmt.Errorf("failed to read request body: %w", err)
+		if echo.StatusCode(err) != 0 {
+			return err
+		}
+		return echo.ErrBadRequest
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -40,14 +42,14 @@ func (s strictJSONSerializer) Deserialize(c *echo.Context, target any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err = dec.Decode(target); err != nil {
-		return classifyJSONDecodeError(err)
+		return classifyJSONDecodeError(err, raw)
 	}
 	if err = dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return echo.NewHTTPError(http.StatusBadRequest, "unexpected trailing json content")
 	}
 
 	if msgs := validateRequiredJSONFields(raw, reflect.TypeOf(target), ""); len(msgs) > 0 {
-		return &validationBindError{messages: msgs}
+		return &validationBindError{messages: msgs, rawBody: raw}
 	}
 	return nil
 }
@@ -59,7 +61,7 @@ func isStructTarget(t reflect.Type) bool {
 	return t != nil && t.Kind() == reflect.Struct
 }
 
-func classifyJSONDecodeError(err error) error {
+func classifyJSONDecodeError(err error, raw []byte) error {
 	var typeErr *json.UnmarshalTypeError
 	if errors.As(err, &typeErr) {
 		field := typeErr.Field
@@ -68,7 +70,8 @@ func classifyJSONDecodeError(err error) error {
 			fieldPtr = &field
 		}
 		return &validationBindError{
-			cause: err,
+			cause:   err,
+			rawBody: raw,
 			messages: []api.PlausibilityMessage{{
 				Severity: api.MessageSeverityError,
 				Code:     "invalid_field_type",
@@ -84,7 +87,8 @@ func classifyJSONDecodeError(err error) error {
 			fieldPtr = &field
 		}
 		return &validationBindError{
-			cause: err,
+			cause:   err,
+			rawBody: raw,
 			messages: []api.PlausibilityMessage{{
 				Severity: api.MessageSeverityError,
 				Code:     "unknown_field",

@@ -1,0 +1,98 @@
+---
+schema_version: 1
+version: "1.0.0"
+jurisdiction: AT
+
+defaults:
+  etd_before_min: 15
+  etd_after_min: 60
+  reference_max_distance_nm: 25.0
+  reference_max_elev_diff_ft: 1500
+  aircraft_crosswind_red_margin_kt: 3.0
+  metar_stale_after_min: 90
+
+checks:
+  - code: ceiling
+    unit: ft
+    direction: higher_is_better
+    green_default: 2500.0
+    red_limit: 1500.0
+    red_basis: legal
+    secondary_red_basis: safety
+
+  - code: visibility
+    unit: km
+    direction: higher_is_better
+    green_default: 8.0
+    red_limit: 5.0
+    red_basis: legal
+
+  - code: crosswind
+    unit: kt
+    direction: lower_is_better
+    green_default: 10.0
+    red_basis: aircraft
+
+  - code: tailwind
+    unit: kt
+    direction: lower_is_better
+    green_default: 5.0
+    red_limit: 10.0
+    red_basis: safety
+
+  - code: surface_wind
+    unit: kt
+    direction: lower_is_better
+    green_default: 15.0
+    red_limit: 25.0
+    red_basis: safety
+
+  - code: gust_spread
+    unit: kt
+    direction: lower_is_better
+    green_default: 10.0
+    red_limit: 15.0
+    red_basis: safety
+
+  - code: dewpoint_spread
+    unit: C
+    direction: higher_is_better
+    green_default: 3.0
+
+  - code: thunderstorm
+    unit: categorical
+    direction: categorical
+    red_basis: safety
+
+  - code: freezing_precip
+    unit: categorical
+    direction: categorical
+    red_basis: aircraft
+    secondary_red_basis: safety
+
+  - code: daylight
+    unit: min
+    direction: higher_is_better
+    green_default: 30.0
+    red_basis: legal
+
+later_features:
+  - "Winds aloft and segment headwind"
+  - "Ridge-level wind"
+  - "En-route cloud base"
+  - "Freezing level with visible moisture"
+  - "Planned altitude vs aircraft capability"
+  - "SIGMETs"
+  - "Fuel plan"
+  - "Flight plan requirement check"
+  - "Rule-based awareness notes"
+  - "Preparation checklists"
+  - "Multi-day weather outlook"
+  - "Briefing confidence score"
+  - "Weight and balance"
+  - "Takeoff and landing runway performance"
+  - "Terrain clearance"
+  - "Airspace intersection and class E cloud clearance"
+  - "Radio frequency card"
+  - "NOTAMs"
+  - "Official synoptic products (GAFOR, SWC, AUP) and advisory summary"

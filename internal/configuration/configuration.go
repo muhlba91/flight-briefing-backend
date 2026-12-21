@@ -3,7 +3,10 @@ package configuration
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"log/slog"
+	"net/url"
 	"os"
 	"reflect"
 	"strconv"
@@ -11,6 +14,11 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
+	"github.com/muhlba91/flight-briefing-backend/internal/logging"
+	"github.com/muhlba91/flight-briefing-backend/internal/transport"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
 const (
@@ -21,12 +29,41 @@ const (
 	// CommandSeed loads a reference seed YAML file and exits.
 	CommandSeed = "seed"
 
+	// DefaultDBPersistMargin is the minimum time reserved between weather fetch deadline and HTTP write timeout
+	// for persisting the snapshot and writing the HTTP response.
+	DefaultDBPersistMargin = 10 * time.Second
+
+	defaultLogLevel          = "info"
 	defaultAPIAddress        = ":8080"
 	defaultInternalAddress   = ":9090"
 	defaultSessionSlidingTTL = 720 * time.Hour
 	defaultSessionMaxTTL     = 2160 * time.Hour
 	defaultAuthRateLimit     = 20
+	defaultAWCBaseURL        = "https://aviationweather.gov"
+	defaultAWCTimeout        = 10 * time.Second
+	defaultAWCMetarCacheTTL  = 5 * time.Minute
+	defaultAWCTafCacheTTL    = 10 * time.Minute
+	defaultAWCRefreshCool    = 15 * time.Second
+	defaultAWCMaxConcurrency = 8
 )
+
+// TimeoutBudget holds the startup timeout parameters validated for end-to-end consistency.
+type TimeoutBudget struct {
+	// WriteTimeout is the HTTP server write timeout.
+	WriteTimeout time.Duration
+	// FetchDeadline is the total weather fetch deadline for a briefing evaluation.
+	FetchDeadline time.Duration
+	// DBPersistMargin is the minimum time reserved after weather fetch for DB persistence and response writing.
+	DBPersistMargin time.Duration
+	// AWCTimeout is the per-request HTTP timeout for NOAA AWC fetches.
+	AWCTimeout time.Duration
+	// AWCAttempts is the maximum number of outbound HTTP attempts per AWC fetch.
+	AWCAttempts int
+	// AWCRetryBackoff is the wait duration before retrying a retryable AWC error.
+	AWCRetryBackoff time.Duration
+}
+
+var errInvalidConfig = errors.New("invalid configuration")
 
 // MigrateConfig is the configuration of the migrate command.
 type MigrateConfig struct {
@@ -70,12 +107,26 @@ type Config struct {
 	SessionMaxTTL time.Duration `default:"${session_max_ttl}" env:"SESSION_MAX_TTL" help:"Maximum session lifetime."`
 	// AuthRateLimit is the maximum number of auth requests per minute per client, defaults to 20.
 	AuthRateLimit int `default:"${auth_rate_limit}" env:"AUTH_RATE_LIMIT" help:"Maximum auth requests per minute per client."`
+	// AWCBaseURL is the NOAA Aviation Weather Center API root URL, defaults to "https://aviationweather.gov".
+	AWCBaseURL string `default:"${awc_base_url}" env:"AWC_BASE_URL" help:"Base URL of the NOAA Aviation Weather Center API."`
+	// AWCTimeout is the per-request HTTP timeout for AWC fetches, defaults to 10s.
+	AWCTimeout time.Duration `default:"${awc_timeout}" env:"AWC_TIMEOUT" help:"Per-request timeout for NOAA AWC fetches."`
+	// AWCMetarCacheTTL is the in-memory cache TTL for METAR responses, defaults to 5m.
+	AWCMetarCacheTTL time.Duration `default:"${awc_metar_cache_ttl}" env:"AWC_METAR_CACHE_TTL" help:"In-memory cache TTL for METAR responses."`
+	// AWCTafCacheTTL is the in-memory cache TTL for TAF responses, defaults to 10m.
+	AWCTafCacheTTL time.Duration `default:"${awc_taf_cache_ttl}" env:"AWC_TAF_CACHE_TTL" help:"In-memory cache TTL for TAF responses."`
+	// AWCRefreshCooldown is the minimum interval between forced cache-bypass fetches, defaults to 15s.
+	AWCRefreshCooldown time.Duration `default:"${awc_refresh_cooldown}" env:"AWC_REFRESH_COOLDOWN" help:"Minimum cooldown between forced AWC refreshes."`
+	// AWCMaxConcurrency is the maximum number of concurrent outbound AWC requests, defaults to 8.
+	AWCMaxConcurrency int `default:"${awc_max_concurrency}" env:"AWC_MAX_CONCURRENCY" help:"Maximum concurrent outbound AWC requests."`
 }
 
 // CLI holds the selected subcommand and its parsed configuration.
 type CLI struct {
 	// Command is the selected subcommand name ("serve", "migrate" or "seed").
 	Command string
+	// LogLevel is the parsed minimum structured log level.
+	LogLevel slog.Level
 	// Serve holds the configuration for the serve command.
 	Serve Config
 	// Migrate holds the configuration for the migrate command.
@@ -85,6 +136,8 @@ type CLI struct {
 }
 
 type commandLine struct {
+	LogLevel string `default:"${log_level}" env:"LOG_LEVEL" help:"Log level (debug, info, warn, error)."`
+
 	Serve   Config        `cmd:"" help:"Serve the API and the internal port."`
 	Migrate MigrateConfig `cmd:"" help:"Apply PostgreSQL migrations and exit."`
 	Seed    SeedConfig    `cmd:"" help:"Load a reference seed YAML file and exit."`
@@ -100,11 +153,18 @@ func Parse(args []string) (*CLI, error) {
 		kong.Name("flight-briefing-backend"),
 		kong.Resolvers(emptyEnvFallbackResolver()),
 		kong.Vars{
-			"api_address":         defaultAPIAddress,
-			"internal_address":    defaultInternalAddress,
-			"session_sliding_ttl": defaultSessionSlidingTTL.String(),
-			"session_max_ttl":     defaultSessionMaxTTL.String(),
-			"auth_rate_limit":     strconv.Itoa(defaultAuthRateLimit),
+			"log_level":            defaultLogLevel,
+			"api_address":          defaultAPIAddress,
+			"internal_address":     defaultInternalAddress,
+			"session_sliding_ttl":  defaultSessionSlidingTTL.String(),
+			"session_max_ttl":      defaultSessionMaxTTL.String(),
+			"auth_rate_limit":      strconv.Itoa(defaultAuthRateLimit),
+			"awc_base_url":         defaultAWCBaseURL,
+			"awc_timeout":          defaultAWCTimeout.String(),
+			"awc_metar_cache_ttl":  defaultAWCMetarCacheTTL.String(),
+			"awc_taf_cache_ttl":    defaultAWCTafCacheTTL.String(),
+			"awc_refresh_cooldown": defaultAWCRefreshCool.String(),
+			"awc_max_concurrency":  strconv.Itoa(defaultAWCMaxConcurrency),
 		},
 	)
 	if err != nil {
@@ -115,20 +175,104 @@ func Parse(args []string) (*CLI, error) {
 		return nil, fmt.Errorf("failed to parse the command line: %w", err)
 	}
 
+	logLevel, err := logging.ParseLevel(line.LogLevel)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errInvalidConfig, err)
+	}
+
 	serve := line.Serve
 	serve.APIAddress = cmp.Or(strings.TrimSpace(serve.APIAddress), defaultAPIAddress)
 	serve.InternalAddress = cmp.Or(strings.TrimSpace(serve.InternalAddress), defaultInternalAddress)
 	serve.SessionSlidingTTL = cmp.Or(serve.SessionSlidingTTL, defaultSessionSlidingTTL)
 	serve.SessionMaxTTL = cmp.Or(serve.SessionMaxTTL, defaultSessionMaxTTL)
 	serve.AuthRateLimit = cmp.Or(serve.AuthRateLimit, defaultAuthRateLimit)
+	serve.AWCBaseURL = cmp.Or(strings.TrimSpace(serve.AWCBaseURL), defaultAWCBaseURL)
 	serve.OIDCAllowedSubs = cleanStrings(serve.OIDCAllowedSubs)
 
+	if kctx.Command() == CommandServe {
+		if err = validateServeConfig(serve); err != nil {
+			return nil, err
+		}
+	}
+
 	return &CLI{
-		Command: kctx.Command(),
-		Serve:   serve,
-		Migrate: line.Migrate,
-		Seed:    line.Seed,
+		Command:  kctx.Command(),
+		LogLevel: logLevel,
+		Serve:    serve,
+		Migrate:  line.Migrate,
+		Seed:     line.Seed,
 	}, nil
+}
+
+func validateServeConfig(cfg Config) error {
+	parsed, err := url.Parse(cfg.AWCBaseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("%w: awc_base_url must be an http or https URL with a host", errInvalidConfig)
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return fmt.Errorf("%w: awc_base_url must not contain userinfo, query, or fragment", errInvalidConfig)
+	}
+	if cfg.AWCTimeout <= 0 {
+		return fmt.Errorf("%w: awc_timeout must be positive", errInvalidConfig)
+	}
+	if err = ValidateTimeoutBudget(TimeoutBudget{
+		WriteTimeout:    transport.WriteTimeout,
+		FetchDeadline:   briefing.DefaultFetchDeadline,
+		DBPersistMargin: DefaultDBPersistMargin,
+		AWCTimeout:      cfg.AWCTimeout,
+		AWCAttempts:     weather.DefaultMaxRetryAttempts,
+		AWCRetryBackoff: weather.DefaultRetryBackoff,
+	}); err != nil {
+		return err
+	}
+	if cfg.AWCMetarCacheTTL <= 0 {
+		return fmt.Errorf("%w: awc_metar_cache_ttl must be positive", errInvalidConfig)
+	}
+	if cfg.AWCTafCacheTTL <= 0 {
+		return fmt.Errorf("%w: awc_taf_cache_ttl must be positive", errInvalidConfig)
+	}
+	if cfg.AWCRefreshCooldown <= 0 {
+		return fmt.Errorf("%w: awc_refresh_cooldown must be positive", errInvalidConfig)
+	}
+	if cfg.AWCMaxConcurrency <= 0 {
+		return fmt.Errorf("%w: awc_max_concurrency must be positive", errInvalidConfig)
+	}
+	return nil
+}
+
+// ValidateTimeoutBudget enforces the startup timeout invariants across HTTP server write timeout,
+// total briefing weather fetch deadline, DB persistence margin, and outbound AWC retry budget.
+// budget: The timeout budget parameters to verify.
+func ValidateTimeoutBudget(budget TimeoutBudget) error {
+	if budget.WriteTimeout <= 0 ||
+		budget.FetchDeadline <= 0 ||
+		budget.DBPersistMargin <= 0 ||
+		budget.AWCTimeout <= 0 ||
+		budget.AWCAttempts <= 0 ||
+		budget.AWCRetryBackoff < 0 {
+		return fmt.Errorf("%w: timeout budget parameters must be positive", errInvalidConfig)
+	}
+	if budget.WriteTimeout <= budget.FetchDeadline+budget.DBPersistMargin {
+		return fmt.Errorf(
+			"%w: write timeout (%s) must exceed fetch deadline (%s) + DB persist margin (%s)",
+			errInvalidConfig,
+			budget.WriteTimeout,
+			budget.FetchDeadline,
+			budget.DBPersistMargin,
+		)
+	}
+	if budget.FetchDeadline < budget.AWCRetryBackoff ||
+		budget.AWCTimeout > (budget.FetchDeadline-budget.AWCRetryBackoff)/time.Duration(budget.AWCAttempts) {
+		return fmt.Errorf(
+			"%w: fetch deadline (%s) must be at least awc_timeout (%s) * %d attempts + retry backoff (%s)",
+			errInvalidConfig,
+			budget.FetchDeadline,
+			budget.AWCTimeout,
+			budget.AWCAttempts,
+			budget.AWCRetryBackoff,
+		)
+	}
+	return nil
 }
 
 // emptyEnvFallbackResolver treats set-but-empty or whitespace-only environment variables as unset,
