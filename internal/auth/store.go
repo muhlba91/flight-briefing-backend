@@ -13,6 +13,7 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 )
 
 // User represents the authenticated application user persisted in PostgreSQL.
@@ -57,13 +58,21 @@ type Store interface {
 
 // PGStore implements Store against PostgreSQL using pgxpool and sqlc queries.
 type PGStore struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	rules *rules.Rules
 }
 
 // NewPGStore creates a PostgreSQL-backed authentication store.
 // pool: The PostgreSQL connection pool; may be nil in unit tests.
 func NewPGStore(pool *pgxpool.Pool) *PGStore {
 	return &PGStore{pool: pool}
+}
+
+// WithRules configures the validated briefing rules used when seeding default personal minima for new users.
+// loadedRules: The validated briefing rules; when nil, embedded rules are loaded on demand.
+func (s *PGStore) WithRules(loadedRules *rules.Rules) *PGStore {
+	s.rules = loadedRules
+	return s
 }
 
 // UpsertUserAndBootstrap creates or updates the user and bootstraps default records on first login in one transaction.
@@ -94,7 +103,7 @@ func (s *PGStore) UpsertUserAndBootstrap(ctx context.Context, oidcSub string, em
 		// ON CONFLICT keeps the existing row ID, so equality atomically identifies a first login
 		isNew := row.ID == userID
 		if isNew {
-			if bootErr := bootstrapNewUser(txCtx, q, row.ID); bootErr != nil {
+			if bootErr := bootstrapNewUser(txCtx, q, row.ID, s.rules); bootErr != nil {
 				return bootErr
 			}
 		}
@@ -113,7 +122,14 @@ func (s *PGStore) UpsertUserAndBootstrap(ctx context.Context, oidcSub string, em
 	return result, nil
 }
 
-func bootstrapNewUser(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) error {
+func bootstrapNewUser(ctx context.Context, q *sqlc.Queries, userID uuid.UUID, loadedRules *rules.Rules) error {
+	if loadedRules == nil {
+		var loadErr error
+		loadedRules, loadErr = rules.Load()
+		if loadErr != nil {
+			return fmt.Errorf("failed to load briefing rules for new user: %w", loadErr)
+		}
+	}
 	if _, err := q.EnsureSettings(ctx, userID); err != nil {
 		return fmt.Errorf("failed to initialize user settings: %w", err)
 	}
@@ -138,7 +154,7 @@ func bootstrapNewUser(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) er
 		return fmt.Errorf("failed to seed default pilot profile: %w", err)
 	}
 
-	minimaBytes, minimaHash, err := profiles.CanonicalJSON(profiles.DefaultPersonalMinima())
+	minimaBytes, minimaHash, err := profiles.CanonicalJSON(profiles.DefaultPersonalMinimaFromRules(loadedRules))
 	if err != nil {
 		return fmt.Errorf("failed to encode default personal minima: %w", err)
 	}

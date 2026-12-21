@@ -1,0 +1,220 @@
+package weather
+
+import "time"
+
+const (
+	// ReportKindMetar identifies a routine METAR observation.
+	ReportKindMetar = "METAR"
+	// ReportKindSpeci identifies a special SPECI observation.
+	ReportKindSpeci = "SPECI"
+	// ReportKindTaf identifies a terminal aerodrome forecast.
+	ReportKindTaf = "TAF"
+
+	// FetchKindMetar identifies a METAR request kind for AWCClient.
+	FetchKindMetar = "metar"
+	// FetchKindTaf identifies a TAF request kind for AWCClient.
+	FetchKindTaf = "taf"
+
+	// WindUnitKT denotes knots.
+	WindUnitKT = "KT"
+	// WindUnitMPS denotes meters per second.
+	WindUnitMPS = "MPS"
+	// WindUnitKMH denotes kilometers per hour.
+	WindUnitKMH = "KMH"
+
+	// GroupKindBase identifies the initial prevailing forecast group in a TAF.
+	GroupKindBase = "BASE"
+	// GroupKindFM identifies a rapid change FROM group in a TAF.
+	GroupKindFM = "FM"
+	// GroupKindBECMG identifies a gradual becoming group in a TAF.
+	GroupKindBECMG = "BECMG"
+	// GroupKindBECMGTransition identifies the transition interval of a BECMG group.
+	GroupKindBECMGTransition = "BECMG_TRANSITION"
+	// GroupKindTEMPO identifies a temporary fluctuation group.
+	GroupKindTEMPO = "TEMPO"
+	// GroupKindPROB30 identifies a 30% probability group.
+	GroupKindPROB30 = "PROB30"
+	// GroupKindPROB40 identifies a 40% probability group.
+	GroupKindPROB40 = "PROB40"
+	// GroupKindPROB30TEMPO identifies a 30% probability temporary group.
+	GroupKindPROB30TEMPO = "PROB30 TEMPO"
+	// GroupKindPROB40TEMPO identifies a 40% probability temporary group.
+	GroupKindPROB40TEMPO = "PROB40 TEMPO"
+
+	// StationCategoryOwn marks the aerodrome's own weather station.
+	StationCategoryOwn = "own"
+	// StationCategoryReference marks a nearby reference weather station.
+	StationCategoryReference = "reference"
+	// StationCategoryDistantProxy marks a distant proxy weather station.
+	StationCategoryDistantProxy = "distant_proxy"
+
+	// RatingGreen indicates values meet personal and legal/safety limits.
+	RatingGreen = "green"
+	// RatingAmber indicates values breach personal limits or trigger a transition/probability callout.
+	RatingAmber = "amber"
+	// RatingRed indicates values breach a fixed legal, aircraft, or safety limit.
+	RatingRed = "red"
+	// RatingPurple indicates incomplete data or judgement call.
+	RatingPurple = "purple"
+	// RatingUnknown indicates evaluation could not be completed.
+	RatingUnknown = "unknown"
+
+	// SubTypeIncomplete marks a check degraded by missing, unknown, or sensor-inoperative weather data.
+	SubTypeIncomplete = "incomplete"
+
+	// BasisLegal identifies a legal VFR minimum.
+	BasisLegal = "legal"
+	// BasisAircraft identifies an aircraft operating limit.
+	BasisAircraft = "aircraft"
+	// BasisSafety identifies a flight safety limit.
+	BasisSafety = "safety"
+	// BasisPersonal identifies a pilot personal minimum.
+	BasisPersonal = "personal"
+
+	// FetchStatusOK indicates a non-empty raw weather response was retrieved.
+	FetchStatusOK FetchStatus = "ok"
+	// FetchStatusEmpty indicates the upstream returned HTTP 204 or an empty HTTP 200 body.
+	FetchStatusEmpty FetchStatus = "empty"
+
+	// DefaultAWCBaseURL is the production NOAA Aviation Weather Center Data API root.
+	DefaultAWCBaseURL = "https://aviationweather.gov"
+	// DefaultAWCTimeout is the per-request HTTP timeout for AWC requests.
+	DefaultAWCTimeout = 10 * time.Second
+	// DefaultMetarTTL is the default in-memory cache TTL for METAR responses.
+	DefaultMetarTTL = 5 * time.Minute
+	// DefaultTafTTL is the default in-memory cache TTL for TAF responses.
+	DefaultTafTTL = 10 * time.Minute
+	// DefaultRefreshCooldown is the minimum interval between manual cache-bypass fetches per source/station.
+	DefaultRefreshCooldown = 15 * time.Second
+	// DefaultRetryBackoff is the default wait duration before a retryable 5xx or network retry.
+	DefaultRetryBackoff = 250 * time.Millisecond
+	// DefaultMaxRetryAttempts is the total number of outbound HTTP attempts per AWC fetch (initial + retries).
+	DefaultMaxRetryAttempts = 2
+	// DefaultMaxConcurrency is the maximum number of concurrent outbound AWC requests.
+	DefaultMaxConcurrency = 8
+	// DefaultUserAgent is the HTTP User-Agent sent to NOAA AWC.
+	DefaultUserAgent = "vfr-briefing/1.0"
+	// MaxAWCResponseBytes is the hard response body read cap (512 KiB).
+	MaxAWCResponseBytes = 512 << 10
+
+	defaultFailureCooldown = 5 * time.Second
+	maxRetryAfter          = 60 * time.Second
+	maxCacheEntries        = 512
+	cacheEventMiss         = "miss"
+	cacheEventHit          = "hit"
+	cacheEventCooldown     = "cooldown"
+	cacheEventBypass       = "bypass"
+
+	// Exact physical and aeronautical unit conversion constants.
+	mpsToKnots          = 3600.0 / 1852.0
+	kmhToKnots          = 1.0 / 1.852
+	statuteMileToMeters = 1609.344
+	inHgToHPa           = 33.8638866667
+	inHgScale           = 100.0
+	cloudBaseScaleFt    = 100
+	visTenKmMeters      = 10000
+	visClearObscMeters  = 5000
+	maxTafValidityHours = 48
+	earthRadiusNM       = 3440.065
+	degToRad            = 3.14159265358979323846 / 180.0
+	radToDeg            = 180.0 / 3.14159265358979323846
+	fullCircleDeg       = 360.0
+	halfCircleDeg       = 180.0
+	bracketingMinSepDeg = 90.0
+	maxAutoRefStations  = 3
+	viennaTimeZone      = "Europe/Vienna"
+	hoursH24            = "H24"
+	hoursBCMT           = "BCMT"
+	hoursSR             = "SR"
+	hoursSS             = "SS"
+	hoursECET           = "ECET"
+	icaoLength          = 4
+	minDay              = 1
+	maxDay              = 31
+	minHour             = 0
+	maxHour             = 24
+	maxMinute           = 59
+	maxWindDirDeg       = 360
+	httpServerErrMin    = 500
+	httpClientErrMin    = 400
+	httpClientErrMax    = 499
+	rankUnknown         = -1
+	rankGreen           = 0
+	rankPurple          = 1
+	rankAmber           = 2
+	rankRed             = 3
+	floatEps            = 1e-12
+	twoFactor           = 2.0
+	visFourDigits       = 4
+	windDirDigits       = 3
+	windMinSpeedDigits  = 2
+	windMaxSpeedDigits  = 3
+	validityPairLen     = 9
+	validitySlashIdx    = 4
+	validityToDayStart  = 5
+	validityToDayEnd    = 7
+	validityToHourEnd   = 9
+	fmTokenLen          = 8
+	fmDayStart          = 2
+	fmDayEnd            = 4
+	fmHourEnd           = 6
+	fmMinEnd            = 8
+	trendTimeLen        = 6
+	altimeterLen        = 5
+	cloudPrefixLen      = 3
+	cloudHeightLen      = 3
+	vvPrefixLen         = 2
+	tempTokenMinLen     = 5
+	txTnPrefixLen       = 2
+	txTnTimeSuffixLen   = 5
+	windShearTafMinLen  = 11
+	windShearSlashIdx   = 5
+	windShearWindStart  = 6
+	rvrPrefixMinLen     = 6
+	rvrMinSlashIdx      = 3
+	runwayStateDigits   = 6
+	minRunwayDesigLen   = 2
+	maxRunwayDesigLen   = 3
+	twoDigitsLen        = 2
+	pairPartsCount      = 2
+	wsTwoTokenLen       = 2
+	smCompoundMaxDigits = 2
+	recentWeatherMinLen = 4
+	maxInputTokens      = 512
+
+	modAuto                 = "AUTO"
+	modCor                  = "COR"
+	modAmd                  = "AMD"
+	tokNil                  = "NIL"
+	tokCnl                  = "CNL"
+	tokCavok                = "CAVOK"
+	tokNosig                = "NOSIG"
+	tokNsw                  = "NSW"
+	tokFiveSl               = "/////"
+	tokFourSl               = "////"
+	tokThreeSl              = "///"
+	tokTwoSl                = "//"
+	conflictPrefix          = "conflict:"
+	outOfOrderPrefix        = "out_of_order:"
+	outOfValidityPrefix     = "out_of_validity:"
+	partialUnknownPrefix    = "partial_unknown:"
+	malformedTrendPrefix    = "malformed_trend:"
+	trendPrefixTL           = "TL"
+	trendPrefixAT           = "AT"
+	calloutBecmgTransition  = "BECMG in transition"
+	calloutTempoOutsideCore = "TEMPO outside core window"
+	metarTrendValidityH     = 2
+	outOfValidityFMSpan     = 24 * time.Hour
+	metricLabelKind         = "kind"
+	convCB                  = "CB"
+	convTCU                 = "TCU"
+	coverVV                 = "VV"
+	coverBKN                = "BKN"
+	coverOVC                = "OVC"
+)
+
+const (
+	categoryRankOwn = iota
+	categoryRankReference
+	categoryRankDistantProxy
+)

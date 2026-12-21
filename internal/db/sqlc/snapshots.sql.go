@@ -18,7 +18,10 @@ INSERT INTO app.briefing_snapshot (
     inputs_status, flight_params, computed, app_version, oldest_input_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-RETURNING id, flight_id, version_no, supersedes_id, trigger, created_at, overall, auto_direction, app_version
+RETURNING
+    id, flight_id, version_no, supersedes_id, trigger, created_at,
+    overall, auto_direction, inputs_status, flight_params, computed,
+    app_version, oldest_input_at
 `
 
 type CreateBriefingSnapshotParams struct {
@@ -36,19 +39,7 @@ type CreateBriefingSnapshotParams struct {
 	OldestInputAt *time.Time `json:"oldest_input_at"`
 }
 
-type CreateBriefingSnapshotRow struct {
-	ID            uuid.UUID  `json:"id"`
-	FlightID      uuid.UUID  `json:"flight_id"`
-	VersionNo     int32      `json:"version_no"`
-	SupersedesID  *uuid.UUID `json:"supersedes_id"`
-	Trigger       string     `json:"trigger"`
-	CreatedAt     time.Time  `json:"created_at"`
-	Overall       []byte     `json:"overall"`
-	AutoDirection []byte     `json:"auto_direction"`
-	AppVersion    string     `json:"app_version"`
-}
-
-func (q *Queries) CreateBriefingSnapshot(ctx context.Context, arg CreateBriefingSnapshotParams) (CreateBriefingSnapshotRow, error) {
+func (q *Queries) CreateBriefingSnapshot(ctx context.Context, arg CreateBriefingSnapshotParams) (AppBriefingSnapshot, error) {
 	row := q.db.QueryRow(ctx, createBriefingSnapshot,
 		arg.ID,
 		arg.FlightID,
@@ -63,7 +54,7 @@ func (q *Queries) CreateBriefingSnapshot(ctx context.Context, arg CreateBriefing
 		arg.AppVersion,
 		arg.OldestInputAt,
 	)
-	var i CreateBriefingSnapshotRow
+	var i AppBriefingSnapshot
 	err := row.Scan(
 		&i.ID,
 		&i.FlightID,
@@ -73,7 +64,11 @@ func (q *Queries) CreateBriefingSnapshot(ctx context.Context, arg CreateBriefing
 		&i.CreatedAt,
 		&i.Overall,
 		&i.AutoDirection,
+		&i.InputsStatus,
+		&i.FlightParams,
+		&i.Computed,
 		&i.AppVersion,
+		&i.OldestInputAt,
 	)
 	return i, err
 }
@@ -84,7 +79,9 @@ INSERT INTO app.finding (
     basis, reason, values, exceeds_red, stale_at, input_ids
 )
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, snapshot_id, kind, check_code, note_id, subject, rating, sub_type, basis, reason
+RETURNING
+    id, snapshot_id, kind, check_code, note_id, subject, rating, sub_type,
+    basis, reason, values, exceeds_red, stale_at, input_ids
 `
 
 type CreateFindingParams struct {
@@ -94,7 +91,7 @@ type CreateFindingParams struct {
 	CheckCode  *string     `json:"check_code"`
 	NoteID     *string     `json:"note_id"`
 	Subject    string      `json:"subject"`
-	Rating     string      `json:"rating"`
+	Rating     *string     `json:"rating"`
 	SubType    *string     `json:"sub_type"`
 	Basis      *string     `json:"basis"`
 	Reason     string      `json:"reason"`
@@ -104,20 +101,7 @@ type CreateFindingParams struct {
 	InputIds   []uuid.UUID `json:"input_ids"`
 }
 
-type CreateFindingRow struct {
-	ID         uuid.UUID `json:"id"`
-	SnapshotID uuid.UUID `json:"snapshot_id"`
-	Kind       string    `json:"kind"`
-	CheckCode  *string   `json:"check_code"`
-	NoteID     *string   `json:"note_id"`
-	Subject    string    `json:"subject"`
-	Rating     string    `json:"rating"`
-	SubType    *string   `json:"sub_type"`
-	Basis      *string   `json:"basis"`
-	Reason     string    `json:"reason"`
-}
-
-func (q *Queries) CreateFinding(ctx context.Context, arg CreateFindingParams) (CreateFindingRow, error) {
+func (q *Queries) CreateFinding(ctx context.Context, arg CreateFindingParams) (AppFinding, error) {
 	row := q.db.QueryRow(ctx, createFinding,
 		arg.ID,
 		arg.SnapshotID,
@@ -134,7 +118,7 @@ func (q *Queries) CreateFinding(ctx context.Context, arg CreateFindingParams) (C
 		arg.StaleAt,
 		arg.InputIds,
 	)
-	var i CreateFindingRow
+	var i AppFinding
 	err := row.Scan(
 		&i.ID,
 		&i.SnapshotID,
@@ -146,57 +130,154 @@ func (q *Queries) CreateFinding(ctx context.Context, arg CreateFindingParams) (C
 		&i.SubType,
 		&i.Basis,
 		&i.Reason,
+		&i.Values,
+		&i.ExceedsRed,
+		&i.StaleAt,
+		&i.InputIds,
 	)
 	return i, err
 }
 
-const createQuickCheckFlight = `-- name: CreateQuickCheckFlight :one
-INSERT INTO app.flight (id, user_id, title, target_aerodrome, etd_utc, registration_id)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, user_id, title, route_id, target_aerodrome, etd_utc, registration_id, created_at, updated_at
+const createNotCheckedItem = `-- name: CreateNotCheckedItem :one
+INSERT INTO app.not_checked_item (
+    id, snapshot_id, item, reason, resolves_at
+)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, snapshot_id, item, reason, resolves_at
 `
 
-type CreateQuickCheckFlightParams struct {
-	ID              uuid.UUID  `json:"id"`
-	UserID          uuid.UUID  `json:"user_id"`
-	Title           *string    `json:"title"`
-	TargetAerodrome *string    `json:"target_aerodrome"`
-	EtdUtc          time.Time  `json:"etd_utc"`
-	RegistrationID  *uuid.UUID `json:"registration_id"`
+type CreateNotCheckedItemParams struct {
+	ID         uuid.UUID  `json:"id"`
+	SnapshotID uuid.UUID  `json:"snapshot_id"`
+	Item       string     `json:"item"`
+	Reason     string     `json:"reason"`
+	ResolvesAt *time.Time `json:"resolves_at"`
 }
 
-type CreateQuickCheckFlightRow struct {
-	ID              uuid.UUID  `json:"id"`
-	UserID          uuid.UUID  `json:"user_id"`
-	Title           *string    `json:"title"`
-	RouteID         *uuid.UUID `json:"route_id"`
-	TargetAerodrome *string    `json:"target_aerodrome"`
-	EtdUtc          time.Time  `json:"etd_utc"`
-	RegistrationID  *uuid.UUID `json:"registration_id"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
-}
-
-func (q *Queries) CreateQuickCheckFlight(ctx context.Context, arg CreateQuickCheckFlightParams) (CreateQuickCheckFlightRow, error) {
-	row := q.db.QueryRow(ctx, createQuickCheckFlight,
+func (q *Queries) CreateNotCheckedItem(ctx context.Context, arg CreateNotCheckedItemParams) (AppNotCheckedItem, error) {
+	row := q.db.QueryRow(ctx, createNotCheckedItem,
 		arg.ID,
-		arg.UserID,
-		arg.Title,
-		arg.TargetAerodrome,
-		arg.EtdUtc,
-		arg.RegistrationID,
+		arg.SnapshotID,
+		arg.Item,
+		arg.Reason,
+		arg.ResolvesAt,
 	)
-	var i CreateQuickCheckFlightRow
+	var i AppNotCheckedItem
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
-		&i.Title,
-		&i.RouteID,
-		&i.TargetAerodrome,
-		&i.EtdUtc,
-		&i.RegistrationID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+		&i.SnapshotID,
+		&i.Item,
+		&i.Reason,
+		&i.ResolvesAt,
+	)
+	return i, err
+}
+
+const createSnapshotInput = `-- name: CreateSnapshotInput :one
+INSERT INTO app.snapshot_input (
+    id, snapshot_id, source, subject, issued_at, valid_from, valid_to, fetched_at,
+    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+RETURNING
+    id, snapshot_id, source, subject, issued_at, valid_from, valid_to, fetched_at,
+    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category
+`
+
+type CreateSnapshotInputParams struct {
+	ID              uuid.UUID  `json:"id"`
+	SnapshotID      uuid.UUID  `json:"snapshot_id"`
+	Source          string     `json:"source"`
+	Subject         string     `json:"subject"`
+	IssuedAt        *time.Time `json:"issued_at"`
+	ValidFrom       *time.Time `json:"valid_from"`
+	ValidTo         *time.Time `json:"valid_to"`
+	FetchedAt       time.Time  `json:"fetched_at"`
+	Status          string     `json:"status"`
+	ExpectedAt      *time.Time `json:"expected_at"`
+	Payload         []byte     `json:"payload"`
+	DistanceNm      *float64   `json:"distance_nm"`
+	BearingDeg      *int32     `json:"bearing_deg"`
+	ElevDiffFt      *int32     `json:"elev_diff_ft"`
+	StationCategory *string    `json:"station_category"`
+}
+
+func (q *Queries) CreateSnapshotInput(ctx context.Context, arg CreateSnapshotInputParams) (AppSnapshotInput, error) {
+	row := q.db.QueryRow(ctx, createSnapshotInput,
+		arg.ID,
+		arg.SnapshotID,
+		arg.Source,
+		arg.Subject,
+		arg.IssuedAt,
+		arg.ValidFrom,
+		arg.ValidTo,
+		arg.FetchedAt,
+		arg.Status,
+		arg.ExpectedAt,
+		arg.Payload,
+		arg.DistanceNm,
+		arg.BearingDeg,
+		arg.ElevDiffFt,
+		arg.StationCategory,
+	)
+	var i AppSnapshotInput
+	err := row.Scan(
+		&i.ID,
+		&i.SnapshotID,
+		&i.Source,
+		&i.Subject,
+		&i.IssuedAt,
+		&i.ValidFrom,
+		&i.ValidTo,
+		&i.FetchedAt,
+		&i.Status,
+		&i.ExpectedAt,
+		&i.Payload,
+		&i.DistanceNm,
+		&i.BearingDeg,
+		&i.ElevDiffFt,
+		&i.StationCategory,
+	)
+	return i, err
+}
+
+const createSnapshotReference = `-- name: CreateSnapshotReference :one
+INSERT INTO app.snapshot_reference (
+    id, snapshot_id, kind, ref_id, label, hash, unverified
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, snapshot_id, kind, ref_id, label, hash, unverified
+`
+
+type CreateSnapshotReferenceParams struct {
+	ID         uuid.UUID  `json:"id"`
+	SnapshotID uuid.UUID  `json:"snapshot_id"`
+	Kind       string     `json:"kind"`
+	RefID      *uuid.UUID `json:"ref_id"`
+	Label      string     `json:"label"`
+	Hash       string     `json:"hash"`
+	Unverified bool       `json:"unverified"`
+}
+
+func (q *Queries) CreateSnapshotReference(ctx context.Context, arg CreateSnapshotReferenceParams) (AppSnapshotReference, error) {
+	row := q.db.QueryRow(ctx, createSnapshotReference,
+		arg.ID,
+		arg.SnapshotID,
+		arg.Kind,
+		arg.RefID,
+		arg.Label,
+		arg.Hash,
+		arg.Unverified,
+	)
+	var i AppSnapshotReference
+	err := row.Scan(
+		&i.ID,
+		&i.SnapshotID,
+		&i.Kind,
+		&i.RefID,
+		&i.Label,
+		&i.Hash,
+		&i.Unverified,
 	)
 	return i, err
 }
@@ -220,6 +301,307 @@ func (q *Queries) DeleteBriefingSnapshotByID(ctx context.Context, arg DeleteBrie
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteSnapshotsByFlightID = `-- name: DeleteSnapshotsByFlightID :execrows
+DELETE FROM app.briefing_snapshot s
+USING app.flight f
+WHERE s.flight_id = f.id
+  AND s.flight_id = $1
+  AND f.user_id = $2
+`
+
+type DeleteSnapshotsByFlightIDParams struct {
+	FlightID uuid.UUID `json:"flight_id"`
+	UserID   uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteSnapshotsByFlightID(ctx context.Context, arg DeleteSnapshotsByFlightIDParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSnapshotsByFlightID, arg.FlightID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getLatestSnapshotByFlightID = `-- name: GetLatestSnapshotByFlightID :one
+SELECT
+    s.id, s.flight_id, s.version_no, s.supersedes_id, s.trigger, s.created_at,
+    s.overall, s.auto_direction, s.inputs_status, s.flight_params, s.computed,
+    s.app_version, s.oldest_input_at
+FROM app.briefing_snapshot s
+JOIN app.flight f ON f.id = s.flight_id
+WHERE s.flight_id = $1 AND f.user_id = $2
+ORDER BY s.version_no DESC
+LIMIT 1
+`
+
+type GetLatestSnapshotByFlightIDParams struct {
+	FlightID uuid.UUID `json:"flight_id"`
+	UserID   uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetLatestSnapshotByFlightID(ctx context.Context, arg GetLatestSnapshotByFlightIDParams) (AppBriefingSnapshot, error) {
+	row := q.db.QueryRow(ctx, getLatestSnapshotByFlightID, arg.FlightID, arg.UserID)
+	var i AppBriefingSnapshot
+	err := row.Scan(
+		&i.ID,
+		&i.FlightID,
+		&i.VersionNo,
+		&i.SupersedesID,
+		&i.Trigger,
+		&i.CreatedAt,
+		&i.Overall,
+		&i.AutoDirection,
+		&i.InputsStatus,
+		&i.FlightParams,
+		&i.Computed,
+		&i.AppVersion,
+		&i.OldestInputAt,
+	)
+	return i, err
+}
+
+const getNextSnapshotVersionNo = `-- name: GetNextSnapshotVersionNo :one
+SELECT (COALESCE(MAX(bs.version_no), 0) + 1)::integer AS next_version_no
+FROM app.briefing_snapshot bs
+JOIN app.flight f ON f.id = bs.flight_id
+WHERE bs.flight_id = $1 AND f.user_id = $2
+`
+
+type GetNextSnapshotVersionNoParams struct {
+	FlightID uuid.UUID `json:"flight_id"`
+	UserID   uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetNextSnapshotVersionNo(ctx context.Context, arg GetNextSnapshotVersionNoParams) (int32, error) {
+	row := q.db.QueryRow(ctx, getNextSnapshotVersionNo, arg.FlightID, arg.UserID)
+	var next_version_no int32
+	err := row.Scan(&next_version_no)
+	return next_version_no, err
+}
+
+const getSnapshotByID = `-- name: GetSnapshotByID :one
+SELECT
+    s.id, s.flight_id, s.version_no, s.supersedes_id, s.trigger, s.created_at,
+    s.overall, s.auto_direction, s.inputs_status, s.flight_params, s.computed,
+    s.app_version, s.oldest_input_at
+FROM app.briefing_snapshot s
+JOIN app.flight f ON f.id = s.flight_id
+WHERE s.id = $1 AND f.user_id = $2
+`
+
+type GetSnapshotByIDParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams) (AppBriefingSnapshot, error) {
+	row := q.db.QueryRow(ctx, getSnapshotByID, arg.ID, arg.UserID)
+	var i AppBriefingSnapshot
+	err := row.Scan(
+		&i.ID,
+		&i.FlightID,
+		&i.VersionNo,
+		&i.SupersedesID,
+		&i.Trigger,
+		&i.CreatedAt,
+		&i.Overall,
+		&i.AutoDirection,
+		&i.InputsStatus,
+		&i.FlightParams,
+		&i.Computed,
+		&i.AppVersion,
+		&i.OldestInputAt,
+	)
+	return i, err
+}
+
+const listSnapshotFindings = `-- name: ListSnapshotFindings :many
+SELECT
+    fn.id, fn.snapshot_id, fn.kind, fn.check_code, fn.note_id, fn.subject, fn.rating,
+    fn.sub_type, fn.basis, fn.reason, fn.values, fn.exceeds_red, fn.stale_at, fn.input_ids
+FROM app.finding fn
+JOIN app.briefing_snapshot s ON s.id = fn.snapshot_id
+JOIN app.flight f ON f.id = s.flight_id
+WHERE fn.snapshot_id = $1 AND f.user_id = $2
+ORDER BY fn.id ASC
+`
+
+type ListSnapshotFindingsParams struct {
+	SnapshotID uuid.UUID `json:"snapshot_id"`
+	UserID     uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) ListSnapshotFindings(ctx context.Context, arg ListSnapshotFindingsParams) ([]AppFinding, error) {
+	rows, err := q.db.Query(ctx, listSnapshotFindings, arg.SnapshotID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AppFinding{}
+	for rows.Next() {
+		var i AppFinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.SnapshotID,
+			&i.Kind,
+			&i.CheckCode,
+			&i.NoteID,
+			&i.Subject,
+			&i.Rating,
+			&i.SubType,
+			&i.Basis,
+			&i.Reason,
+			&i.Values,
+			&i.ExceedsRed,
+			&i.StaleAt,
+			&i.InputIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSnapshotInputs = `-- name: ListSnapshotInputs :many
+SELECT
+    i.id, i.snapshot_id, i.source, i.subject, i.issued_at, i.valid_from, i.valid_to, i.fetched_at,
+    i.status, i.expected_at, i.payload, i.distance_nm, i.bearing_deg, i.elev_diff_ft, i.station_category
+FROM app.snapshot_input i
+JOIN app.briefing_snapshot s ON s.id = i.snapshot_id
+JOIN app.flight f ON f.id = s.flight_id
+WHERE i.snapshot_id = $1 AND f.user_id = $2
+ORDER BY i.id ASC
+`
+
+type ListSnapshotInputsParams struct {
+	SnapshotID uuid.UUID `json:"snapshot_id"`
+	UserID     uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) ListSnapshotInputs(ctx context.Context, arg ListSnapshotInputsParams) ([]AppSnapshotInput, error) {
+	rows, err := q.db.Query(ctx, listSnapshotInputs, arg.SnapshotID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AppSnapshotInput{}
+	for rows.Next() {
+		var i AppSnapshotInput
+		if err := rows.Scan(
+			&i.ID,
+			&i.SnapshotID,
+			&i.Source,
+			&i.Subject,
+			&i.IssuedAt,
+			&i.ValidFrom,
+			&i.ValidTo,
+			&i.FetchedAt,
+			&i.Status,
+			&i.ExpectedAt,
+			&i.Payload,
+			&i.DistanceNm,
+			&i.BearingDeg,
+			&i.ElevDiffFt,
+			&i.StationCategory,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSnapshotNotCheckedItems = `-- name: ListSnapshotNotCheckedItems :many
+SELECT
+    nc.id, nc.snapshot_id, nc.item, nc.reason, nc.resolves_at
+FROM app.not_checked_item nc
+JOIN app.briefing_snapshot s ON s.id = nc.snapshot_id
+JOIN app.flight f ON f.id = s.flight_id
+WHERE nc.snapshot_id = $1 AND f.user_id = $2
+ORDER BY nc.id ASC
+`
+
+type ListSnapshotNotCheckedItemsParams struct {
+	SnapshotID uuid.UUID `json:"snapshot_id"`
+	UserID     uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) ListSnapshotNotCheckedItems(ctx context.Context, arg ListSnapshotNotCheckedItemsParams) ([]AppNotCheckedItem, error) {
+	rows, err := q.db.Query(ctx, listSnapshotNotCheckedItems, arg.SnapshotID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AppNotCheckedItem{}
+	for rows.Next() {
+		var i AppNotCheckedItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.SnapshotID,
+			&i.Item,
+			&i.Reason,
+			&i.ResolvesAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSnapshotReferences = `-- name: ListSnapshotReferences :many
+SELECT
+    r.id, r.snapshot_id, r.kind, r.ref_id, r.label, r.hash, r.unverified
+FROM app.snapshot_reference r
+JOIN app.briefing_snapshot s ON s.id = r.snapshot_id
+JOIN app.flight f ON f.id = s.flight_id
+WHERE r.snapshot_id = $1 AND f.user_id = $2
+ORDER BY r.id ASC
+`
+
+type ListSnapshotReferencesParams struct {
+	SnapshotID uuid.UUID `json:"snapshot_id"`
+	UserID     uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) ListSnapshotReferences(ctx context.Context, arg ListSnapshotReferencesParams) ([]AppSnapshotReference, error) {
+	rows, err := q.db.Query(ctx, listSnapshotReferences, arg.SnapshotID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AppSnapshotReference{}
+	for rows.Next() {
+		var i AppSnapshotReference
+		if err := rows.Scan(
+			&i.ID,
+			&i.SnapshotID,
+			&i.Kind,
+			&i.RefID,
+			&i.Label,
+			&i.Hash,
+			&i.Unverified,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setDeleteReason = `-- name: SetDeleteReason :exec

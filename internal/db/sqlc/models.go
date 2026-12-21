@@ -64,7 +64,7 @@ type AppFinding struct {
 	CheckCode  *string     `json:"check_code"`
 	NoteID     *string     `json:"note_id"`
 	Subject    string      `json:"subject"`
-	Rating     string      `json:"rating"`
+	Rating     *string     `json:"rating"`
 	SubType    *string     `json:"sub_type"`
 	Basis      *string     `json:"basis"`
 	Reason     string      `json:"reason"`

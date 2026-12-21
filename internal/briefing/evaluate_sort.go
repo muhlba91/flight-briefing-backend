@@ -1,0 +1,283 @@
+package briefing
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// SortFindings sorts findings in place according to display priority:
+// red, amber(exceeds_red), purple(judgement, exceeds_red), unknown,
+// amber, purple(judgement), purple(incomplete), green, then note.
+// Equal-priority findings preserve their original flight and check order.
+// findings: The slice of findings to sort in place.
+func SortFindings(findings []Finding) {
+	slices.SortStableFunc(findings, func(a, b Finding) int {
+		pa := findingSortPriority(a)
+		pb := findingSortPriority(b)
+		if pa < pb {
+			return -1
+		}
+		if pa > pb {
+			return 1
+		}
+		return 0
+	})
+}
+
+// AggregateDirection computes the overall automated direction across check findings.
+// Notes (kind = "note" or nil rating) are excluded. Fails closed to purple incomplete when no checks exist.
+// findings: The evaluated findings across all aerodromes of the snapshot.
+func AggregateDirection(findings []Finding) Direction {
+	bestRank := -1
+	var (
+		bestRating  string
+		bestSubType *string
+		hasCheck    bool
+	)
+
+	for _, f := range findings {
+		if f.Kind != KindCheck || f.Rating == nil {
+			continue
+		}
+		hasCheck = true
+		rank, rating, sub := directionRank(*f.Rating, f.SubType, f.ExceedsRed)
+		if rank > bestRank {
+			bestRank = rank
+			bestRating = rating
+			bestSubType = sub
+		}
+	}
+	if !hasCheck {
+		sub := SubTypeIncomplete
+		return Direction{
+			Rating:  RatingPurple,
+			SubType: &sub,
+		}
+	}
+	return Direction{
+		Rating:  bestRating,
+		SubType: bestSubType,
+	}
+}
+
+// ComputeChangeSinceMark compares a marked briefing snapshot against the latest snapshot
+// and returns deterministic human-readable change items for direction, checks, and flight parameters.
+// marked: The previously marked briefing snapshot.
+// latest: The latest briefing snapshot for the same flight.
+func ComputeChangeSinceMark(marked, latest SnapshotDetail) []SnapshotChangeItem {
+	changes := make([]SnapshotChangeItem, 0)
+
+	if !directionsEqual(marked.AutoDirection, latest.AutoDirection) {
+		changes = append(changes, SnapshotChangeItem{
+			Subject: "flight",
+			Label:   "Overall direction",
+			From:    formatDirectionLabel(marked.AutoDirection),
+			To:      formatDirectionLabel(latest.AutoDirection),
+		})
+	}
+
+	changes = append(changes, diffFindingsSinceMark(marked.Findings, latest.Findings)...)
+	changes = append(changes, diffFlightParamsSinceMark(marked.FlightParams, latest.FlightParams)...)
+	return changes
+}
+
+func findingSortPriority(f Finding) int {
+	if f.Kind == KindNote || f.Rating == nil {
+		return sortPriorityNote
+	}
+	switch *f.Rating {
+	case RatingRed:
+		return sortPriorityRed
+	case RatingAmber:
+		if f.ExceedsRed {
+			return sortPriorityAmberRed
+		}
+		return sortPriorityAmber
+	case RatingPurple:
+		if f.SubType != nil && *f.SubType == SubTypeJudgement {
+			if f.ExceedsRed {
+				return sortPriorityJudgeRed
+			}
+			return sortPriorityJudge
+		}
+		return sortPriorityIncomplete
+	case RatingUnknown:
+		return sortPriorityUnknown
+	case RatingGreen:
+		return sortPriorityGreen
+	default:
+		return sortPriorityNote
+	}
+}
+
+func directionRank(rating string, subType *string, exceedsRed bool) (int, string, *string) {
+	switch rating {
+	case RatingRed:
+		return dirRankRed, RatingRed, nil
+	case RatingUnknown:
+		return dirRankUnknown, RatingUnknown, nil
+	case RatingAmber:
+		if exceedsRed {
+			return dirRankAmberRed, RatingAmber, nil
+		}
+		return dirRankAmber, RatingAmber, nil
+	case RatingPurple:
+		if subType != nil && *subType == SubTypeJudgement {
+			s := SubTypeJudgement
+			if exceedsRed {
+				return dirRankJudgementRed, RatingPurple, &s
+			}
+			return dirRankJudgement, RatingPurple, &s
+		}
+		s := SubTypeIncomplete
+		return dirRankIncomplete, RatingPurple, &s
+	case RatingGreen:
+		return dirRankGreen, RatingGreen, nil
+	default:
+		s := SubTypeIncomplete
+		return dirRankIncomplete, RatingPurple, &s
+	}
+}
+
+func directionsEqual(a, b Direction) bool {
+	if a.Rating != b.Rating {
+		return false
+	}
+	if a.SubType == nil && b.SubType == nil {
+		return true
+	}
+	if a.SubType == nil || b.SubType == nil {
+		return false
+	}
+	return *a.SubType == *b.SubType
+}
+
+func formatDirectionLabel(d Direction) string {
+	base := strings.ToUpper(d.Rating)
+	if d.SubType != nil && *d.SubType != "" {
+		return fmt.Sprintf("%s (%s)", base, *d.SubType)
+	}
+	return base
+}
+
+func formatFindingLabel(f Finding) string {
+	if f.Rating == nil {
+		return "NOTE"
+	}
+	base := strings.ToUpper(*f.Rating)
+	if f.SubType != nil && *f.SubType != "" {
+		base = fmt.Sprintf("%s (%s)", base, *f.SubType)
+	}
+	if f.ExceedsRed {
+		base += " [exceeds RED]"
+	}
+	return base
+}
+
+type findingKey struct {
+	subject   string
+	checkCode string
+}
+
+func diffFindingsSinceMark(marked, latest []Finding) []SnapshotChangeItem {
+	markedMap := make(map[findingKey]Finding, len(marked))
+	for _, f := range marked {
+		if f.Kind != KindCheck || f.CheckCode == nil {
+			continue
+		}
+		markedMap[findingKey{subject: f.Subject, checkCode: *f.CheckCode}] = f
+	}
+
+	seen := make(map[findingKey]struct{}, len(latest))
+	changes := make([]SnapshotChangeItem, 0)
+	for _, cur := range latest {
+		if cur.Kind != KindCheck || cur.CheckCode == nil {
+			continue
+		}
+		k := findingKey{subject: cur.Subject, checkCode: *cur.CheckCode}
+		seen[k] = struct{}{}
+		prev, ok := markedMap[k]
+		if !ok {
+			code := *cur.CheckCode
+			changes = append(changes, SnapshotChangeItem{
+				Subject:   cur.Subject,
+				CheckCode: &code,
+				Label:     fmt.Sprintf("%s %s", cur.Subject, strings.ReplaceAll(code, "_", " ")),
+				From:      "not checked",
+				To:        formatFindingLabel(cur),
+			})
+			continue
+		}
+		prevLbl := formatFindingLabel(prev)
+		curLbl := formatFindingLabel(cur)
+		if prevLbl != curLbl {
+			code := *cur.CheckCode
+			changes = append(changes, SnapshotChangeItem{
+				Subject:   cur.Subject,
+				CheckCode: &code,
+				Label:     fmt.Sprintf("%s %s", cur.Subject, strings.ReplaceAll(code, "_", " ")),
+				From:      prevLbl,
+				To:        curLbl,
+			})
+		}
+	}
+
+	for _, prev := range marked {
+		if prev.Kind != KindCheck || prev.CheckCode == nil {
+			continue
+		}
+		k := findingKey{subject: prev.Subject, checkCode: *prev.CheckCode}
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		code := *prev.CheckCode
+		changes = append(changes, SnapshotChangeItem{
+			Subject:   prev.Subject,
+			CheckCode: &code,
+			Label:     fmt.Sprintf("%s %s", prev.Subject, strings.ReplaceAll(code, "_", " ")),
+			From:      formatFindingLabel(prev),
+			To:        "not checked",
+		})
+	}
+	return changes
+}
+
+func diffFlightParamsSinceMark(marked, latest map[string]any) []SnapshotChangeItem {
+	type paramSpec struct {
+		key   string
+		label string
+	}
+	specs := []paramSpec{
+		{key: fieldETDUTC, label: "ETD"},
+		{key: fieldETDBeforeMin, label: "Window before ETD (min)"},
+		{key: fieldETDAfterMin, label: "Window after ETD (min)"},
+		{key: "registration", label: "Aircraft"},
+	}
+
+	changes := make([]SnapshotChangeItem, 0)
+	for _, spec := range specs {
+		oldVal := stringifyParam(marked[spec.key])
+		newVal := stringifyParam(latest[spec.key])
+		if oldVal != newVal {
+			changes = append(changes, SnapshotChangeItem{
+				Subject: "flight",
+				Label:   spec.label,
+				From:    oldVal,
+				To:      newVal,
+			})
+		}
+	}
+	return changes
+}
+
+func stringifyParam(v any) string {
+	if v == nil {
+		return "none"
+	}
+	s := strings.TrimSpace(fmt.Sprint(v))
+	if s == "" {
+		return "none"
+	}
+	return s
+}

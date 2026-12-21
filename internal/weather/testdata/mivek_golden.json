@@ -1,0 +1,1696 @@
+{
+  "mivek_version": "1.13.1",
+  "anchor_utc": "2026-12-26T09:15:00Z",
+  "metars": [
+    {
+      "id": "metar_normal_cavok",
+      "raw": "METAR ZZAA 260900Z 27008KT CAVOK 10/05 Q1018 NOSIG",
+      "error": null,
+      "station": "ZZAA",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": true,
+      "cavok": true,
+      "wind": {
+        "degrees": 270,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 10,
+      "dewpoint_c": 5,
+      "altimeter_hpa": 1018,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_vrb_nsc_negative_temp",
+      "raw": "METAR ZZAB 260900Z VRB03KT 9999 NSC M02/M05 Q1024",
+      "error": null,
+      "station": "ZZAB",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": null,
+        "is_vrb": true,
+        "speed": 3,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "NSC",
+          "height_ft": null,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": -2,
+      "dewpoint_c": -5,
+      "altimeter_hpa": 1024,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_var_wind_gust_cb_rvr_dirvis",
+      "raw": "METAR ZZAC 260900Z 27012G22KT 240V300 4000 1800NE R26/1100U +TSRA FEW025CB BKN040 12/09 Q1009",
+      "error": null,
+      "station": "ZZAC",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 270,
+        "is_vrb": false,
+        "speed": 12,
+        "gust": 22,
+        "min_variation": 240,
+        "max_variation": 300,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": "4000",
+        "min_distance": 1800,
+        "min_direction": "NE"
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 2500,
+          "type": "CB"
+        },
+        {
+          "cover": "BKN",
+          "height_ft": 4000,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 1,
+      "weather": [
+        {
+          "intensity": "+",
+          "descriptor": "TS",
+          "phenomena": [
+            "RA"
+          ]
+        }
+      ],
+      "wind_shear": null,
+      "temp_c": 12,
+      "dewpoint_c": 9,
+      "altimeter_hpa": 1009,
+      "rvr_count": 1,
+      "trends": []
+    },
+    {
+      "id": "metar_calm_tcu_inHg",
+      "raw": "SPECI ZZAD 260900Z 00000KT 6000 BR SCT030TCU 08/07 A3012",
+      "error": null,
+      "station": "ZZAD",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 0,
+        "is_vrb": false,
+        "speed": 0,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": "6000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "SCT",
+          "height_ft": 3000,
+          "type": "TCU"
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 1,
+      "weather": [
+        {
+          "intensity": "",
+          "descriptor": "",
+          "phenomena": [
+            "BR"
+          ]
+        }
+      ],
+      "wind_shear": null,
+      "temp_c": 8,
+      "dewpoint_c": 7,
+      "altimeter_hpa": 1019,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_fzra_vv",
+      "raw": "METAR ZZAE 260900Z 09010KT 0600 -FZRA FG VV002 M01/M01 Q1011",
+      "error": null,
+      "station": "ZZAE",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 90,
+        "is_vrb": false,
+        "speed": 10,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": "600",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": 200,
+      "weather_count": 2,
+      "weather": [
+        {
+          "intensity": "-",
+          "descriptor": "FZ",
+          "phenomena": [
+            "RA"
+          ]
+        },
+        {
+          "intensity": "",
+          "descriptor": "",
+          "phenomena": [
+            "FG"
+          ]
+        }
+      ],
+      "wind_shear": null,
+      "temp_c": -1,
+      "dewpoint_c": -1,
+      "altimeter_hpa": 1011,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_auto_missing_groups",
+      "raw": "METAR ZZAF 260900Z AUTO ///// //// // BKN/// ///// Q////",
+      "error": null,
+      "station": "ZZAF",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": true,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": null,
+      "visibility": null,
+      "clouds": [
+        {
+          "cover": "BKN",
+          "height_ft": null,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": null,
+      "dewpoint_c": null,
+      "altimeter_hpa": null,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_nil",
+      "raw": "METAR ZZAG 260900Z NIL",
+      "error": null,
+      "station": "ZZAG",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": true,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": null,
+      "visibility": null,
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": null,
+      "dewpoint_c": null,
+      "altimeter_hpa": null,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_trend_tempo_fm_tl",
+      "raw": "METAR ZZAH 260900Z 26008KT 9999 FEW045 09/04 Q1016 TEMPO FM0930 TL1030 27035G45KT 1200 TSRA BKN015CB",
+      "error": null,
+      "station": "ZZAH",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 260,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 9,
+      "dewpoint_c": 4,
+      "altimeter_hpa": 1016,
+      "rvr_count": 0,
+      "trends": [
+        {
+          "kind": "TEMPO",
+          "times": [
+            "FM0930",
+            "TL1030"
+          ],
+          "wind": {
+            "degrees": 270,
+            "is_vrb": false,
+            "speed": 35,
+            "gust": 45,
+            "min_variation": null,
+            "max_variation": null,
+            "unit": "KT"
+          },
+          "visibility": {
+            "distance_raw": "1200",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "BKN",
+              "height_ft": 1500,
+              "type": "CB"
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "",
+              "descriptor": "TS",
+              "phenomena": [
+                "RA"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "metar_trend_becmg_at",
+      "raw": "METAR ZZAI 260900Z 26008KT 9999 FEW045 09/04 Q1016 BECMG AT1000 3000 BR OVC008",
+      "error": null,
+      "station": "ZZAI",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 260,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 9,
+      "dewpoint_c": 4,
+      "altimeter_hpa": 1016,
+      "rvr_count": 0,
+      "trends": [
+        {
+          "kind": "BECMG",
+          "times": [
+            "AT1000"
+          ],
+          "wind": null,
+          "visibility": {
+            "distance_raw": "3000",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "OVC",
+              "height_ft": 800,
+              "type": null
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "",
+              "descriptor": "",
+              "phenomena": [
+                "BR"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "metar_trend_becmg_fm_tl",
+      "raw": "METAR ZZAJ 260900Z 26008KT 9999 FEW045 09/04 Q1016 BECMG FM0930 TL1030 1500 BR BKN005",
+      "error": null,
+      "station": "ZZAJ",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 260,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 9,
+      "dewpoint_c": 4,
+      "altimeter_hpa": 1016,
+      "rvr_count": 0,
+      "trends": [
+        {
+          "kind": "BECMG",
+          "times": [
+            "FM0930",
+            "TL1030"
+          ],
+          "wind": null,
+          "visibility": {
+            "distance_raw": "1500",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "BKN",
+              "height_ft": 500,
+              "type": null
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "",
+              "descriptor": "",
+              "phenomena": [
+                "BR"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "metar_diff_cor_prefix",
+      "raw": "METAR COR ZZAK 260900Z 27010KT 9999 FEW040 10/05 Q1015",
+      "error": "ValueError: invalid literal for int() with base 10: 'ZZ'"
+    },
+    {
+      "id": "metar_diff_unknown_token",
+      "raw": "METAR ZZAL 260900Z 18008KT 9999 XYZZY FEW040 05/01 Q1024 RMK AO2",
+      "error": null,
+      "station": "ZZAL",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 180,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4000,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 5,
+      "dewpoint_c": 1,
+      "altimeter_hpa": 1024,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_diff_partial_wind_mild",
+      "raw": "METAR ZZAM 260900Z ///04KT 9999 FEW045 04/M02 Q1022",
+      "error": null,
+      "station": "ZZAM",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": null,
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 4,
+      "dewpoint_c": -2,
+      "altimeter_hpa": 1022,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_diff_partial_wind_gust",
+      "raw": "METAR ZZAN 260900Z ///35G48KT 9999 FEW045 04/M02 Q1022",
+      "error": null,
+      "station": "ZZAN",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": null,
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 4,
+      "dewpoint_c": -2,
+      "altimeter_hpa": 1022,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_diff_partial_speed_gust",
+      "raw": "METAR ZZAO 260900Z 240//G48KT 9999 FEW045 04/M02 Q1022",
+      "error": null,
+      "station": "ZZAO",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": null,
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 4,
+      "dewpoint_c": -2,
+      "altimeter_hpa": 1022,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_diff_partial_cloud_cb",
+      "raw": "METAR ZZAP 260900Z 31006KT 9999 ///025CB 04/M02 Q1022",
+      "error": null,
+      "station": "ZZAP",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 310,
+        "is_vrb": false,
+        "speed": 6,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 4,
+      "dewpoint_c": -2,
+      "altimeter_hpa": 1022,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_diff_repeated_var_wind",
+      "raw": "METAR ZZAQ 260900Z 31014KT 040V220 290V320 9999 FEW045 04/M02 Q1022",
+      "error": null,
+      "station": "ZZAQ",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 310,
+        "is_vrb": false,
+        "speed": 14,
+        "gust": null,
+        "min_variation": 290,
+        "max_variation": 320,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 4,
+      "dewpoint_c": -2,
+      "altimeter_hpa": 1022,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_diff_conflicting_wind",
+      "raw": "METAR ZZAR 260900Z 31006G24KT 31022KT 9999 FEW045 04/M02 Q1022",
+      "error": null,
+      "station": "ZZAR",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": false,
+      "wind": {
+        "degrees": 310,
+        "is_vrb": false,
+        "speed": 22,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "temp_c": 4,
+      "dewpoint_c": -2,
+      "altimeter_hpa": 1022,
+      "rvr_count": 0,
+      "trends": []
+    },
+    {
+      "id": "metar_diff_cavok_conflict",
+      "raw": "METAR ZZAS 260900Z 27008KT 0300 FG VV001 CAVOK 02/02 Q1015",
+      "error": null,
+      "station": "ZZAS",
+      "day": 26,
+      "hour": 9,
+      "minute": 0,
+      "auto": false,
+      "nil": false,
+      "corrected": false,
+      "nosig": false,
+      "cavok": true,
+      "wind": {
+        "degrees": 270,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": 100,
+      "weather_count": 1,
+      "weather": [
+        {
+          "intensity": "",
+          "descriptor": "",
+          "phenomena": [
+            "FG"
+          ]
+        }
+      ],
+      "wind_shear": null,
+      "temp_c": 2,
+      "dewpoint_c": 2,
+      "altimeter_hpa": 1015,
+      "rvr_count": 0,
+      "trends": []
+    }
+  ],
+  "tafs": [
+    {
+      "id": "taf_full_groups_amd_multiline",
+      "raw": "TAF AMD ZZAA 260800Z 2609/2709 27010KT 9999 FEW040 TX08/2614Z TNM01/2705Z\n  FM261200 28015G25KT 6000 -RA BKN020\n  BECMG 2615/2617 2000 BR OVC005\n  TEMPO 2618/2622 0400 FG VV001\n  PROB30\n    TEMPO 2700/2704 TSRA BKN025CB\n  PROB40 2704/2708 3000 -DZ=",
+      "error": null,
+      "station": "ZZAA",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": true,
+      "corrected": false,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 27,
+        "end_hour": 9
+      },
+      "cavok": false,
+      "wind": {
+        "degrees": 270,
+        "is_vrb": false,
+        "speed": 10,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4000,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "max_temperature": {
+        "temp_c": 8,
+        "day": 26,
+        "hour": 14
+      },
+      "min_temperature": {
+        "temp_c": -1,
+        "day": 27,
+        "hour": 5
+      },
+      "trends": [
+        {
+          "kind": "FM",
+          "probability": null,
+          "validity": {
+            "start_day": 26,
+            "start_hour": 12,
+            "start_minute": 0,
+            "end_day": null,
+            "end_hour": null
+          },
+          "wind": {
+            "degrees": 280,
+            "is_vrb": false,
+            "speed": 15,
+            "gust": 25,
+            "min_variation": null,
+            "max_variation": null,
+            "unit": "KT"
+          },
+          "visibility": {
+            "distance_raw": "6000",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "BKN",
+              "height_ft": 2000,
+              "type": null
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "-",
+              "descriptor": "",
+              "phenomena": [
+                "RA"
+              ]
+            }
+          ],
+          "wind_shear": null
+        },
+        {
+          "kind": "BECMG",
+          "probability": null,
+          "validity": {
+            "start_day": 26,
+            "start_hour": 15,
+            "start_minute": null,
+            "end_day": 26,
+            "end_hour": 17
+          },
+          "wind": null,
+          "visibility": {
+            "distance_raw": "2000",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "OVC",
+              "height_ft": 500,
+              "type": null
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "",
+              "descriptor": "",
+              "phenomena": [
+                "BR"
+              ]
+            }
+          ],
+          "wind_shear": null
+        },
+        {
+          "kind": "TEMPO",
+          "probability": null,
+          "validity": {
+            "start_day": 26,
+            "start_hour": 18,
+            "start_minute": null,
+            "end_day": 26,
+            "end_hour": 22
+          },
+          "wind": null,
+          "visibility": {
+            "distance_raw": "400",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [],
+          "vertical_visibility_ft": 100,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "",
+              "descriptor": "",
+              "phenomena": [
+                "FG"
+              ]
+            }
+          ],
+          "wind_shear": null
+        },
+        {
+          "kind": "PROB30 TEMPO",
+          "probability": 30,
+          "validity": {
+            "start_day": 27,
+            "start_hour": 0,
+            "start_minute": null,
+            "end_day": 27,
+            "end_hour": 4
+          },
+          "wind": null,
+          "visibility": null,
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "BKN",
+              "height_ft": 2500,
+              "type": "CB"
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "",
+              "descriptor": "TS",
+              "phenomena": [
+                "RA"
+              ]
+            }
+          ],
+          "wind_shear": null
+        },
+        {
+          "kind": "PROB40",
+          "probability": 40,
+          "validity": {
+            "start_day": 27,
+            "start_hour": 4,
+            "start_minute": null,
+            "end_day": 27,
+            "end_hour": 8
+          },
+          "wind": null,
+          "visibility": {
+            "distance_raw": "3000",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "-",
+              "descriptor": "",
+              "phenomena": [
+                "DZ"
+              ]
+            }
+          ],
+          "wind_shear": null
+        }
+      ]
+    },
+    {
+      "id": "taf_cor_cavok_ws",
+      "raw": "TAF COR ZZAB 260800Z 2609/2618 24012KT CAVOK WS020/27045KT",
+      "error": null,
+      "station": "ZZAB",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": true,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 18
+      },
+      "cavok": true,
+      "wind": {
+        "degrees": 240,
+        "is_vrb": false,
+        "speed": 12,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": {
+        "height_ft": 2000,
+        "degrees": 270,
+        "speed": 45,
+        "unit": "KT"
+      },
+      "max_temperature": null,
+      "min_temperature": null,
+      "trends": []
+    },
+    {
+      "id": "taf_cnl",
+      "raw": "TAF ZZAC 260800Z 2609/2618 CNL",
+      "error": null,
+      "station": "ZZAC",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": false,
+      "canceled": true,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 18
+      },
+      "cavok": false,
+      "wind": null,
+      "visibility": null,
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "max_temperature": null,
+      "min_temperature": null,
+      "trends": []
+    },
+    {
+      "id": "taf_hour24_rollover",
+      "raw": "TAF ZZAD 260800Z 2609/2624 18008KT 9999 SCT035 TEMPO 2618/2624 4000 -RA BKN012",
+      "error": null,
+      "station": "ZZAD",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": false,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 24
+      },
+      "cavok": false,
+      "wind": {
+        "degrees": 180,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "SCT",
+          "height_ft": 3500,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "max_temperature": null,
+      "min_temperature": null,
+      "trends": [
+        {
+          "kind": "TEMPO",
+          "probability": null,
+          "validity": {
+            "start_day": 26,
+            "start_hour": 18,
+            "start_minute": null,
+            "end_day": 26,
+            "end_hour": 24
+          },
+          "wind": null,
+          "visibility": {
+            "distance_raw": "4000",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "BKN",
+              "height_ft": 1200,
+              "type": null
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "-",
+              "descriptor": "",
+              "phenomena": [
+                "RA"
+              ]
+            }
+          ],
+          "wind_shear": null
+        }
+      ]
+    },
+    {
+      "id": "taf_diff_nil",
+      "raw": "TAF ZZAE 260800Z 2609/2618 NIL",
+      "error": null,
+      "station": "ZZAE",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": false,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 18
+      },
+      "cavok": false,
+      "wind": null,
+      "visibility": null,
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "max_temperature": null,
+      "min_temperature": null,
+      "trends": []
+    },
+    {
+      "id": "taf_diff_nil_no_validity",
+      "raw": "TAF ZZAJ 260800Z NIL",
+      "error": "ValueError: invalid literal for int() with base 10: 'NI'"
+    },
+    {
+      "id": "taf_diff_corrupt_temp0",
+      "raw": "TAF ZZAF 260800Z 2609/2618 18008KT 9999 FEW040 TEMP0 2612/2615 3000 BR",
+      "error": null,
+      "station": "ZZAF",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": false,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 18
+      },
+      "cavok": false,
+      "wind": {
+        "degrees": 180,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": "3000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [
+        {
+          "cover": "FEW",
+          "height_ft": 4000,
+          "type": null
+        }
+      ],
+      "vertical_visibility_ft": null,
+      "weather_count": 1,
+      "weather": [
+        {
+          "intensity": "",
+          "descriptor": "",
+          "phenomena": [
+            "BR"
+          ]
+        }
+      ],
+      "wind_shear": null,
+      "max_temperature": null,
+      "min_temperature": null,
+      "trends": []
+    },
+    {
+      "id": "taf_diff_out_of_validity_fm",
+      "raw": "TAF ZZAG 260800Z 2609/2618 26008KT CAVOK FM260830 27040KT 0500 +TSRA OVC003CB",
+      "error": null,
+      "station": "ZZAG",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": false,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 18
+      },
+      "cavok": true,
+      "wind": {
+        "degrees": 260,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "max_temperature": null,
+      "min_temperature": null,
+      "trends": [
+        {
+          "kind": "FM",
+          "probability": null,
+          "validity": {
+            "start_day": 26,
+            "start_hour": 8,
+            "start_minute": 30,
+            "end_day": null,
+            "end_hour": null
+          },
+          "wind": {
+            "degrees": 270,
+            "is_vrb": false,
+            "speed": 40,
+            "gust": null,
+            "min_variation": null,
+            "max_variation": null,
+            "unit": "KT"
+          },
+          "visibility": {
+            "distance_raw": "500",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "OVC",
+              "height_ft": 300,
+              "type": "CB"
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "+",
+              "descriptor": "TS",
+              "phenomena": [
+                "RA"
+              ]
+            }
+          ],
+          "wind_shear": null
+        }
+      ]
+    },
+    {
+      "id": "taf_diff_out_of_validity_becmg",
+      "raw": "TAF ZZAH 260800Z 2609/2618 26008KT CAVOK BECMG 2616/2620 27040KT 0500 +TSRA OVC003CB",
+      "error": null,
+      "station": "ZZAH",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": false,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 18
+      },
+      "cavok": true,
+      "wind": {
+        "degrees": 260,
+        "is_vrb": false,
+        "speed": 8,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "max_temperature": null,
+      "min_temperature": null,
+      "trends": [
+        {
+          "kind": "BECMG",
+          "probability": null,
+          "validity": {
+            "start_day": 26,
+            "start_hour": 16,
+            "start_minute": null,
+            "end_day": 26,
+            "end_hour": 20
+          },
+          "wind": {
+            "degrees": 270,
+            "is_vrb": false,
+            "speed": 40,
+            "gust": null,
+            "min_variation": null,
+            "max_variation": null,
+            "unit": "KT"
+          },
+          "visibility": {
+            "distance_raw": "500",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "OVC",
+              "height_ft": 300,
+              "type": "CB"
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 1,
+          "weather": [
+            {
+              "intensity": "+",
+              "descriptor": "TS",
+              "phenomena": [
+                "RA"
+              ]
+            }
+          ],
+          "wind_shear": null
+        }
+      ]
+    },
+    {
+      "id": "taf_diff_tempo_partial_wind",
+      "raw": "TAF ZZAI 260800Z 2609/2618 26006KT CAVOK TEMPO 2609/2612 ///04KT",
+      "error": null,
+      "station": "ZZAI",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": false,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 18
+      },
+      "cavok": true,
+      "wind": {
+        "degrees": 260,
+        "is_vrb": false,
+        "speed": 6,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "max_temperature": null,
+      "min_temperature": null,
+      "trends": [
+        {
+          "kind": "TEMPO",
+          "probability": null,
+          "validity": {
+            "start_day": 26,
+            "start_hour": 9,
+            "start_minute": null,
+            "end_day": 26,
+            "end_hour": 12
+          },
+          "wind": null,
+          "visibility": null,
+          "cavok": false,
+          "clouds": [],
+          "vertical_visibility_ft": null,
+          "weather_count": 0,
+          "weather": [],
+          "wind_shear": null
+        }
+      ]
+    },
+    {
+      "id": "taf_trend_ws_and_neg_tx",
+      "raw": "TAF ZZAK 260800Z 2609/2618 24012KT CAVOK TXM02/2614Z TN01/2617Z FM261200 26015KT 9999 FEW040 WS015/29040KT",
+      "error": null,
+      "station": "ZZAK",
+      "day": 26,
+      "hour": 8,
+      "minute": 0,
+      "amendment": false,
+      "corrected": false,
+      "canceled": false,
+      "validity": {
+        "start_day": 26,
+        "start_hour": 9,
+        "start_minute": null,
+        "end_day": 26,
+        "end_hour": 18
+      },
+      "cavok": true,
+      "wind": {
+        "degrees": 240,
+        "is_vrb": false,
+        "speed": 12,
+        "gust": null,
+        "min_variation": null,
+        "max_variation": null,
+        "unit": "KT"
+      },
+      "visibility": {
+        "distance_raw": ">10000",
+        "min_distance": null,
+        "min_direction": null
+      },
+      "clouds": [],
+      "vertical_visibility_ft": null,
+      "weather_count": 0,
+      "weather": [],
+      "wind_shear": null,
+      "max_temperature": {
+        "temp_c": -2,
+        "day": 26,
+        "hour": 14
+      },
+      "min_temperature": {
+        "temp_c": 1,
+        "day": 26,
+        "hour": 17
+      },
+      "trends": [
+        {
+          "kind": "FM",
+          "probability": null,
+          "validity": {
+            "start_day": 26,
+            "start_hour": 12,
+            "start_minute": 0,
+            "end_day": null,
+            "end_hour": null
+          },
+          "wind": {
+            "degrees": 260,
+            "is_vrb": false,
+            "speed": 15,
+            "gust": null,
+            "min_variation": null,
+            "max_variation": null,
+            "unit": "KT"
+          },
+          "visibility": {
+            "distance_raw": ">10000",
+            "min_distance": null,
+            "min_direction": null
+          },
+          "cavok": false,
+          "clouds": [
+            {
+              "cover": "FEW",
+              "height_ft": 4000,
+              "type": null
+            }
+          ],
+          "vertical_visibility_ft": null,
+          "weather_count": 0,
+          "weather": [],
+          "wind_shear": {
+            "height_ft": 1500,
+            "degrees": 290,
+            "speed": 40,
+            "unit": "KT"
+          }
+        }
+      ]
+    }
+  ]
+}

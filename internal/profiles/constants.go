@@ -23,20 +23,8 @@ const (
 	// KindRegistration identifies an aircraft registration document.
 	KindRegistration = "registration"
 
-	// MinCeilingAALGreenFt is the fixed legal/safety RED ceiling boundary in feet AAL.
-	MinCeilingAALGreenFt = 1500
-	// MinVisibilityGreenKm is the fixed SERA.5001 RED visibility boundary in kilometers.
-	MinVisibilityGreenKm = 5.0
-	// MaxTailwindGreenKt is the fixed safety RED tailwind boundary in knots.
-	MaxTailwindGreenKt = 10
-	// MaxSurfaceWindGreenKt is the fixed safety RED surface wind boundary in knots.
-	MaxSurfaceWindGreenKt = 25
-	// MaxGustSpreadGreenKt is the fixed safety RED gust spread boundary in knots.
-	MaxGustSpreadGreenKt = 15
-	// MaxHeadwindEnrouteGreenKt is the fixed safety RED enroute headwind boundary in knots.
+	// MaxHeadwindEnrouteGreenKt is the fixed safety RED enroute headwind boundary in knots (Phase 2b).
 	MaxHeadwindEnrouteGreenKt = 25
-	// AircraftCrosswindRedMarginKt is the margin subtracted from max demonstrated crosswind to obtain RED.
-	AircraftCrosswindRedMarginKt = 3.0
 
 	// MinContingencyPct is the raise-only floor for contingency fuel percentage.
 	MinContingencyPct = 5.0
@@ -66,16 +54,10 @@ const (
 	// OldWeighingYears is the age in years beyond which a weighing report triggers a plausibility warning.
 	OldWeighingYears = 10
 
-	defaultCeilingAALGreenMinFt       = 2500
-	defaultVisibilityGreenMinKm       = 8.0
-	defaultCrosswindGreenMaxKt        = 10
-	defaultTailwindGreenMaxKt         = 5
-	defaultSurfaceWindGreenMaxKt      = 15
-	defaultGustSpreadGreenMaxKt       = 10
-	defaultTempDewpointSpreadGreenMin = 3.0
-	defaultHeadwindEnrouteGreenMaxKt  = 15
-	defaultCloudClearanceMarginFt     = 500
-	defaultExtraMarginMin             = 0
+	defaultHeadwindEnrouteGreenMaxKt = 15
+	defaultCloudClearanceMarginFt    = 500
+	defaultExtraMarginMin            = 0
+	metersPerKilometer               = 1000.0
 
 	icaoLength      = 4
 	minICAOTDLength = 2

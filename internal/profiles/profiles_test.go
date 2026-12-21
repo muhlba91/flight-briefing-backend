@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 )
 
 func floatPtr(v float64) *float64 { return &v }
@@ -92,6 +93,47 @@ func TestValidatePersonalMinima(t *testing.T) {
 		require.Len(t, msgs, 1)
 		assert.Equal(t, profiles.SeverityWarning, msgs[0].Severity)
 		assert.Equal(t, "personal_exceeds_aircraft_red", msgs[0].Code)
+	})
+
+	t.Run("defaults and RED bounds follow injected rules", func(t *testing.T) {
+		t.Parallel()
+
+		custom := rules.MustLoad()
+		custom.PersonalDefaults.CeilingGreenMinFt = 3000
+		custom.PersonalDefaults.VisibilityGreenMinKm = 10.0
+		custom.PersonalDefaults.CrosswindGreenMaxKt = 8.0
+		custom.PersonalDefaults.TailwindGreenMaxKt = 4.0
+		custom.PersonalDefaults.SurfaceWindGreenMaxKt = 12.0
+		custom.PersonalDefaults.GustSpreadGreenMaxKt = 7.0
+		custom.PersonalDefaults.DewpointSpreadGreenMinC = 4.0
+		custom.Fixed.CeilingLegalRedFt = 2000
+		custom.Fixed.VisibilityLegalRedM = 6000
+		custom.Fixed.TailwindSafetyRedKt = 8.0
+		custom.Fixed.SurfaceWindSafetyRedKt = 20.0
+		custom.Fixed.GustSpreadSafetyRedKt = 12.0
+		custom.Fixed.AircraftCrosswindRedMarginKt = 5.0
+
+		seeded := profiles.DefaultPersonalMinimaFromRules(custom)
+		assert.Equal(t, 3000, seeded.PersonalMinima.CeilingAALGreenMinFt)
+		assert.InDelta(t, 10.0, seeded.PersonalMinima.VisibilityGreenMinKm, 1e-9)
+		assert.Equal(t, 8, seeded.PersonalMinima.CrosswindGreenMaxKt)
+		assert.Equal(t, 4, seeded.PersonalMinima.TailwindGreenMaxKt)
+		assert.Equal(t, 12, seeded.PersonalMinima.SurfaceWindGreenMaxKt)
+		assert.Equal(t, 7, seeded.PersonalMinima.GustSpreadGreenMaxKt)
+		assert.InDelta(t, 4.0, seeded.PersonalMinima.TempDewpointSpreadGreenMinC, 1e-9)
+
+		// valid under default limits.yaml, but breaches custom stricter RED bounds and custom crosswind margin
+		data := profiles.DefaultPersonalMinima()
+		data.PersonalMinima.CeilingAALGreenMinFt = 1800
+		data.PersonalMinima.VisibilityGreenMinKm = 5.5
+		data.PersonalMinima.TailwindGreenMaxKt = 9
+		data.PersonalMinima.SurfaceWindGreenMaxKt = 22
+		data.PersonalMinima.GustSpreadGreenMaxKt = 13
+		data.PersonalMinima.CrosswindGreenMaxKt = 12 // 17 - 5 == 12 triggers custom aircraft warning
+
+		msgs := profiles.ValidatePersonalMinimaWithRules(data, []float64{17}, custom)
+		assert.True(t, profiles.HasErrors(msgs))
+		assert.Len(t, msgs, 6)
 	})
 }
 
@@ -1008,4 +1050,95 @@ func FuzzParseImport(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestParseImportDocument_RejectsYAMLEscapedNUL(t *testing.T) {
+	t.Parallel()
+
+	for _, esc := range []string{`"\x00"`, `"\0"`} {
+		doc := "format_version: 1\nkind: pilot\nhome_base: " + esc + "\nnight_vfr_privilege: true\n"
+		parsed, msgs := profiles.ParseImportDocument(profiles.KindPilot, doc)
+		assert.Nil(t, parsed)
+		require.NotEmpty(t, msgs)
+		assert.Equal(t, "invalid_nul_byte", msgs[0].Code)
+	}
+}
+
+func TestParseImportDocument_RejectsYAMLBinaryTag(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		kind string
+		doc  string
+	}{
+		{
+			name: "pilot !!binary NUL byte",
+			kind: profiles.KindPilot,
+			doc:  "format_version: 1\nkind: pilot\nhome_base: !!binary \"AA==\"\nnight_vfr_privilege: true\n",
+		},
+		{
+			name: "pilot !!binary invalid UTF-8",
+			kind: profiles.KindPilot,
+			doc:  "format_version: 1\nkind: pilot\nhome_base: !!binary \"/w==\"\nnight_vfr_privilege: true\n",
+		},
+		{
+			name: "pilot full URI binary tag NUL byte",
+			kind: profiles.KindPilot,
+			doc:  "format_version: 1\nkind: pilot\nhome_base: !<tag:yaml.org,2002:binary> \"AA==\"\nnight_vfr_privilege: true\n",
+		},
+		{
+			name: "aircraft_type !!binary NUL byte in identity name",
+			kind: profiles.KindAircraftType,
+			doc: strings.Join([]string{
+				"format_version: 1\nkind: aircraft_type\nidentity:\n  code: TST-180\n  name: !!binary \"AA==\"\n",
+				"limitations:\n  max_demonstrated_crosswind_kt: 15\n  mtow_kg: 1150\n",
+				"fuel:\n  total_l: 180\n  unusable_l: 8\n  usable_l: 172\n",
+				"cruise_default:\n  tas_kt: 114\n  fuel_flow_l_h: 34\n",
+			}, ""),
+		},
+		{
+			name: "aircraft_type !!binary invalid UTF-8 in sources",
+			kind: profiles.KindAircraftType,
+			doc: strings.Join([]string{
+				"format_version: 1\nkind: aircraft_type\nidentity:\n  code: TST-180\n  name: Test\n",
+				"limitations:\n  max_demonstrated_crosswind_kt: 15\n  mtow_kg: 1150\n",
+				"fuel:\n  total_l: 180\n  unusable_l: 8\n  usable_l: 172\n",
+				"cruise_default:\n  tas_kt: 114\n  fuel_flow_l_h: 34\n",
+				"sources:\n  note: !!binary \"/w==\"\n",
+			}, ""),
+		},
+		{
+			name: "registration !!binary NUL byte in operator",
+			kind: profiles.KindRegistration,
+			doc: strings.Join([]string{
+				"format_version: 1\nkind: registration\nregistration: OE-TST\n",
+				"type_code: TST-180\noperator: !!binary \"AA==\"\n",
+				"weight_and_balance:\n  empty_mass_kg: 725\n  empty_arm_m: 2.2\n",
+			}, ""),
+		},
+		{
+			name: "minima !!binary invalid UTF-8 in status",
+			kind: profiles.KindMinima,
+			doc: strings.Join([]string{
+				"format_version: 1\nkind: minima\nstatus: !!binary \"/w==\"\n",
+				"personal_minima:\n  ceiling_aal_green_min_ft: 2500\n  visibility_green_min_km: 8\n",
+				"  crosswind_green_max_kt: 10\n  tailwind_green_max_kt: 5\n  surface_wind_green_max_kt: 15\n",
+				"  gust_spread_green_max_kt: 10\n  temp_dewpoint_spread_green_min_c: 3\n",
+				"fuel_margins:\n  contingency_pct: 5\n  extra_margin_min: 0\n  final_reserve_min: 30\n",
+			}, ""),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			parsed, msgs := profiles.ParseImportDocument(tc.kind, tc.doc)
+			assert.Nil(t, parsed)
+			require.NotEmpty(t, msgs)
+			assert.True(t, profiles.HasErrors(msgs))
+			assert.Equal(t, "yaml_binary_forbidden", msgs[0].Code)
+		})
+	}
 }

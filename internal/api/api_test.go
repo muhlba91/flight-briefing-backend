@@ -708,11 +708,12 @@ display:
 		require.NotEmpty(t, badImp422.Messages, tc.name)
 		assert.Equal(t, tc.code, badImp422.Messages[0].Code, tc.name)
 
+		require.NotNil(t, badImp422.ImportId, tc.name)
 		var persistedResult string
 		scanErr := appPool.QueryRow(
 			ctx,
 			`SELECT result FROM app.import WHERE id = $1`,
-			badImp422.ImportId,
+			*badImp422.ImportId,
 		).Scan(&persistedResult)
 		require.NoError(t, scanErr)
 		assert.Equal(t, "rejected", persistedResult, tc.name)
@@ -1578,8 +1579,9 @@ cruise_default:
 	assert.Equal(t, api.Confirmed, *sameTypeImportOK.Revision.Status)
 	assert.NotNil(t, sameTypeImportOK.Revision.ConfirmedAt)
 
+	require.NotNil(t, sameTypeImportOK.ImportId)
 	var importResult string
-	err = appPool.QueryRow(ctx, `SELECT result FROM app.import WHERE id = $1`, sameTypeImportOK.ImportId).
+	err = appPool.QueryRow(ctx, `SELECT result FROM app.import WHERE id = $1`, *sameTypeImportOK.ImportId).
 		Scan(&importResult)
 	require.NoError(t, err)
 	assert.Equal(t, "ok", importResult)

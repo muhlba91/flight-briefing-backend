@@ -74,7 +74,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), version)
+	assert.Equal(t, int64(2), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -177,7 +177,7 @@ aerodromes:
 			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n"
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
-			"lat: 46.5, lon: 10.5, elevation_ft: 800, mag_var_deg: 4.0}\n"
+			"lat: 46.5, lon: 10.5, elevation_ft: 800, mag_var_deg: 4.0, own_metar: true, own_taf: false}\n"
 		validRunway = "runways:\n" +
 			"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
 			"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
@@ -194,7 +194,7 @@ aerodromes:
 		zeroDoc := validHeader +
 			"aerodromes:\n" +
 			"  - {icao: LZZ1, name: Zero Field, country: ZZ, ad_category: SRY, " +
-			"lat: 0, lon: 0, elevation_ft: 0, mag_var_deg: 4.0}\n" +
+			"lat: 0, lon: 0, elevation_ft: 0, mag_var_deg: 4.0, own_metar: false, own_taf: false}\n" +
 			validRunway +
 			"stations:\n" +
 			"  - {icao: LZZ1, name: Zero Station, country: ZZ, lat: 0, lon: 0, elevation_ft: 0, reports: [metar]}\n" +
@@ -235,6 +235,8 @@ aerodromes:
     ad2_amdt: "AMDT 1"
     airac_edition: "261225-dev"
     ad2_pages: 2
+    own_metar: true
+    own_taf: false
 runways:
   - aerodrome_icao: LZZ1
     designator: "09"
@@ -809,6 +811,8 @@ aerodromes:
     lon: 10.500000
     elevation_ft: 830
     mag_var_deg: 4.0
+    own_metar: true
+    own_taf: true
 runways:
   - aerodrome_icao: LZZ1
     designator: "09"
@@ -1266,6 +1270,12 @@ func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 	_, err = queries.GetRegistrationByID(ctx, sqlc.GetRegistrationByIDParams{ID: regID, UserID: userID})
 	require.ErrorIs(t, err, pgx.ErrNoRows)
 
+	// soft-deleted registration must fail GetRegistrationByIDForKeyShare with pgx.ErrNoRows
+	_, err = queries.GetRegistrationByIDForKeyShare(ctx, sqlc.GetRegistrationByIDForKeyShareParams{
+		ID: regID, UserID: userID,
+	})
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+
 	incDeleted, err := queries.GetRegistrationByIDIncludingDeleted(ctx, sqlc.GetRegistrationByIDIncludingDeletedParams{
 		ID: regID, UserID: userID,
 	})
@@ -1273,6 +1283,21 @@ func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 	assert.Equal(t, "OE-DB1", incDeleted.Registration)
 	assert.NotNil(t, incDeleted.DeletedAt)
 	assert.NotNil(t, incDeleted.TypeDeletedAt)
+
+	// revisions of soft-deleted aircraft remain readable via IncludingDeleted queries
+	delTypeRev, err := queries.GetLatestAircraftTypeRevisionIncludingDeleted(
+		ctx,
+		sqlc.GetLatestAircraftTypeRevisionIncludingDeletedParams{TypeID: typeID, UserID: userID},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, typeRevID, delTypeRev.ID)
+
+	delRegRev, err := queries.GetLatestRegistrationRevisionIncludingDeleted(
+		ctx,
+		sqlc.GetLatestRegistrationRevisionIncludingDeletedParams{RegistrationID: regID, UserID: userID},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, regRevID, delRegRev.ID)
 
 	newTypeID := uuid.Must(uuid.NewV7())
 	_, err = queries.CreateAircraftType(ctx, sqlc.CreateAircraftTypeParams{
@@ -1336,9 +1361,10 @@ func seedFullSnapshot(
 	require.NoError(t, err)
 
 	checkCode := "ceiling"
+	rating := "green"
 	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
 		ID: ids.findingID, SnapshotID: ids.snapshotID, Kind: "check",
-		CheckCode: &checkCode, Subject: "LZZ1", Rating: "green",
+		CheckCode: &checkCode, Subject: "LZZ1", Rating: &rating,
 		Reason: "ceiling above personal minima", Values: []byte(`{}`), InputIds: []uuid.UUID{},
 	})
 	require.NoError(t, err)
@@ -1409,4 +1435,464 @@ func TestCheckSchemaReady(t *testing.T) {
 		)
 	})
 	require.ErrorIs(t, db.CheckSchemaReady(ctx, appPool), db.ErrSchemaNotReady)
+}
+
+func TestFindingNoteRatingAndFlightQueries(t *testing.T) {
+	ownerURL, appURL := requireTestDBURLs(t)
+	ctx := context.Background()
+
+	ownerPool := openReachablePool(ctx, t, ownerURL)
+	appPool := openReachablePool(ctx, t, appURL)
+	resetTestDatabase(ctx, t, ownerPool)
+	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
+	_, err := db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
+	require.NoError(t, err)
+
+	queries := sqlc.New(appPool)
+	userID := uuid.Must(uuid.NewV7())
+	otherUserID := uuid.Must(uuid.NewV7())
+	_, err = queries.UpsertUser(ctx, sqlc.UpsertUserParams{
+		ID: userID, OidcSub: "sub-flight-queries-1", Email: "pilot1@example.test",
+	})
+	require.NoError(t, err)
+	_, err = queries.UpsertUser(ctx, sqlc.UpsertUserParams{
+		ID: otherUserID, OidcSub: "sub-flight-queries-2", Email: "pilot2@example.test",
+	})
+	require.NoError(t, err)
+
+	seedVersion, err := queries.GetCurrentSeedVersion(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, seedVersion.CurrentVersionID)
+	require.NotNil(t, seedVersion.Hash)
+	assert.True(t, seedVersion.Enabled)
+	assert.Equal(t, "ok", seedVersion.Status)
+
+	stations, err := queries.ListCurrentSeedStations(ctx)
+	require.NoError(t, err)
+	assert.Len(t, stations, 4)
+
+	const (
+		validBeforeMin   int32 = 15
+		validAfterMin    int32 = 60
+		invalidBeforeMin int32 = -1
+		invalidAfterMin  int32 = 1441
+		flightsListLimit int32 = 10
+	)
+
+	// create flights and verify ETD window constraints
+	etd := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	target1 := "LZZ1"
+	target2 := "LZZ2"
+	beforeMin := validBeforeMin
+	afterMin := validAfterMin
+	title := "Morning check"
+	flight1, err := queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
+		ID:              uuid.Must(uuid.NewV7()),
+		UserID:          userID,
+		Title:           &title,
+		TargetAerodrome: &target1,
+		EtdUtc:          etd,
+		EtdBeforeMin:    &beforeMin,
+		EtdAfterMin:     &afterMin,
+	})
+	require.NoError(t, err)
+
+	badBefore := invalidBeforeMin
+	_, err = queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
+		ID:              uuid.Must(uuid.NewV7()),
+		UserID:          userID,
+		TargetAerodrome: &target1,
+		EtdUtc:          etd,
+		EtdBeforeMin:    &badBefore,
+	})
+	assertPGCode(t, err, "23514")
+
+	badAfter := invalidAfterMin
+	_, err = queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
+		ID:              uuid.Must(uuid.NewV7()),
+		UserID:          userID,
+		TargetAerodrome: &target1,
+		EtdUtc:          etd,
+		EtdAfterMin:     &badAfter,
+	})
+	assertPGCode(t, err, "23514")
+
+	flight2, err := queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
+		ID:              uuid.Must(uuid.NewV7()),
+		UserID:          userID,
+		TargetAerodrome: &target2,
+		EtdUtc:          etd.Add(2 * time.Hour),
+	})
+	require.NoError(t, err)
+
+	// flight without snapshot lists cleanly with nil latest snapshot columns
+	listed, err := queries.ListFlightsByUser(ctx, sqlc.ListFlightsByUserParams{
+		UserID: userID, Limit: flightsListLimit,
+	})
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	assert.Equal(t, flight2.ID, listed[0].ID)
+	assert.Nil(t, listed[0].LatestSnapshotID)
+	assert.Nil(t, listed[0].LatestSnapshotVersionNo)
+
+	recent, err := queries.ListRecentFlightAerodromes(ctx, userID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"LZZ2", "LZZ1"}, recent)
+
+	// next snapshot version starts at 1
+	nextVer, err := queries.GetNextSnapshotVersionNo(ctx, sqlc.GetNextSnapshotVersionNoParams{
+		FlightID: flight1.ID, UserID: userID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), nextVer)
+
+	snap1, err := queries.CreateBriefingSnapshot(ctx, sqlc.CreateBriefingSnapshotParams{
+		ID:            uuid.Must(uuid.NewV7()),
+		FlightID:      flight1.ID,
+		VersionNo:     nextVer,
+		Trigger:       "create",
+		Overall:       []byte(`{"rating":"green"}`),
+		AutoDirection: []byte(`{"rating":"green"}`),
+		InputsStatus:  []byte(`{}`),
+		FlightParams:  []byte(`{}`),
+		Computed:      []byte(`{}`),
+		AppVersion:    "test",
+	})
+	require.NoError(t, err)
+
+	nextVer2, err := queries.GetNextSnapshotVersionNo(ctx, sqlc.GetNextSnapshotVersionNoParams{
+		FlightID: flight1.ID, UserID: userID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), nextVer2)
+
+	// snapshot inputs, references, findings (check & note), not_checked_item
+	inputRow, err := queries.CreateSnapshotInput(ctx, sqlc.CreateSnapshotInputParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap1.ID,
+		Source: "metar", Subject: "LZZ1", FetchedAt: etd, Status: "ok",
+	})
+	require.NoError(t, err)
+
+	_, err = queries.CreateSnapshotReference(ctx, sqlc.CreateSnapshotReferenceParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap1.ID,
+		Kind: "reference", RefID: seedVersion.CurrentVersionID,
+		Label: "seed 261225-dev", Hash: *seedVersion.Hash,
+	})
+	require.NoError(t, err)
+
+	// check finding with rating succeeds
+	checkCode := "ceiling"
+	green := "green"
+	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap1.ID, Kind: "check",
+		CheckCode: &checkCode, Subject: "LZZ1", Rating: &green,
+		Reason: "ceiling ok", Values: []byte(`{}`), InputIds: []uuid.UUID{inputRow.ID},
+	})
+	require.NoError(t, err)
+
+	// note finding with NULL rating succeeds
+	noteID := "note-estimated-heading"
+	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap1.ID, Kind: "note",
+		NoteID: &noteID, Subject: "LZZ1", Rating: nil,
+		Reason: "runway direction estimated", Values: []byte(`{}`), InputIds: []uuid.UUID{},
+	})
+	require.NoError(t, err)
+
+	// note finding with non-null rating fails chk_finding_kind_rating
+	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap1.ID, Kind: "note",
+		NoteID: &noteID, Subject: "LZZ1", Rating: &green,
+		Reason: "note cannot carry a rating", Values: []byte(`{}`), InputIds: []uuid.UUID{},
+	})
+	assertPGCode(t, err, "23514")
+
+	// check finding with NULL rating fails chk_finding_kind_rating
+	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap1.ID, Kind: "check",
+		CheckCode: &checkCode, Subject: "LZZ1", Rating: nil,
+		Reason: "check must carry a rating", Values: []byte(`{}`), InputIds: []uuid.UUID{},
+	})
+	assertPGCode(t, err, "23514")
+
+	_, err = queries.CreateNotCheckedItem(ctx, sqlc.CreateNotCheckedItemParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap1.ID,
+		Item: "notam", Reason: "later_phase",
+	})
+	require.NoError(t, err)
+
+	// user-scoped reads succeed for owner and return empty/ErrNoRows for otherUserID
+	latestSnap, err := queries.GetLatestSnapshotByFlightID(ctx, sqlc.GetLatestSnapshotByFlightIDParams{
+		FlightID: flight1.ID, UserID: userID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, snap1.ID, latestSnap.ID)
+
+	byIDSnap, err := queries.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{ID: snap1.ID, UserID: userID})
+	require.NoError(t, err)
+	assert.Equal(t, snap1.ID, byIDSnap.ID)
+
+	_, err = queries.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{ID: snap1.ID, UserID: otherUserID})
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+
+	inputs, err := queries.ListSnapshotInputs(ctx, sqlc.ListSnapshotInputsParams{SnapshotID: snap1.ID, UserID: userID})
+	require.NoError(t, err)
+	assert.Len(t, inputs, 1)
+
+	refs, err := queries.ListSnapshotReferences(
+		ctx,
+		sqlc.ListSnapshotReferencesParams{SnapshotID: snap1.ID, UserID: userID},
+	)
+	require.NoError(t, err)
+	assert.Len(t, refs, 1)
+
+	findings, err := queries.ListSnapshotFindings(
+		ctx,
+		sqlc.ListSnapshotFindingsParams{SnapshotID: snap1.ID, UserID: userID},
+	)
+	require.NoError(t, err)
+	assert.Len(t, findings, 2)
+
+	notChecked, err := queries.ListSnapshotNotCheckedItems(
+		ctx,
+		sqlc.ListSnapshotNotCheckedItemsParams{SnapshotID: snap1.ID, UserID: userID},
+	)
+	require.NoError(t, err)
+	assert.Len(t, notChecked, 1)
+
+	// verify partial index on app.flight(briefed_snapshot_id) exists
+	var hasBriefedSnapshotIdx bool
+	require.NoError(t, appPool.QueryRow(
+		ctx,
+		`SELECT EXISTS (
+			SELECT 1
+			FROM pg_indexes
+			WHERE schemaname = 'app'
+			  AND tablename = 'flight'
+			  AND indexname = 'idx_flight_briefed_snapshot_id'
+		)`,
+	).Scan(&hasBriefedSnapshotIdx))
+	assert.True(t, hasBriefedSnapshotIdx)
+
+	// mark flight briefed
+	marked, err := queries.MarkFlightBriefed(ctx, sqlc.MarkFlightBriefedParams{
+		ID: flight1.ID, UserID: userID, BriefedSnapshotID: snap1.ID, BriefedAt: etd,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, marked.BriefedSnapshotID)
+	assert.Equal(t, snap1.ID, *marked.BriefedSnapshotID)
+
+	// deleting snapshots without SetDeleteReason still fails trigger
+	_, err = queries.DeleteSnapshotsByFlightID(ctx, sqlc.DeleteSnapshotsByFlightIDParams{
+		FlightID: flight1.ID, UserID: userID,
+	})
+	assertPGCode(t, err, "P0001")
+
+	// flight delete transaction with SetDeleteReason("flight_delete") deletes snapshots + flight cleanly
+	err = db.WithTx(ctx, appPool, func(txCtx context.Context, tx pgx.Tx) error {
+		tq := sqlc.New(tx)
+		if _, lockErr := tq.GetFlightByIDForUpdate(txCtx, sqlc.GetFlightByIDForUpdateParams{
+			ID: flight1.ID, UserID: userID,
+		}); lockErr != nil {
+			return lockErr
+		}
+		if _, unmarkErr := tq.UnmarkFlightBriefed(txCtx, sqlc.UnmarkFlightBriefedParams{
+			ID: flight1.ID, UserID: userID,
+		}); unmarkErr != nil {
+			return unmarkErr
+		}
+		if reasonErr := tq.SetDeleteReason(txCtx, "flight_delete"); reasonErr != nil {
+			return reasonErr
+		}
+		deletedSnaps, delSnapErr := tq.DeleteSnapshotsByFlightID(txCtx, sqlc.DeleteSnapshotsByFlightIDParams{
+			FlightID: flight1.ID, UserID: userID,
+		})
+		if delSnapErr != nil {
+			return delSnapErr
+		}
+		assert.Equal(t, int64(1), deletedSnaps)
+		deletedFlights, delFlightErr := tq.DeleteFlightByID(txCtx, sqlc.DeleteFlightByIDParams{
+			ID: flight1.ID, UserID: userID,
+		})
+		if delFlightErr != nil {
+			return delFlightErr
+		}
+		assert.Equal(t, int64(1), deletedFlights)
+		return nil
+	})
+	require.NoError(t, err)
+
+	_, err = queries.GetFlightByID(ctx, sqlc.GetFlightByIDParams{ID: flight1.ID, UserID: userID})
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+}
+
+func TestReferenceVersionPinnedQueriesAndFlightListSummary(t *testing.T) {
+	ownerURL, appURL := requireTestDBURLs(t)
+	ctx := context.Background()
+
+	ownerPool := openReachablePool(ctx, t, ownerURL)
+	appPool := openReachablePool(ctx, t, appURL)
+	resetTestDatabase(ctx, t, ownerPool)
+	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
+	_, err := db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
+	require.NoError(t, err)
+
+	queries := sqlc.New(appPool)
+	seedVersion, err := queries.GetCurrentSeedVersion(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, seedVersion.CurrentVersionID)
+	require.NotNil(t, seedVersion.Hash)
+	versionID := *seedVersion.CurrentVersionID
+
+	// AcquireSeedAdvisoryLockShared executes cleanly under flight_briefing_app role
+	err = db.WithTx(ctx, appPool, func(txCtx context.Context, tx pgx.Tx) error {
+		return sqlc.New(tx).AcquireSeedAdvisoryLockShared(txCtx, db.SeedAdvisoryLockKey)
+	})
+	require.NoError(t, err)
+
+	// GetCurrentSeedStateForVerification returns manifest status and active reference_version metadata
+	seedState, err := queries.GetCurrentSeedStateForVerification(ctx)
+	require.NoError(t, err)
+	assert.True(t, seedState.Enabled)
+	assert.Equal(t, "ok", seedState.Status)
+	require.NotNil(t, seedState.CurrentVersionID)
+	assert.Equal(t, versionID, *seedState.CurrentVersionID)
+	require.NotNil(t, seedState.Edition)
+	assert.Equal(t, "261225-dev", *seedState.Edition)
+	require.NotNil(t, seedState.Hash)
+	assert.Equal(t, *seedVersion.Hash, *seedState.Hash)
+	require.NotNil(t, seedState.ValidFrom)
+	require.NotNil(t, seedState.ValidTo)
+	assert.Equal(t, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC), seedState.ValidFrom.UTC())
+	assert.Equal(t, time.Date(2027, 1, 20, 0, 0, 0, 0, time.UTC), seedState.ValidTo.UTC())
+
+	unknownVersionID := uuid.Must(uuid.NewV7())
+
+	// GetSeedAerodromeByVersionAndICAO pins strictly to version_id
+	adRow, err := queries.GetSeedAerodromeByVersionAndICAO(ctx, sqlc.GetSeedAerodromeByVersionAndICAOParams{
+		VersionID: versionID,
+		Icao:      "LZZ1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, versionID, adRow.VersionID)
+	assert.Equal(t, "Alpha Airfield", adRow.Name)
+
+	_, err = queries.GetSeedAerodromeByVersionAndICAO(ctx, sqlc.GetSeedAerodromeByVersionAndICAOParams{
+		VersionID: unknownVersionID,
+		Icao:      "LZZ1",
+	})
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+
+	// ListSeedStationsByVersion returns all stations for version_id ordered by ICAO and empty for unknown version
+	stations, err := queries.ListSeedStationsByVersion(ctx, versionID)
+	require.NoError(t, err)
+	const expectedStationCount = 4
+	require.Len(t, stations, expectedStationCount)
+	assert.Equal(t, "LZZ1", stations[0].Icao)
+	assert.Equal(t, "LZZ9", stations[expectedStationCount-1].Icao)
+
+	emptyStations, err := queries.ListSeedStationsByVersion(ctx, unknownVersionID)
+	require.NoError(t, err)
+	assert.Empty(t, emptyStations)
+
+	// ListFlightsByUser returns exact earliest_green_stale_at and has_exceeds_red
+	userID := uuid.Must(uuid.NewV7())
+	_, err = queries.UpsertUser(ctx, sqlc.UpsertUserParams{
+		ID: userID, OidcSub: "sub-list-summary-test", Email: "summary@example.test",
+	})
+	require.NoError(t, err)
+
+	etd := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	target1 := "LZZ1"
+	target2 := "LZZ2"
+	flightWithFindings, err := queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
+		ID: uuid.Must(uuid.NewV7()), UserID: userID, TargetAerodrome: &target1, EtdUtc: etd,
+	})
+	require.NoError(t, err)
+
+	flightWithoutSnapshot, err := queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
+		ID: uuid.Must(uuid.NewV7()), UserID: userID, TargetAerodrome: &target2, EtdUtc: etd.Add(time.Hour),
+	})
+	require.NoError(t, err)
+
+	snap, err := queries.CreateBriefingSnapshot(ctx, sqlc.CreateBriefingSnapshotParams{
+		ID:            uuid.Must(uuid.NewV7()),
+		FlightID:      flightWithFindings.ID,
+		VersionNo:     1,
+		Trigger:       "create",
+		Overall:       []byte(`{"rating":"amber"}`),
+		AutoDirection: []byte(`{"rating":"amber"}`),
+		InputsStatus:  []byte(`{}`),
+		FlightParams:  []byte(`{}`),
+		Computed:      []byte(`{}`),
+		AppVersion:    "test",
+	})
+	require.NoError(t, err)
+
+	const (
+		noteOffsetMin        = 5
+		amberOffsetMin       = 10
+		greenEarlierOffsetMn = 30
+		greenLaterOffsetMin  = 90
+		listLimit            = int32(10)
+	)
+	noteStale := etd.Add(noteOffsetMin * time.Minute)
+	amberStale := etd.Add(amberOffsetMin * time.Minute)
+	greenEarlierStale := etd.Add(greenEarlierOffsetMn * time.Minute)
+	greenLaterStale := etd.Add(greenLaterOffsetMin * time.Minute)
+
+	greenRating := "green"
+	amberRating := "amber"
+	ceilCode := "ceiling"
+	visCode := "visibility"
+	windCode := "crosswind"
+	noteID := "note-stale-ignored"
+
+	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap.ID, Kind: "check",
+		CheckCode: &ceilCode, Subject: "LZZ1", Rating: &greenRating,
+		Reason: "ceiling ok", Values: []byte(`{}`), StaleAt: &greenLaterStale, InputIds: []uuid.UUID{},
+	})
+	require.NoError(t, err)
+
+	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap.ID, Kind: "check",
+		CheckCode: &visCode, Subject: "LZZ1", Rating: &greenRating,
+		Reason: "visibility ok", Values: []byte(`{}`), StaleAt: &greenEarlierStale, InputIds: []uuid.UUID{},
+	})
+	require.NoError(t, err)
+
+	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap.ID, Kind: "check",
+		CheckCode: &windCode, Subject: "LZZ1", Rating: &amberRating,
+		Reason: "crosswind exceeds red", Values: []byte(`{}`), ExceedsRed: true,
+		StaleAt: &amberStale, InputIds: []uuid.UUID{},
+	})
+	require.NoError(t, err)
+
+	_, err = queries.CreateFinding(ctx, sqlc.CreateFindingParams{
+		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap.ID, Kind: "note",
+		NoteID: &noteID, Subject: "LZZ1", Rating: nil,
+		Reason: "note with earlier stale_at ignored", Values: []byte(`{}`),
+		StaleAt: &noteStale, InputIds: []uuid.UUID{},
+	})
+	require.NoError(t, err)
+
+	listed, err := queries.ListFlightsByUser(ctx, sqlc.ListFlightsByUserParams{
+		UserID: userID, Limit: listLimit,
+	})
+	require.NoError(t, err)
+	const expectedFlightCount = 2
+	require.Len(t, listed, expectedFlightCount)
+
+	// flightWithoutSnapshot is ordered first (later ETD) and has nil earliest_green_stale_at and false has_exceeds_red
+	assert.Equal(t, flightWithoutSnapshot.ID, listed[0].ID)
+	assert.Nil(t, listed[0].EarliestGreenStaleAt)
+	assert.False(t, listed[0].HasExceedsRed)
+
+	// flightWithFindings returns minimum green check stale_at (ignoring earlier amber/note) and true has_exceeds_red
+	assert.Equal(t, flightWithFindings.ID, listed[1].ID)
+	require.NotNil(t, listed[1].EarliestGreenStaleAt)
+	assert.Equal(t, greenEarlierStale, listed[1].EarliestGreenStaleAt.UTC())
+	assert.True(t, listed[1].HasExceedsRed)
 }

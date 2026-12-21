@@ -1,6 +1,7 @@
 package configuration_test
 
 import (
+	"log/slog"
 	"os"
 	"testing"
 	"time"
@@ -8,13 +9,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/configuration"
+	"github.com/muhlba91/flight-briefing-backend/internal/transport"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
 func clearEnv(t *testing.T) {
 	t.Helper()
 
 	for _, key := range []string{
+		"LOG_LEVEL",
 		"API_ADDRESS",
 		"INTERNAL_ADDRESS",
 		"DB_APP_URL",
@@ -30,6 +35,12 @@ func clearEnv(t *testing.T) {
 		"SESSION_SLIDING_TTL",
 		"SESSION_MAX_TTL",
 		"AUTH_RATE_LIMIT",
+		"AWC_BASE_URL",
+		"AWC_TIMEOUT",
+		"AWC_METAR_CACHE_TTL",
+		"AWC_TAF_CACHE_TTL",
+		"AWC_REFRESH_COOLDOWN",
+		"AWC_MAX_CONCURRENCY",
 	} {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
@@ -38,12 +49,18 @@ func clearEnv(t *testing.T) {
 
 func TestParse_Serve(t *testing.T) {
 	defaults := configuration.Config{
-		APIAddress:        ":8080",
-		InternalAddress:   ":9090",
-		CookieSecure:      true,
-		SessionSlidingTTL: 720 * time.Hour,
-		SessionMaxTTL:     2160 * time.Hour,
-		AuthRateLimit:     20,
+		APIAddress:         ":8080",
+		InternalAddress:    ":9090",
+		CookieSecure:       true,
+		SessionSlidingTTL:  720 * time.Hour,
+		SessionMaxTTL:      2160 * time.Hour,
+		AuthRateLimit:      20,
+		AWCBaseURL:         "https://aviationweather.gov",
+		AWCTimeout:         10 * time.Second,
+		AWCMetarCacheTTL:   5 * time.Minute,
+		AWCTafCacheTTL:     10 * time.Minute,
+		AWCRefreshCooldown: 15 * time.Second,
+		AWCMaxConcurrency:  8,
 	}
 
 	tests := []struct {
@@ -57,45 +74,63 @@ func TestParse_Serve(t *testing.T) {
 			name: "environment",
 			args: []string{"serve"},
 			env: map[string]string{
-				"API_ADDRESS":         ":1",
-				"INTERNAL_ADDRESS":    ":2",
-				"DB_APP_URL":          "postgres://flight_briefing_app@127.0.0.1:5432/flight_briefing?sslmode=disable",
-				"OIDC_ISSUER_URL":     "http://127.0.0.1:5556/dex",
-				"OIDC_CLIENT_ID":      "flight-briefing-local",
-				"OIDC_CLIENT_SECRET":  "test-oidc-client-secret",
-				"OIDC_REDIRECT_URL":   "http://127.0.0.1:8080/api/auth/callback",
-				"OIDC_ALLOWED_SUBS":   "sub-1, sub-2",
-				"COOKIE_SECURE":       "false",
-				"SESSION_SLIDING_TTL": "24h",
-				"SESSION_MAX_TTL":     "168h",
-				"AUTH_RATE_LIMIT":     "10",
+				"API_ADDRESS":          ":1",
+				"INTERNAL_ADDRESS":     ":2",
+				"DB_APP_URL":           "postgres://flight_briefing_app@127.0.0.1:5432/flight_briefing?sslmode=disable",
+				"OIDC_ISSUER_URL":      "http://127.0.0.1:5556/dex",
+				"OIDC_CLIENT_ID":       "flight-briefing-local",
+				"OIDC_CLIENT_SECRET":   "test-oidc-client-secret",
+				"OIDC_REDIRECT_URL":    "http://127.0.0.1:8080/api/auth/callback",
+				"OIDC_ALLOWED_SUBS":    "sub-1, sub-2",
+				"COOKIE_SECURE":        "false",
+				"SESSION_SLIDING_TTL":  "24h",
+				"SESSION_MAX_TTL":      "168h",
+				"AUTH_RATE_LIMIT":      "10",
+				"AWC_BASE_URL":         "https://awc.example.test",
+				"AWC_TIMEOUT":          "5s",
+				"AWC_METAR_CACHE_TTL":  "2m",
+				"AWC_TAF_CACHE_TTL":    "6m",
+				"AWC_REFRESH_COOLDOWN": "30s",
+				"AWC_MAX_CONCURRENCY":  "4",
 			},
 			expected: configuration.Config{
-				APIAddress:        ":1",
-				InternalAddress:   ":2",
-				DatabaseAppURL:    "postgres://flight_briefing_app@127.0.0.1:5432/flight_briefing?sslmode=disable",
-				OIDCIssuerURL:     "http://127.0.0.1:5556/dex",
-				OIDCClientID:      "flight-briefing-local",
-				OIDCClientSecret:  "test-oidc-client-secret",
-				OIDCRedirectURL:   "http://127.0.0.1:8080/api/auth/callback",
-				OIDCAllowedSubs:   []string{"sub-1", "sub-2"},
-				CookieSecure:      false,
-				SessionSlidingTTL: 24 * time.Hour,
-				SessionMaxTTL:     168 * time.Hour,
-				AuthRateLimit:     10,
+				APIAddress:         ":1",
+				InternalAddress:    ":2",
+				DatabaseAppURL:     "postgres://flight_briefing_app@127.0.0.1:5432/flight_briefing?sslmode=disable",
+				OIDCIssuerURL:      "http://127.0.0.1:5556/dex",
+				OIDCClientID:       "flight-briefing-local",
+				OIDCClientSecret:   "test-oidc-client-secret",
+				OIDCRedirectURL:    "http://127.0.0.1:8080/api/auth/callback",
+				OIDCAllowedSubs:    []string{"sub-1", "sub-2"},
+				CookieSecure:       false,
+				SessionSlidingTTL:  24 * time.Hour,
+				SessionMaxTTL:      168 * time.Hour,
+				AuthRateLimit:      10,
+				AWCBaseURL:         "https://awc.example.test",
+				AWCTimeout:         5 * time.Second,
+				AWCMetarCacheTTL:   2 * time.Minute,
+				AWCTafCacheTTL:     6 * time.Minute,
+				AWCRefreshCooldown: 30 * time.Second,
+				AWCMaxConcurrency:  4,
 			},
 		},
 		{
 			name: "empty environment variables fall back to defaults",
 			args: []string{"serve"},
 			env: map[string]string{
-				"API_ADDRESS":         "",
-				"INTERNAL_ADDRESS":    "",
-				"COOKIE_SECURE":       "",
-				"SESSION_SLIDING_TTL": "",
-				"SESSION_MAX_TTL":     "",
-				"AUTH_RATE_LIMIT":     "",
-				"OIDC_ALLOWED_SUBS":   "",
+				"API_ADDRESS":          "",
+				"INTERNAL_ADDRESS":     "",
+				"COOKIE_SECURE":        "",
+				"SESSION_SLIDING_TTL":  "",
+				"SESSION_MAX_TTL":      "",
+				"AUTH_RATE_LIMIT":      "",
+				"OIDC_ALLOWED_SUBS":    "",
+				"AWC_BASE_URL":         "",
+				"AWC_TIMEOUT":          "",
+				"AWC_METAR_CACHE_TTL":  "",
+				"AWC_TAF_CACHE_TTL":    "",
+				"AWC_REFRESH_COOLDOWN": "",
+				"AWC_MAX_CONCURRENCY":  "",
 			},
 			expected: defaults,
 		},
@@ -103,13 +138,19 @@ func TestParse_Serve(t *testing.T) {
 			name: "whitespace environment variables fall back to defaults",
 			args: []string{"serve"},
 			env: map[string]string{
-				"API_ADDRESS":         "   ",
-				"INTERNAL_ADDRESS":    "\t ",
-				"COOKIE_SECURE":       "   ",
-				"SESSION_SLIDING_TTL": "   ",
-				"SESSION_MAX_TTL":     "   ",
-				"AUTH_RATE_LIMIT":     "   ",
-				"OIDC_ALLOWED_SUBS":   "   ",
+				"API_ADDRESS":          "   ",
+				"INTERNAL_ADDRESS":     "\t ",
+				"COOKIE_SECURE":        "   ",
+				"SESSION_SLIDING_TTL":  "   ",
+				"SESSION_MAX_TTL":      "   ",
+				"AUTH_RATE_LIMIT":      "   ",
+				"OIDC_ALLOWED_SUBS":    "   ",
+				"AWC_BASE_URL":         "   ",
+				"AWC_TIMEOUT":          "   ",
+				"AWC_METAR_CACHE_TTL":  "   ",
+				"AWC_TAF_CACHE_TTL":    "   ",
+				"AWC_REFRESH_COOLDOWN": "   ",
+				"AWC_MAX_CONCURRENCY":  "   ",
 			},
 			expected: defaults,
 		},
@@ -121,12 +162,39 @@ func TestParse_Serve(t *testing.T) {
 				"AUTH_RATE_LIMIT": "   ",
 			},
 			expected: configuration.Config{
-				APIAddress:        ":8080",
-				InternalAddress:   ":9090",
-				CookieSecure:      false,
-				SessionSlidingTTL: 720 * time.Hour,
-				SessionMaxTTL:     2160 * time.Hour,
-				AuthRateLimit:     5,
+				APIAddress:         ":8080",
+				InternalAddress:    ":9090",
+				CookieSecure:       false,
+				SessionSlidingTTL:  720 * time.Hour,
+				SessionMaxTTL:      2160 * time.Hour,
+				AuthRateLimit:      5,
+				AWCBaseURL:         "https://aviationweather.gov",
+				AWCTimeout:         10 * time.Second,
+				AWCMetarCacheTTL:   5 * time.Minute,
+				AWCTafCacheTTL:     10 * time.Minute,
+				AWCRefreshCooldown: 15 * time.Second,
+				AWCMaxConcurrency:  8,
+			},
+		},
+		{
+			name: "awc timeout at 19s within fetch deadline budget is accepted",
+			args: []string{"serve"},
+			env: map[string]string{
+				"AWC_TIMEOUT": "19s",
+			},
+			expected: configuration.Config{
+				APIAddress:         ":8080",
+				InternalAddress:    ":9090",
+				CookieSecure:       true,
+				SessionSlidingTTL:  720 * time.Hour,
+				SessionMaxTTL:      2160 * time.Hour,
+				AuthRateLimit:      20,
+				AWCBaseURL:         "https://aviationweather.gov",
+				AWCTimeout:         19 * time.Second,
+				AWCMetarCacheTTL:   5 * time.Minute,
+				AWCTafCacheTTL:     10 * time.Minute,
+				AWCRefreshCooldown: 15 * time.Second,
+				AWCMaxConcurrency:  8,
 			},
 		},
 		{
@@ -138,12 +206,18 @@ func TestParse_Serve(t *testing.T) {
 				"COOKIE_SECURE":    "true",
 			},
 			expected: configuration.Config{
-				APIAddress:        ":3",
-				InternalAddress:   ":4",
-				CookieSecure:      false,
-				SessionSlidingTTL: 720 * time.Hour,
-				SessionMaxTTL:     2160 * time.Hour,
-				AuthRateLimit:     20,
+				APIAddress:         ":3",
+				InternalAddress:    ":4",
+				CookieSecure:       false,
+				SessionSlidingTTL:  720 * time.Hour,
+				SessionMaxTTL:      2160 * time.Hour,
+				AuthRateLimit:      20,
+				AWCBaseURL:         "https://aviationweather.gov",
+				AWCTimeout:         10 * time.Second,
+				AWCMetarCacheTTL:   5 * time.Minute,
+				AWCTafCacheTTL:     10 * time.Minute,
+				AWCRefreshCooldown: 15 * time.Second,
+				AWCMaxConcurrency:  8,
 			},
 		},
 	}
@@ -346,6 +420,23 @@ func TestParse_InvalidEnvRejected(t *testing.T) {
 		{name: "invalid cookie secure", env: map[string]string{"COOKIE_SECURE": "maybe"}},
 		{name: "invalid session sliding ttl", env: map[string]string{"SESSION_SLIDING_TTL": "notaduration"}},
 		{name: "invalid session max ttl", env: map[string]string{"SESSION_MAX_TTL": "notaduration"}},
+		{name: "invalid awc base url scheme", env: map[string]string{"AWC_BASE_URL": "ftp://awc.example.test"}},
+		{
+			name: "awc base url with userinfo",
+			env:  map[string]string{"AWC_BASE_URL": "https://user:pass@awc.example.test"},
+		},
+		{name: "awc base url with query", env: map[string]string{"AWC_BASE_URL": "https://awc.example.test?foo=bar"}},
+		{name: "awc base url with fragment", env: map[string]string{"AWC_BASE_URL": "https://awc.example.test#frag"}},
+		{name: "non-positive awc timeout", env: map[string]string{"AWC_TIMEOUT": "0s"}},
+		{
+			name: "awc timeout 20s exceeds 40s fetch deadline budget with retries and backoff",
+			env:  map[string]string{"AWC_TIMEOUT": "20s"},
+		},
+		{name: "awc timeout 21s exceeds fetch deadline budget", env: map[string]string{"AWC_TIMEOUT": "21s"}},
+		{name: "negative awc metar ttl", env: map[string]string{"AWC_METAR_CACHE_TTL": "-1m"}},
+		{name: "non-positive awc taf ttl", env: map[string]string{"AWC_TAF_CACHE_TTL": "0s"}},
+		{name: "negative awc refresh cooldown", env: map[string]string{"AWC_REFRESH_COOLDOWN": "-5s"}},
+		{name: "zero awc max concurrency", env: map[string]string{"AWC_MAX_CONCURRENCY": "0"}},
 	}
 
 	for _, tc := range tests {
@@ -394,6 +485,133 @@ func TestParse_Errors(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Nil(t, got)
+		})
+	}
+}
+
+func TestValidateTimeoutBudget(t *testing.T) {
+	t.Parallel()
+
+	defaultBudget := configuration.TimeoutBudget{
+		WriteTimeout:    transport.WriteTimeout,
+		FetchDeadline:   briefing.DefaultFetchDeadline,
+		DBPersistMargin: configuration.DefaultDBPersistMargin,
+		AWCTimeout:      weather.DefaultAWCTimeout,
+		AWCAttempts:     weather.DefaultMaxRetryAttempts,
+		AWCRetryBackoff: weather.DefaultRetryBackoff,
+	}
+
+	t.Run("production defaults satisfy both timeout invariants", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 60*time.Second, transport.WriteTimeout)
+		assert.Equal(t, 40*time.Second, briefing.DefaultFetchDeadline)
+		assert.Equal(t, 10*time.Second, configuration.DefaultDBPersistMargin)
+		assert.Equal(t, 10*time.Second, weather.DefaultAWCTimeout)
+		assert.Equal(t, 2, weather.DefaultMaxRetryAttempts)
+		assert.Equal(t, 250*time.Millisecond, weather.DefaultRetryBackoff)
+		require.NoError(t, configuration.ValidateTimeoutBudget(defaultBudget))
+	})
+
+	t.Run("awc timeout at exact fetch deadline budget passes", func(t *testing.T) {
+		t.Parallel()
+		b := defaultBudget
+		b.AWCTimeout = 19875 * time.Millisecond
+		require.NoError(t, configuration.ValidateTimeoutBudget(b))
+	})
+
+	invalidCases := []struct {
+		name   string
+		mutate func(*configuration.TimeoutBudget)
+	}{
+		{
+			name:   "write timeout equal to fetch deadline plus DB margin fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.WriteTimeout = b.FetchDeadline + b.DBPersistMargin },
+		},
+		{
+			name:   "write timeout below fetch deadline plus DB margin fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.WriteTimeout = 45 * time.Second },
+		},
+		{
+			name:   "fetch deadline raised to write timeout minus DB margin fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.FetchDeadline = 50 * time.Second },
+		},
+		{
+			name:   "awc timeout 20s exceeds 40s fetch deadline with 2 attempts and 250ms backoff",
+			mutate: func(b *configuration.TimeoutBudget) { b.AWCTimeout = 20 * time.Second },
+		},
+		{
+			name:   "awc timeout 1ms past exact budget fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.AWCTimeout = 19876 * time.Millisecond },
+		},
+		{
+			name:   "zero write timeout fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.WriteTimeout = 0 },
+		},
+		{
+			name:   "zero fetch deadline fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.FetchDeadline = 0 },
+		},
+		{
+			name:   "zero DB persist margin fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.DBPersistMargin = 0 },
+		},
+		{
+			name:   "zero AWC attempts fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.AWCAttempts = 0 },
+		},
+		{
+			name:   "negative AWC retry backoff fails",
+			mutate: func(b *configuration.TimeoutBudget) { b.AWCRetryBackoff = -time.Millisecond },
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := defaultBudget
+			tc.mutate(&b)
+			require.Error(t, configuration.ValidateTimeoutBudget(b))
+		})
+	}
+}
+
+func TestParse_LogLevel(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		env     string
+		setEnv  bool
+		want    slog.Level
+		wantErr bool
+	}{
+		{name: "default info", args: []string{"serve"}, want: slog.LevelInfo},
+		{name: "env debug", args: []string{"serve"}, env: "debug", setEnv: true, want: slog.LevelDebug},
+		{name: "env uppercase warn", args: []string{"migrate"}, env: "WARN", setEnv: true, want: slog.LevelWarn},
+		{name: "env error", args: []string{"seed"}, env: "error", setEnv: true, want: slog.LevelError},
+		{name: "empty env falls back to info", args: []string{"serve"}, env: "   ", setEnv: true, want: slog.LevelInfo},
+		{
+			name:   "flag overrides env",
+			args:   []string{"--log-level=debug", "serve"},
+			env:    "error",
+			setEnv: true,
+			want:   slog.LevelDebug,
+		},
+		{name: "invalid level rejected", args: []string{"serve"}, env: "verbose", setEnv: true, wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			if tc.setEnv {
+				t.Setenv("LOG_LEVEL", tc.env)
+			}
+			cli, err := configuration.Parse(tc.args)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cli.LogLevel)
 		})
 	}
 }

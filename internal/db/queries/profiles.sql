@@ -151,6 +151,14 @@ WHERE r.type_id = $1 AND t.user_id = $2 AND t.deleted_at IS NULL
 ORDER BY r.rev_no DESC
 LIMIT 2;
 
+-- name: GetLatestAircraftTypeRevisionIncludingDeleted :one
+SELECT r.id, r.type_id, r.rev_no, r.code, r.name, r.data, r.data_hash, r.import_id, r.status, r.confirmed_at, r.created_at
+FROM app.aircraft_type_revision r
+JOIN app.aircraft_type t ON t.id = r.type_id
+WHERE r.type_id = $1 AND t.user_id = $2
+ORDER BY r.rev_no DESC
+LIMIT 1;
+
 -- name: GetLastConfirmedAircraftTypeRevision :one
 SELECT r.id, r.type_id, r.rev_no, r.code, r.name, r.data, r.data_hash, r.import_id, r.status, r.confirmed_at, r.created_at
 FROM app.aircraft_type_revision r
@@ -326,6 +334,14 @@ JOIN app.registration r ON r.id = rr.registration_id
 WHERE rr.registration_id = $1 AND r.user_id = $2 AND r.deleted_at IS NULL
 ORDER BY rr.rev_no DESC
 LIMIT 2;
+
+-- name: GetLatestRegistrationRevisionIncludingDeleted :one
+SELECT rr.id, rr.registration_id, rr.rev_no, rr.registration, rr.type_id, rr.type_code, rr.active, rr.data, rr.data_hash, rr.import_id, rr.status, rr.confirmed_at, rr.created_at
+FROM app.registration_revision rr
+JOIN app.registration r ON r.id = rr.registration_id
+WHERE rr.registration_id = $1 AND r.user_id = $2
+ORDER BY rr.rev_no DESC
+LIMIT 1;
 
 -- name: GetLastConfirmedRegistrationRevision :one
 SELECT rr.id, rr.registration_id, rr.rev_no, rr.registration, rr.type_id, rr.type_code, rr.active, rr.data, rr.data_hash, rr.import_id, rr.status, rr.confirmed_at, rr.created_at

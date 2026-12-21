@@ -12,6 +12,15 @@ import (
 	"github.com/google/uuid"
 )
 
+const acquireSeedAdvisoryLockShared = `-- name: AcquireSeedAdvisoryLockShared :exec
+SELECT pg_advisory_xact_lock_shared($1::bigint)
+`
+
+func (q *Queries) AcquireSeedAdvisoryLockShared(ctx context.Context, dollar_1 int64) error {
+	_, err := q.db.Exec(ctx, acquireSeedAdvisoryLockShared, dollar_1)
+	return err
+}
+
 const countCurrentSeedRows = `-- name: CountCurrentSeedRows :one
 SELECT
     (SELECT count(*) FROM reference.aerodrome a WHERE a.version_id = m.current_version_id) AS aerodrome_count,
@@ -90,6 +99,166 @@ type GetCurrentSeedAerodromeByICAORow struct {
 func (q *Queries) GetCurrentSeedAerodromeByICAO(ctx context.Context, icao string) (GetCurrentSeedAerodromeByICAORow, error) {
 	row := q.db.QueryRow(ctx, getCurrentSeedAerodromeByICAO, icao)
 	var i GetCurrentSeedAerodromeByICAORow
+	err := row.Scan(
+		&i.ID,
+		&i.VersionID,
+		&i.Icao,
+		&i.Name,
+		&i.Country,
+		&i.AdCategory,
+		&i.Lat,
+		&i.Lon,
+		&i.ElevationFt,
+		&i.MagVarDeg,
+		&i.MagVarYear,
+		&i.PrimaryFreqMhz,
+		&i.PrimaryAtsCallsign,
+		&i.AtsRemarks,
+		&i.FuelGrades,
+		&i.ChartRef,
+		&i.OwnMetar,
+		&i.OwnTaf,
+	)
+	return i, err
+}
+
+const getCurrentSeedStateForVerification = `-- name: GetCurrentSeedStateForVerification :one
+SELECT
+    sm.enabled,
+    sm.status,
+    sm.current_version_id,
+    rv.edition,
+    rv.hash,
+    rv.valid_from,
+    rv.valid_to
+FROM reference.source_manifest sm
+LEFT JOIN reference.reference_version rv ON rv.id = sm.current_version_id
+WHERE sm.source = 'seed'
+`
+
+type GetCurrentSeedStateForVerificationRow struct {
+	Enabled          bool       `json:"enabled"`
+	Status           string     `json:"status"`
+	CurrentVersionID *uuid.UUID `json:"current_version_id"`
+	Edition          *string    `json:"edition"`
+	Hash             *string    `json:"hash"`
+	ValidFrom        *time.Time `json:"valid_from"`
+	ValidTo          *time.Time `json:"valid_to"`
+}
+
+func (q *Queries) GetCurrentSeedStateForVerification(ctx context.Context) (GetCurrentSeedStateForVerificationRow, error) {
+	row := q.db.QueryRow(ctx, getCurrentSeedStateForVerification)
+	var i GetCurrentSeedStateForVerificationRow
+	err := row.Scan(
+		&i.Enabled,
+		&i.Status,
+		&i.CurrentVersionID,
+		&i.Edition,
+		&i.Hash,
+		&i.ValidFrom,
+		&i.ValidTo,
+	)
+	return i, err
+}
+
+const getCurrentSeedVersion = `-- name: GetCurrentSeedVersion :one
+SELECT
+    m.source,
+    m.enabled,
+    m.status,
+    m.current_version_id,
+    m.edition,
+    v.valid_from,
+    v.valid_to,
+    v.hash,
+    v.fetched_at
+FROM reference.source_manifest m
+LEFT JOIN reference.reference_version v ON v.id = m.current_version_id
+WHERE m.source = 'seed'
+`
+
+type GetCurrentSeedVersionRow struct {
+	Source           string     `json:"source"`
+	Enabled          bool       `json:"enabled"`
+	Status           string     `json:"status"`
+	CurrentVersionID *uuid.UUID `json:"current_version_id"`
+	Edition          *string    `json:"edition"`
+	ValidFrom        *time.Time `json:"valid_from"`
+	ValidTo          *time.Time `json:"valid_to"`
+	Hash             *string    `json:"hash"`
+	FetchedAt        *time.Time `json:"fetched_at"`
+}
+
+func (q *Queries) GetCurrentSeedVersion(ctx context.Context) (GetCurrentSeedVersionRow, error) {
+	row := q.db.QueryRow(ctx, getCurrentSeedVersion)
+	var i GetCurrentSeedVersionRow
+	err := row.Scan(
+		&i.Source,
+		&i.Enabled,
+		&i.Status,
+		&i.CurrentVersionID,
+		&i.Edition,
+		&i.ValidFrom,
+		&i.ValidTo,
+		&i.Hash,
+		&i.FetchedAt,
+	)
+	return i, err
+}
+
+const getSeedAerodromeByVersionAndICAO = `-- name: GetSeedAerodromeByVersionAndICAO :one
+SELECT
+    id,
+    version_id,
+    icao,
+    name,
+    country,
+    ad_category,
+    lat,
+    lon,
+    elevation_ft,
+    mag_var_deg,
+    mag_var_year,
+    primary_freq_mhz,
+    primary_ats_callsign,
+    ats_remarks,
+    fuel_grades,
+    chart_ref,
+    own_metar,
+    own_taf
+FROM reference.aerodrome
+WHERE version_id = $1 AND icao = $2
+`
+
+type GetSeedAerodromeByVersionAndICAOParams struct {
+	VersionID uuid.UUID `json:"version_id"`
+	Icao      string    `json:"icao"`
+}
+
+type GetSeedAerodromeByVersionAndICAORow struct {
+	ID                 uuid.UUID `json:"id"`
+	VersionID          uuid.UUID `json:"version_id"`
+	Icao               string    `json:"icao"`
+	Name               string    `json:"name"`
+	Country            string    `json:"country"`
+	AdCategory         string    `json:"ad_category"`
+	Lat                float64   `json:"lat"`
+	Lon                float64   `json:"lon"`
+	ElevationFt        int32     `json:"elevation_ft"`
+	MagVarDeg          *float64  `json:"mag_var_deg"`
+	MagVarYear         *int32    `json:"mag_var_year"`
+	PrimaryFreqMhz     *string   `json:"primary_freq_mhz"`
+	PrimaryAtsCallsign *string   `json:"primary_ats_callsign"`
+	AtsRemarks         *string   `json:"ats_remarks"`
+	FuelGrades         []byte    `json:"fuel_grades"`
+	ChartRef           *string   `json:"chart_ref"`
+	OwnMetar           bool      `json:"own_metar"`
+	OwnTaf             bool      `json:"own_taf"`
+}
+
+func (q *Queries) GetSeedAerodromeByVersionAndICAO(ctx context.Context, arg GetSeedAerodromeByVersionAndICAOParams) (GetSeedAerodromeByVersionAndICAORow, error) {
+	row := q.db.QueryRow(ctx, getSeedAerodromeByVersionAndICAO, arg.VersionID, arg.Icao)
+	var i GetSeedAerodromeByVersionAndICAORow
 	err := row.Scan(
 		&i.ID,
 		&i.VersionID,
@@ -261,6 +430,57 @@ func (q *Queries) ListCurrentSeedAerodromes(ctx context.Context, q_ *string) ([]
 	return items, nil
 }
 
+const listCurrentSeedStations = `-- name: ListCurrentSeedStations :many
+SELECT
+    s.id,
+    s.version_id,
+    s.icao,
+    s.name,
+    s.country,
+    s.lat,
+    s.lon,
+    s.elevation_ft,
+    s.reports,
+    s.hours,
+    s.taf_validity_h
+FROM reference.station s
+JOIN reference.source_manifest m ON m.current_version_id = s.version_id
+WHERE m.source = 'seed'
+ORDER BY s.icao
+`
+
+func (q *Queries) ListCurrentSeedStations(ctx context.Context) ([]ReferenceStation, error) {
+	rows, err := q.db.Query(ctx, listCurrentSeedStations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReferenceStation{}
+	for rows.Next() {
+		var i ReferenceStation
+		if err := rows.Scan(
+			&i.ID,
+			&i.VersionID,
+			&i.Icao,
+			&i.Name,
+			&i.Country,
+			&i.Lat,
+			&i.Lon,
+			&i.ElevationFt,
+			&i.Reports,
+			&i.Hours,
+			&i.TafValidityH,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPinnedStationsForAerodrome = `-- name: ListPinnedStationsForAerodrome :many
 SELECT
     p.aerodrome_icao,
@@ -382,6 +602,56 @@ func (q *Queries) ListRunwaysByAerodromeID(ctx context.Context, aerodromeID uuid
 			&i.HasDeclaredDistances,
 			&i.DeclaredDistancesM,
 			&i.Remarks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSeedStationsByVersion = `-- name: ListSeedStationsByVersion :many
+SELECT
+    id,
+    version_id,
+    icao,
+    name,
+    country,
+    lat,
+    lon,
+    elevation_ft,
+    reports,
+    hours,
+    taf_validity_h
+FROM reference.station
+WHERE version_id = $1
+ORDER BY icao
+`
+
+func (q *Queries) ListSeedStationsByVersion(ctx context.Context, versionID uuid.UUID) ([]ReferenceStation, error) {
+	rows, err := q.db.Query(ctx, listSeedStationsByVersion, versionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReferenceStation{}
+	for rows.Next() {
+		var i ReferenceStation
+		if err := rows.Scan(
+			&i.ID,
+			&i.VersionID,
+			&i.Icao,
+			&i.Name,
+			&i.Country,
+			&i.Lat,
+			&i.Lon,
+			&i.ElevationFt,
+			&i.Reports,
+			&i.Hours,
+			&i.TafValidityH,
 		); err != nil {
 			return nil, err
 		}
