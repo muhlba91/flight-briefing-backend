@@ -13,6 +13,7 @@
     "docker-compose",
     "pre-commit",
     "mise",
+    "pip_requirements",
     "custom.regex"
   ],
   "customManagers": [

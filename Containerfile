@@ -1,15 +1,20 @@
-FROM docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS builder
 
+ARG TARGETOS
+ARG TARGETARCH
 ARG VERSION=local
 ARG GITSHA=unknown
 
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN ldflags="-s -w -X main.Version=${VERSION} -X main.Gitsha=${GITSHA}" \
-    && CGO_ENABLED=0 go build -trimpath -ldflags "${ldflags}" -o /out/flight-briefing-backend ./cmd/flight-briefing-backend
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    ldflags="-s -w -X main.Version=${VERSION} -X main.Gitsha=${GITSHA}" \
+    && GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" CGO_ENABLED=0 go build -trimpath -ldflags "${ldflags}" -o /out/flight-briefing-backend ./cmd/flight-briefing-backend
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
@@ -25,7 +30,7 @@ LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.revision="${GITSHA}"
 
 USER 20000:20000
-COPY --from=build --chmod=555 /out/flight-briefing-backend /opt/flight-briefing-backend
+COPY --from=builder --chmod=555 /out/flight-briefing-backend /opt/flight-briefing-backend
 
 EXPOSE 8080/tcp 9090/tcp
 
