@@ -35,6 +35,11 @@ const (
 	KeyStation     = "station"
 	KeyStations    = "stations"
 	KeyDefaultPins = "default_pins"
+	KeyJobID       = "job_id"
+	KeyFlightID    = "flight_id"
+	KeyAttempt     = "attempt"
+	KeyState       = "state"
+	KeyStack       = "stack"
 )
 
 type requestIDKey struct{}

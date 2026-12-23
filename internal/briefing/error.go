@@ -11,6 +11,8 @@ var (
 	ErrAerodromeNotFound = errors.New("aerodrome not found in active reference seed")
 	// ErrFlightNotFound indicates the requested flight does not exist for the authenticated user.
 	ErrFlightNotFound = errors.New("flight not found")
+	// ErrJobNotFound indicates no queued or running briefing job matches the job, flight and user.
+	ErrJobNotFound = errors.New("active briefing job not found")
 	// ErrSnapshotNotFound indicates the requested briefing snapshot does not exist for the flight and user.
 	ErrSnapshotNotFound = errors.New("briefing snapshot not found")
 	// ErrRegistrationNotFound indicates the referenced aircraft registration does not exist or was deleted.
@@ -23,6 +25,10 @@ var (
 	ErrNilRules = errors.New("briefing rules must not be nil")
 	// ErrNilPool indicates the briefing service was called without a database pool.
 	ErrNilPool = errors.New("database pool must not be nil")
+
+	errFenceLost     = errors.New("briefing job is no longer held by this run")
+	errInputsChanged = errors.New("briefing inputs changed during the run")
+	errRunPanicked   = errors.New("briefing job run panicked")
 )
 
 // ValidationError carries structured validation messages returned on HTTP 422 responses.
