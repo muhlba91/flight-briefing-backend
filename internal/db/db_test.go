@@ -14,9 +14,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/migrations"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
@@ -74,7 +77,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), version)
+	assert.Equal(t, int64(3), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -1895,4 +1898,394 @@ func TestReferenceVersionPinnedQueriesAndFlightListSummary(t *testing.T) {
 	require.NotNil(t, listed[1].EarliestGreenStaleAt)
 	assert.Equal(t, greenEarlierStale, listed[1].EarliestGreenStaleAt.UTC())
 	assert.True(t, listed[1].HasExceedsRed)
+}
+
+const (
+	testLeaseSeconds     = 90.0
+	testMaxAgeSeconds    = 360.0
+	testRetentionSeconds = 3600.0
+	testMaxAttempts      = 3
+	testErrorCode        = briefing.JobErrorInternal
+)
+
+type jobTestEnv struct {
+	ownerPool *pgxpool.Pool
+	appPool   *pgxpool.Pool
+	queries   *sqlc.Queries
+	userID    uuid.UUID
+}
+
+func setupJobTest(ctx context.Context, t *testing.T) jobTestEnv {
+	t.Helper()
+
+	ownerURL, appURL := requireTestDBURLs(t)
+	ownerPool := openReachablePool(ctx, t, ownerURL)
+	appPool := openReachablePool(ctx, t, appURL)
+	resetTestDatabase(ctx, t, ownerPool)
+	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
+
+	env := jobTestEnv{
+		ownerPool: ownerPool,
+		appPool:   appPool,
+		queries:   sqlc.New(appPool),
+		userID:    uuid.Must(uuid.NewV7()),
+	}
+	_, err := env.queries.UpsertUser(ctx, sqlc.UpsertUserParams{
+		ID: env.userID, OidcSub: "sub-job-test", Email: "jobs@example.test",
+	})
+	require.NoError(t, err)
+	return env
+}
+
+func (e jobTestEnv) createFlight(ctx context.Context, t *testing.T) uuid.UUID {
+	t.Helper()
+
+	target := "LZZ1"
+	flight, err := e.queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
+		ID: uuid.Must(uuid.NewV7()), UserID: e.userID, TargetAerodrome: &target, EtdUtc: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	return flight.ID
+}
+
+func (e jobTestEnv) enqueue(ctx context.Context, t *testing.T, maxAgeSeconds float64) sqlc.AppBriefingJob {
+	t.Helper()
+
+	job, err := e.queries.EnqueueBriefingJob(ctx, sqlc.EnqueueBriefingJobParams{
+		ID: uuid.Must(uuid.NewV7()), FlightID: e.createFlight(ctx, t), UserID: e.userID,
+		Trigger: "create", MaxAgeSeconds: maxAgeSeconds,
+	})
+	require.NoError(t, err)
+	return job
+}
+
+func claimParams(worker string, leaseSeconds float64) sqlc.ClaimNextBriefingJobParams {
+	return sqlc.ClaimNextBriefingJobParams{
+		ClaimedBy: worker, LeaseSeconds: leaseSeconds, MaxAttempts: testMaxAttempts,
+	}
+}
+
+func sweepParams() sqlc.SweepStaleBriefingJobParams {
+	return sqlc.SweepStaleBriefingJobParams{
+		MaxAttempts: testMaxAttempts, ErrorCode: testErrorCode, RetentionSeconds: testRetentionSeconds,
+	}
+}
+
+func TestBriefingJob_ConstraintsCascadeAndGrants(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+	job := env.enqueue(ctx, t, testMaxAgeSeconds)
+
+	_, err := env.queries.EnqueueBriefingJob(ctx, sqlc.EnqueueBriefingJobParams{
+		ID: uuid.Must(uuid.NewV7()), FlightID: job.FlightID, UserID: env.userID,
+		Trigger: "refresh", MaxAgeSeconds: testMaxAgeSeconds,
+	})
+	require.ErrorIs(t, err, pgx.ErrNoRows, "second active job of a flight must not be inserted")
+
+	_, err = env.queries.EnqueueBriefingJob(ctx, sqlc.EnqueueBriefingJobParams{
+		ID: uuid.Must(uuid.NewV7()), FlightID: env.createFlight(ctx, t), UserID: uuid.Must(uuid.NewV7()),
+		Trigger: "create", MaxAgeSeconds: testMaxAgeSeconds,
+	})
+	require.ErrorIs(t, err, pgx.ErrNoRows, "flight of another user must not get a job")
+
+	active, err := env.queries.GetActiveBriefingJobByFlightID(ctx, sqlc.GetActiveBriefingJobByFlightIDParams{
+		FlightID: job.FlightID, UserID: env.userID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, job.ID, active.ID)
+	_, err = env.appPool.Exec(ctx, `
+		INSERT INTO app.briefing_job (id, flight_id, user_id, trigger, state, expires_at)
+		VALUES ($1, $2, $3, 'refresh', 'queued', now())`,
+		uuid.Must(uuid.NewV7()), job.FlightID, env.userID)
+	assertPGCode(t, err, "23505")
+
+	for _, column := range []string{"user_id = user_id", "expires_at = now()"} {
+		_, err = env.appPool.Exec(ctx, `UPDATE app.briefing_job SET `+column+` WHERE id = $1`, job.ID)
+		assertPGCode(t, err, "42501")
+	}
+	for _, code := range []string{
+		briefing.JobErrorAerodromeNotFound,
+		briefing.JobErrorInputsChanged,
+		briefing.JobErrorInternal,
+		briefing.JobErrorLeaseExpired,
+		briefing.JobErrorWorkerShutdown,
+	} {
+		_, err = env.appPool.Exec(ctx, `UPDATE app.briefing_job SET error_code = $2 WHERE id = $1`, job.ID, code)
+		require.NoError(t, err, code)
+	}
+
+	invalid := map[string]string{
+		"running without lease":  `state = 'running'`,
+		"queued with lease":      `claimed_by = 'w', lease_until = now()`,
+		"terminal not finished":  `state = 'failed'`,
+		"queued with finish":     `finished_at = now()`,
+		"reason without cancel":  `cancel_reason = 'user'`,
+		"unknown state":          `state = 'paused'`,
+		"unknown error code":     `error_code = 'other'`,
+		"unsupported trigger":    `trigger = 'scheduled'`,
+		"negative attempt count": `attempt = -1`,
+	}
+	for name, set := range invalid {
+		t.Run(name, func(t *testing.T) {
+			// as the owner, so that the constraint answers and not a missing grant
+			_, execErr := env.ownerPool.Exec(ctx, `UPDATE app.briefing_job SET `+set+` WHERE id = $1`, job.ID)
+			assertPGCode(t, execErr, "23514")
+		})
+	}
+
+	_, err = env.queries.RaiseFlightBriefingSequence(ctx, job.FlightID)
+	require.ErrorIs(t, err, pgx.ErrNoRows, "raise must not insert")
+	for _, want := range []int64{1, 2} {
+		seq, upsertErr := env.queries.UpsertFlightBriefingSequence(ctx, job.FlightID)
+		require.NoError(t, upsertErr)
+		assert.Equal(t, want, seq)
+	}
+	seq, err := env.queries.RaiseFlightBriefingSequence(ctx, job.FlightID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), seq)
+
+	_, err = env.appPool.Exec(ctx, `DELETE FROM app.flight_briefing_sequence WHERE flight_id = $1`, job.FlightID)
+	assertPGCode(t, err, "42501")
+
+	rows, err := env.queries.DeleteFlightByID(ctx, sqlc.DeleteFlightByIDParams{ID: job.FlightID, UserID: env.userID})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), rows)
+
+	var left int
+	require.NoError(t, env.appPool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM app.briefing_job) + (SELECT count(*) FROM app.flight_briefing_sequence)`,
+	).Scan(&left))
+	assert.Zero(t, left)
+}
+
+func TestBriefingJob_ClaimOrderAndSkipLocked(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+
+	expired := env.enqueue(ctx, t, -1)
+	first := env.enqueue(ctx, t, testMaxAgeSeconds)
+	second := env.enqueue(ctx, t, testMaxAgeSeconds)
+	exhausted := env.enqueue(ctx, t, testMaxAgeSeconds)
+	_, err := env.appPool.Exec(ctx, `UPDATE app.briefing_job SET attempt = $2 WHERE id = $1`,
+		exhausted.ID, testMaxAttempts)
+	require.NoError(t, err)
+
+	stats, err := env.queries.GetBriefingQueueStats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), stats.QueuedCount)
+	assert.Positive(t, stats.OldestAgeSeconds)
+
+	txA, err := env.appPool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = txA.Rollback(ctx) }()
+	txB, err := env.appPool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = txB.Rollback(ctx) }()
+
+	claimedA, err := env.queries.WithTx(txA).ClaimNextBriefingJob(ctx, claimParams("a", testLeaseSeconds))
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, claimedA.ID)
+	claimedB, err := env.queries.WithTx(txB).ClaimNextBriefingJob(ctx, claimParams("b", testLeaseSeconds))
+	require.NoError(t, err)
+	assert.Equal(t, second.ID, claimedB.ID)
+	require.NoError(t, txA.Commit(ctx))
+	require.NoError(t, txB.Commit(ctx))
+
+	assert.Equal(t, "running", claimedA.State)
+	assert.Equal(t, int32(1), claimedA.Attempt)
+	require.NotNil(t, claimedA.StartedAt)
+	require.NotNil(t, claimedA.LeaseUntil)
+	assert.InDelta(t, testLeaseSeconds, claimedA.LeaseUntil.Sub(*claimedA.StartedAt).Seconds(), 1)
+	assert.InDelta(t, testMaxAgeSeconds, first.ExpiresAt.Sub(first.EnqueuedAt).Seconds(), 0.001)
+
+	_, err = env.queries.ClaimNextBriefingJob(ctx, claimParams("c", testLeaseSeconds))
+	require.ErrorIs(t, err, pgx.ErrNoRows, "expired and exhausted jobs must stay unclaimed")
+
+	swept, err := env.queries.SweepStaleBriefingJob(ctx, sweepParams())
+	require.NoError(t, err)
+	assert.Equal(t, expired.ID, swept.ID)
+	assert.Equal(t, "expired", swept.State)
+	assert.Nil(t, swept.ErrorCode)
+	require.NotNil(t, swept.FinishedAt)
+	require.NotNil(t, swept.RetainUntil)
+}
+
+func TestBriefingJob_FencingReleaseAndSweep(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+	env.enqueue(ctx, t, testMaxAgeSeconds)
+
+	job, err := env.queries.ClaimNextBriefingJob(ctx, claimParams("a", testLeaseSeconds))
+	require.NoError(t, err)
+
+	for _, stale := range []struct {
+		worker  string
+		attempt int32
+	}{{worker: "b", attempt: job.Attempt}, {worker: "a", attempt: job.Attempt + 1}} {
+		rows, renewErr := env.queries.RenewBriefingJobLease(ctx, sqlc.RenewBriefingJobLeaseParams{
+			ID: job.ID, ClaimedBy: stale.worker, Attempt: stale.attempt, LeaseSeconds: testLeaseSeconds,
+		})
+		require.NoError(t, renewErr)
+		assert.Zero(t, rows)
+		rows, finishErr := env.queries.FinishBriefingJobSucceeded(ctx, sqlc.FinishBriefingJobSucceededParams{
+			ID: job.ID, ClaimedBy: stale.worker, Attempt: stale.attempt, RetentionSeconds: testRetentionSeconds,
+		})
+		require.NoError(t, finishErr)
+		assert.Zero(t, rows)
+		rows, failErr := env.queries.FailBriefingJob(ctx, sqlc.FailBriefingJobParams{
+			ID: job.ID, ClaimedBy: stale.worker, Attempt: stale.attempt,
+			ErrorCode: testErrorCode, RetentionSeconds: testRetentionSeconds,
+		})
+		require.NoError(t, failErr)
+		assert.Zero(t, rows)
+		rows, requeueErr := env.queries.RequeueBriefingJob(ctx, sqlc.RequeueBriefingJobParams{
+			ID: job.ID, ClaimedBy: stale.worker, Attempt: stale.attempt,
+		})
+		require.NoError(t, requeueErr)
+		assert.Zero(t, rows)
+	}
+
+	rows, err := env.queries.RenewBriefingJobLease(ctx, sqlc.RenewBriefingJobLeaseParams{
+		ID: job.ID, ClaimedBy: "a", Attempt: job.Attempt, LeaseSeconds: 2 * testLeaseSeconds,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), rows)
+	rows, err = env.queries.RequeueBriefingJob(ctx, sqlc.RequeueBriefingJobParams{
+		ID: job.ID, ClaimedBy: "a", Attempt: job.Attempt,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), rows)
+
+	release := sqlc.ReleaseBriefingJobsByWorkerParams{
+		ClaimedBy: "a", MaxAttempts: testMaxAttempts,
+		ErrorCode: testErrorCode, RetentionSeconds: testRetentionSeconds,
+	}
+	_, err = env.queries.ClaimNextBriefingJob(ctx, claimParams("a", testLeaseSeconds))
+	require.NoError(t, err)
+	released, err := env.queries.ReleaseBriefingJobsByWorker(ctx, release)
+	require.NoError(t, err)
+	require.Len(t, released, 1)
+	assert.Equal(t, "queued", released[0].State)
+	assert.Nil(t, released[0].FinishedAt)
+
+	_, err = env.queries.ClaimNextBriefingJob(ctx, claimParams("a", testLeaseSeconds))
+	require.NoError(t, err)
+	released, err = env.queries.ReleaseBriefingJobsByWorker(ctx, release)
+	require.NoError(t, err)
+	require.Len(t, released, 1)
+	assert.Equal(t, "failed", released[0].State, "no attempts left")
+	require.NotNil(t, released[0].ErrorCode)
+	assert.Equal(t, testErrorCode, *released[0].ErrorCode)
+
+	env.enqueue(ctx, t, testMaxAgeSeconds)
+	for attempt := 1; attempt <= testMaxAttempts; attempt++ {
+		_, err = env.queries.ClaimNextBriefingJob(ctx, claimParams("a", -1))
+		require.NoError(t, err)
+		swept, sweepErr := env.queries.SweepStaleBriefingJob(ctx, sweepParams())
+		require.NoError(t, sweepErr)
+		if attempt < testMaxAttempts {
+			assert.Equal(t, "queued", swept.State)
+			continue
+		}
+		assert.Equal(t, "failed", swept.State)
+	}
+	_, err = env.queries.SweepStaleBriefingJob(ctx, sweepParams())
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+}
+
+func TestBriefingJob_FinishCancelAndRetention(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+
+	env.enqueue(ctx, t, testMaxAgeSeconds)
+	job, err := env.queries.ClaimNextBriefingJob(ctx, claimParams("a", testLeaseSeconds))
+	require.NoError(t, err)
+
+	finish := sqlc.FinishBriefingJobSucceededParams{
+		ID: job.ID, ClaimedBy: "a", Attempt: job.Attempt, RetentionSeconds: testRetentionSeconds,
+	}
+	_, err = env.ownerPool.Exec(ctx, `UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, job.ID)
+	require.NoError(t, err)
+	rows, err := env.queries.FinishBriefingJobSucceeded(ctx, finish)
+	require.NoError(t, err)
+	assert.Zero(t, rows, "expired job must not finish")
+
+	_, err = env.ownerPool.Exec(ctx, `UPDATE app.briefing_job SET expires_at = now() + interval '1 hour' WHERE id = $1`,
+		job.ID)
+	require.NoError(t, err)
+	rows, err = env.queries.FinishBriefingJobSucceeded(ctx, finish)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), rows)
+
+	snapshot := seedFullSnapshot(ctx, t, env.appPool, env.queries, job.FlightID, 1)
+	rows, err = env.queries.SetBriefingJobSnapshot(ctx, sqlc.SetBriefingJobSnapshotParams{
+		ID: job.ID, SnapshotID: snapshot.snapshotID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), rows)
+
+	require.NoError(t, db.WithTx(ctx, env.appPool, func(txCtx context.Context, tx pgx.Tx) error {
+		q := env.queries.WithTx(tx)
+		if reasonErr := q.SetDeleteReason(txCtx, "retention"); reasonErr != nil {
+			return reasonErr
+		}
+		_, deleteErr := q.DeleteBriefingSnapshotByID(txCtx, sqlc.DeleteBriefingSnapshotByIDParams{
+			ID: snapshot.snapshotID, UserID: env.userID,
+		})
+		return deleteErr
+	}))
+	var state string
+	var snapshotID *uuid.UUID
+	read := `SELECT state, snapshot_id FROM app.briefing_job WHERE id = $1`
+	require.NoError(t, env.appPool.QueryRow(ctx, read, job.ID).Scan(&state, &snapshotID))
+	assert.Equal(t, "succeeded", state)
+	assert.Nil(t, snapshotID)
+
+	queued := env.enqueue(ctx, t, testMaxAgeSeconds)
+	cancel := sqlc.CancelBriefingJobByUserParams{
+		ID: queued.ID, FlightID: job.FlightID, UserID: env.userID, RetentionSeconds: -1,
+	}
+	_, err = env.queries.CancelBriefingJobByUser(ctx, cancel)
+	require.ErrorIs(t, err, pgx.ErrNoRows, "job of another flight")
+	cancel.FlightID = queued.FlightID
+	canceled, err := env.queries.CancelBriefingJobByUser(ctx, cancel)
+	require.NoError(t, err)
+	assert.Equal(t, "canceled", canceled.State)
+	require.NotNil(t, canceled.CancelReason)
+	assert.Equal(t, "user", *canceled.CancelReason)
+	_, err = env.queries.CancelBriefingJobByUser(ctx, cancel)
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+
+	// only the canceled job is past retain_until
+	rows, err = env.queries.DeleteRetiredBriefingJobs(ctx, 10)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), rows)
+	require.NoError(t, env.appPool.QueryRow(ctx, read, job.ID).Scan(&state, &snapshotID))
+}
+
+func TestBriefingJobMigration_DownAndUp(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+
+	sqlDB := stdlib.OpenDBFromPool(env.ownerPool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.SQLFiles(),
+		goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+
+	tables := func() int {
+		var count int
+		require.NoError(t, env.ownerPool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_tables
+			WHERE schemaname = 'app' AND tablename IN ('briefing_job', 'flight_briefing_sequence')`,
+		).Scan(&count))
+		return count
+	}
+
+	_, err = provider.DownTo(ctx, 2)
+	require.NoError(t, err)
+	assert.Zero(t, tables())
+	_, err = provider.Up(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, tables())
 }

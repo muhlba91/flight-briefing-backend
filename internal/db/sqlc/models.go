@@ -41,6 +41,26 @@ type AppAppUser struct {
 	LastLoginAt time.Time `json:"last_login_at"`
 }
 
+type AppBriefingJob struct {
+	ID           uuid.UUID  `json:"id"`
+	FlightID     uuid.UUID  `json:"flight_id"`
+	UserID       uuid.UUID  `json:"user_id"`
+	Trigger      string     `json:"trigger"`
+	State        string     `json:"state"`
+	Attempt      int32      `json:"attempt"`
+	ClaimedBy    *string    `json:"claimed_by"`
+	LeaseUntil   *time.Time `json:"lease_until"`
+	Progress     []byte     `json:"progress"`
+	ErrorCode    *string    `json:"error_code"`
+	CancelReason *string    `json:"cancel_reason"`
+	SnapshotID   *uuid.UUID `json:"snapshot_id"`
+	EnqueuedAt   time.Time  `json:"enqueued_at"`
+	StartedAt    *time.Time `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	RetainUntil  *time.Time `json:"retain_until"`
+}
+
 type AppBriefingSnapshot struct {
 	ID            uuid.UUID  `json:"id"`
 	FlightID      uuid.UUID  `json:"flight_id"`
@@ -91,6 +111,11 @@ type AppFlight struct {
 	BriefedAt         *time.Time `json:"briefed_at"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+type AppFlightBriefingSequence struct {
+	FlightID uuid.UUID `json:"flight_id"`
+	Seq      int64     `json:"seq"`
 }
 
 type AppImport struct {
