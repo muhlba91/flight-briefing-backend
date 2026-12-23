@@ -90,6 +90,8 @@ func (s *Service) evaluateQuickCheckSnapshot(
 ) (evaluatedQuickCheck, error) {
 	inputs, err := s.loadEvaluationInputs(
 		ctx,
+		sqlc.New(s.pool),
+		s.loadSeedAerodromeBundleTx,
 		userID,
 		targetICAO,
 		etdUTC,
@@ -104,6 +106,15 @@ func (s *Service) evaluateQuickCheckSnapshot(
 	}
 
 	stationReports := s.fetchAndParseStations(ctx, inputs.selectedStations, inputs.nowUTC, bypassCache)
+	return s.evaluateLoadedQuickCheck(inputs, stationReports, targetICAO, etdUTC)
+}
+
+func (s *Service) evaluateLoadedQuickCheck(
+	inputs loadedEvalInputs,
+	stationReports []StationReportInput,
+	targetICAO string,
+	etdUTC time.Time,
+) (evaluatedQuickCheck, error) {
 	evalRes, err := Evaluate(buildQuickCheckEvalInput(inputs, stationReports, s.rules))
 	if err != nil {
 		return evaluatedQuickCheck{}, fmt.Errorf("failed to evaluate quick check: %w", err)
@@ -166,7 +177,7 @@ func (s *Service) createQuickCheckFlightTx(
 			return fmt.Errorf("failed to create flight: %w", createErr)
 		}
 
-		createdSnap, createErr = persistSnapshotTx(
+		createdSnap, _, createErr = persistSnapshotTx(
 			txCtx,
 			q,
 			snapID,
@@ -206,7 +217,9 @@ func flightBriefingInputsEqual(a, b sqlc.AppFlight) bool {
 		int32PtrEqual(a.EtdBeforeMin, b.EtdBeforeMin) &&
 		int32PtrEqual(a.EtdAfterMin, b.EtdAfterMin) &&
 		uuidPtrEqual(a.RegistrationID, b.RegistrationID) &&
-		strPtrEqual(a.TargetAerodrome, b.TargetAerodrome)
+		strPtrEqual(a.TargetAerodrome, b.TargetAerodrome) &&
+		uuidPtrEqual(a.RouteID, b.RouteID) &&
+		strPtrEqual(a.AlternateIcao, b.AlternateIcao)
 }
 
 func int32PtrEqual(a, b *int32) bool {
@@ -329,8 +342,11 @@ func unmarshalDirection(raw []byte) *Direction {
 	return &dir
 }
 
+// loadEvaluationInputs reads with q and loadBundle, so that a caller inside a transaction stays on its connection.
 func (s *Service) loadEvaluationInputs(
 	ctx context.Context,
+	q *sqlc.Queries,
+	loadBundle func(context.Context, string) (seedAerodromeBundle, error),
 	userID uuid.UUID,
 	aerodromeICAO string,
 	etdUTC time.Time,
@@ -342,7 +358,6 @@ func (s *Service) loadEvaluationInputs(
 ) (loadedEvalInputs, error) {
 	nowUTC := s.nowUTC()
 
-	q := sqlc.New(s.pool)
 	settingsRow, err := loadSettingsOrEnsure(ctx, q, userID)
 	if err != nil {
 		return loadedEvalInputs{}, err
@@ -358,7 +373,7 @@ func (s *Service) loadEvaluationInputs(
 		}}}
 	}
 
-	bundle, err := s.loadSeedAerodromeBundleTx(ctx, aerodromeICAO)
+	bundle, err := loadBundle(ctx, aerodromeICAO)
 	if err != nil {
 		return loadedEvalInputs{}, err
 	}
@@ -457,43 +472,53 @@ func (s *Service) loadSeedAerodromeBundleTx(
 ) (seedAerodromeBundle, error) {
 	var bundle seedAerodromeBundle
 	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
-		tq := sqlc.New(tx)
 		var loadErr error
-		bundle.seedInfo, bundle.seedState, loadErr = loadSeedInfo(txCtx, tq)
-		if loadErr != nil {
-			return loadErr
-		}
-		if bundle.seedInfo.ID == nil {
-			return ErrAerodromeNotFound
-		}
-
-		bundle.aerodrome, loadErr = tq.GetSeedAerodromeByVersionAndICAO(
-			txCtx,
-			sqlc.GetSeedAerodromeByVersionAndICAOParams{
-				VersionID: *bundle.seedInfo.ID,
-				Icao:      aerodromeICAO,
-			},
-		)
-		if loadErr != nil {
-			if errors.Is(loadErr, pgx.ErrNoRows) {
-				return ErrAerodromeNotFound
-			}
-			return fmt.Errorf("failed to load aerodrome %q: %w", aerodromeICAO, loadErr)
-		}
-
-		bundle.runways, loadErr = tq.ListRunwaysByAerodromeID(txCtx, bundle.aerodrome.ID)
-		if loadErr != nil {
-			return fmt.Errorf("failed to list runways: %w", loadErr)
-		}
-
-		bundle.stations, loadErr = tq.ListSeedStationsByVersion(txCtx, *bundle.seedInfo.ID)
-		if loadErr != nil {
-			return fmt.Errorf("failed to list seed stations: %w", loadErr)
-		}
-		return nil
+		bundle, loadErr = loadSeedAerodromeBundle(txCtx, sqlc.New(tx), aerodromeICAO)
+		return loadErr
 	})
 	if err != nil {
 		return seedAerodromeBundle{}, err
+	}
+	return bundle, nil
+}
+
+func loadSeedAerodromeBundle(
+	ctx context.Context,
+	q *sqlc.Queries,
+	aerodromeICAO string,
+) (seedAerodromeBundle, error) {
+	var bundle seedAerodromeBundle
+	var err error
+	bundle.seedInfo, bundle.seedState, err = loadSeedInfo(ctx, q)
+	if err != nil {
+		return seedAerodromeBundle{}, err
+	}
+	if bundle.seedInfo.ID == nil {
+		return seedAerodromeBundle{}, ErrAerodromeNotFound
+	}
+
+	bundle.aerodrome, err = q.GetSeedAerodromeByVersionAndICAO(
+		ctx,
+		sqlc.GetSeedAerodromeByVersionAndICAOParams{
+			VersionID: *bundle.seedInfo.ID,
+			Icao:      aerodromeICAO,
+		},
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return seedAerodromeBundle{}, ErrAerodromeNotFound
+		}
+		return seedAerodromeBundle{}, fmt.Errorf("failed to load aerodrome %q: %w", aerodromeICAO, err)
+	}
+
+	bundle.runways, err = q.ListRunwaysByAerodromeID(ctx, bundle.aerodrome.ID)
+	if err != nil {
+		return seedAerodromeBundle{}, fmt.Errorf("failed to list runways: %w", err)
+	}
+
+	bundle.stations, err = q.ListSeedStationsByVersion(ctx, *bundle.seedInfo.ID)
+	if err != nil {
+		return seedAerodromeBundle{}, fmt.Errorf("failed to list seed stations: %w", err)
 	}
 	return bundle, nil
 }
@@ -717,13 +742,13 @@ func appendNextSnapshotTx(
 	flightParams map[string]any,
 	evalRes EvalResult,
 	seedState SeedSourceState,
-) error {
+) (uuid.UUID, int64, error) {
 	nextVer, err := q.GetNextSnapshotVersionNo(ctx, sqlc.GetNextSnapshotVersionNoParams{
 		FlightID: flightID,
 		UserID:   userID,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to compute next snapshot version: %w", err)
+		return uuid.Nil, 0, fmt.Errorf("failed to compute next snapshot version: %w", err)
 	}
 
 	var supersedesID *uuid.UUID
@@ -735,10 +760,10 @@ func appendNextSnapshotTx(
 		id := prev.ID
 		supersedesID = &id
 	} else if !errors.Is(prevErr, pgx.ErrNoRows) {
-		return fmt.Errorf("failed to load previous snapshot: %w", prevErr)
+		return uuid.Nil, 0, fmt.Errorf("failed to load previous snapshot: %w", prevErr)
 	}
 
-	_, err = persistSnapshotTx(
+	snap, sequence, err := persistSnapshotTx(
 		ctx,
 		q,
 		mustUUIDv7(),
@@ -751,7 +776,7 @@ func appendNextSnapshotTx(
 		evalRes,
 		seedState,
 	)
-	return err
+	return snap.ID, sequence, err
 }
 
 func persistSnapshotTx(
@@ -766,29 +791,34 @@ func persistSnapshotTx(
 	flightParams map[string]any,
 	evalRes EvalResult,
 	seedState SeedSourceState,
-) (sqlc.AppBriefingSnapshot, error) {
-	if err := verifySeedStateForSnapshotTx(ctx, q, seedState); err != nil {
-		return sqlc.AppBriefingSnapshot{}, err
+) (sqlc.AppBriefingSnapshot, int64, error) {
+	// lock order: the sequence row comes before the shared seed advisory lock
+	sequence, err := q.UpsertFlightBriefingSequence(ctx, flightID)
+	if err != nil {
+		return sqlc.AppBriefingSnapshot{}, 0, fmt.Errorf("failed to raise briefing sequence: %w", err)
+	}
+	if err = verifySeedStateForSnapshotTx(ctx, q, seedState); err != nil {
+		return sqlc.AppBriefingSnapshot{}, 0, err
 	}
 	overallBytes, err := json.Marshal(evalRes.Overall)
 	if err != nil {
-		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal overall direction: %w", err)
+		return sqlc.AppBriefingSnapshot{}, 0, fmt.Errorf("failed to marshal overall direction: %w", err)
 	}
 	autoDirBytes, err := json.Marshal(evalRes.AutoDirection)
 	if err != nil {
-		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal auto direction: %w", err)
+		return sqlc.AppBriefingSnapshot{}, 0, fmt.Errorf("failed to marshal auto direction: %w", err)
 	}
 	inputsStatusBytes, err := json.Marshal(evalRes.InputsStatus)
 	if err != nil {
-		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal inputs status: %w", err)
+		return sqlc.AppBriefingSnapshot{}, 0, fmt.Errorf("failed to marshal inputs status: %w", err)
 	}
 	flightParamsBytes, err := json.Marshal(flightParams)
 	if err != nil {
-		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal flight params: %w", err)
+		return sqlc.AppBriefingSnapshot{}, 0, fmt.Errorf("failed to marshal flight params: %w", err)
 	}
 	computedBytes, err := json.Marshal(evalRes.Computed)
 	if err != nil {
-		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to marshal computed metadata: %w", err)
+		return sqlc.AppBriefingSnapshot{}, 0, fmt.Errorf("failed to marshal computed metadata: %w", err)
 	}
 
 	snapRow, err := q.CreateBriefingSnapshot(ctx, sqlc.CreateBriefingSnapshotParams{
@@ -806,13 +836,13 @@ func persistSnapshotTx(
 		OldestInputAt: evalRes.OldestInputAt,
 	})
 	if err != nil {
-		return sqlc.AppBriefingSnapshot{}, fmt.Errorf("failed to create briefing snapshot: %w", err)
+		return sqlc.AppBriefingSnapshot{}, 0, fmt.Errorf("failed to create briefing snapshot: %w", err)
 	}
 
 	if err = persistSnapshotChildrenTx(ctx, q, snapshotID, evalRes); err != nil {
-		return sqlc.AppBriefingSnapshot{}, err
+		return sqlc.AppBriefingSnapshot{}, 0, err
 	}
-	return snapRow, nil
+	return snapRow, sequence, nil
 }
 
 func verifySeedStateForSnapshotTx(

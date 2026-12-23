@@ -305,7 +305,7 @@ func (s *Service) RefreshFlight(ctx context.Context, userID, flightID uuid.UUID)
 		if !flightBriefingInputsEqual(locked, flight) {
 			return fmt.Errorf("%w: flight parameters changed concurrently", ErrConflict)
 		}
-		if appErr := appendNextSnapshotTx(
+		if _, _, appErr := appendNextSnapshotTx(
 			txCtx,
 			tq,
 			userID,
@@ -435,6 +435,13 @@ func (s *Service) DeleteFlight(ctx context.Context, userID, flightID uuid.UUID) 
 			return fmt.Errorf("failed to lock flight for delete: %w", err)
 		}
 
+		// the cascade has no guaranteed order, and the job must be locked before the sequence
+		if err := q.DeleteBriefingJobsByFlightID(txCtx, sqlc.DeleteBriefingJobsByFlightIDParams{
+			FlightID: flightID,
+			UserID:   userID,
+		}); err != nil {
+			return fmt.Errorf("failed to delete flight briefing jobs: %w", err)
+		}
 		if err := q.SetDeleteReason(txCtx, deleteReasonFlight); err != nil {
 			return fmt.Errorf("failed to set snapshot delete reason: %w", err)
 		}
