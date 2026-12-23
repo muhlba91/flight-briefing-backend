@@ -4,8 +4,6 @@ The backend is one Go binary with three commands: `migrate` applies embedded Pos
 
 ## Overview
 
-Solid lines exist today; dashed lines are planned.
-
 ```mermaid
 flowchart LR
     pilot(["Pilot's browser"])
@@ -17,7 +15,7 @@ flowchart LR
     subgraph backend["Backend (one binary)"]
         api["API listener :8080"]
         internal["Internal listener :9090 (/healthz, /readyz, /status, /metrics)"]
-        jobs["Background jobs"]
+        jobs["Briefing job worker"]
     end
 
     db[("PostgreSQL 19")]
@@ -29,11 +27,11 @@ flowchart LR
     api -->|lazy OIDC discovery and token exchange| idp
     api -->|pgxpool and sqlc| db
     api -->|single-station METAR and TAF| sources
-    jobs -.-> db
-    jobs -.-> sources
+    jobs --> db
+    jobs --> sources
 ```
 
-In local development the frontend's dev and preview servers forward `/api` to the backend. Asynchronous briefing execution for planned multi-source jobs is specified in [ADR 9](adr/0009-asynchronous-briefing-execution.md).
+In local development the frontend's dev and preview servers forward `/api` to the backend. The API is still synchronous: creating and refreshing a flight fetch weather inside the request, and nothing queues briefing jobs yet. [`adr/0009-asynchronous-briefing-execution.md`](adr/0009-asynchronous-briefing-execution.md) and [`adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`](adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md) move both to the [job model](#briefing-jobs).
 
 ## Ports
 
@@ -80,7 +78,7 @@ flowchart TD
     queries["internal/db/queries/*.sql"] -.->|make generate| db
 ```
 
-- `cmd/flight-briefing-backend`: entry point, subcommands (`serve`, `migrate`, `seed`), embedded rule validation at startup, pool and signal handling
+- `cmd/flight-briefing-backend`: entry point, subcommands (`serve`, `migrate`, `seed`), embedded rule validation at startup, pool, signal handling and shutdown order
 - `internal/configuration`: command line and environment variables, parsed by [kong](https://github.com/alecthomas/kong)
 - `internal/logging`: JSON logger and structured log keys
 - `internal/db`: PostgreSQL pool, transaction helper, embedded `goose` migrations, reference seed loader and `sqlc` queries
@@ -88,7 +86,7 @@ flowchart TD
 - `internal/daylight`: Meeus/NOAA solar ephemeris for BCMT, sunrise, sunset, ECET and daylight margin checks
 - `internal/crosswind`: runway filtering, analytical worst-case wind sweeps, conservative rounding and tie-breaking
 - `internal/weather`: NOAA AWC single-station HTTP client with TTL cache and cooldown, strict METAR/TAF parsers, station selector and TAF timeline evaluator
-- `internal/briefing`: deterministic minima engine, quick-check/flight orchestration, snapshot persistence and change-since-mark diffing
+- `internal/briefing`: deterministic minima engine, quick-check/flight orchestration, snapshot persistence, change-since-mark diffing and the briefing job worker
 - `internal/auth`: generic OIDC PKCE login with lazy discovery, server-side sessions, CSRF protection, per-IP auth rate limiting and auth metrics
 - `internal/profiles`: YAML and JSON import parser, plausibility and raise-only validation, canonical hashing and revision diffing
 - `internal/api`: server code generated from `api/openapi.yaml` and its handlers
@@ -128,14 +126,47 @@ erDiagram
     briefing_snapshot ||--o{ snapshot_reference : "snapshot_id"
     briefing_snapshot ||--o{ finding : "snapshot_id"
     briefing_snapshot ||--o{ not_checked_item : "snapshot_id"
+    app_user ||--o{ briefing_job : "user_id"
+    flight ||--o{ briefing_job : "flight_id"
+    flight ||--o| flight_briefing_sequence : "flight_id"
+    briefing_job }o--o| briefing_snapshot : "snapshot_id"
 ```
+
+## Briefing Jobs
+
+`serve` runs a worker for briefing jobs. Each job is one row in `app.briefing_job`, which it keeps across attempts.
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: enqueue
+    queued --> running: claim, attempt + 1
+    running --> succeeded: snapshot written
+    running --> queued: lease lost, inputs changed, shutdown, panic or database error, attempts left
+    running --> failed: no attempts left or permanent error
+    queued --> canceled: cancel
+    running --> canceled: cancel
+    queued --> expired: expires_at passed
+    running --> expired: expires_at passed
+```
+
+- A flight has at most one `queued` or `running` job. Queuing again returns that job, unless it is overdue: then it is expired and a new job is queued.
+- A worker claims only jobs of flights with neither a route nor an alternate, because it cannot evaluate those. This also holds for an older instance still running during an upgrade.
+- The transactions in which the worker enqueues, claims, finishes, requeues, cancels, sweeps or releases a job have a 10 s limit in PostgreSQL (`transaction_timeout`) and in the process, so a paused or lost instance cannot keep a lock or commit late.
+- A run claims a job with a lease, selects the stations, fetches the weather while renewing the lease and writes the snapshot in one final transaction. That transaction locks the flight and succeeds only while the run still holds the job and `expires_at` has not passed, so a canceled, superseded or expired run writes nothing.
+- When the flight, the selected stations or the reference seed changed during the run, the job returns to `queued` while attempts remain and fails once none are left. Unlike in ADR 9, stations are selected when a run starts, not when the job is queued. Minima, aircraft and settings are read in the final transaction.
+- Missing or failed weather still writes a snapshot, which records what could not be checked. A run ending in an error writes none.
+- A sweeper returns jobs with a lost lease to `queued` or `failed`, expires overdue ones and deletes finished jobs after the retention time.
+- Lease, expiry and retention times are written and compared on the database clock.
+- Locks are taken in one order: flight, job, sequence, then the shared seed advisory lock.
+- `app.flight_briefing_sequence` counts per flight and rises with every job state change and snapshot insert, to mark changes for status polling.
 
 ## Database, Migrations and Immutability
 
 - Deployments run `flight-briefing-backend migrate` as an init container from the same image as `serve`, connecting under the non-superuser owner role (`flight_briefing_owner`) with `goose`'s PostgreSQL session locker so concurrent runs serialize safely. The initial schema migration fails loudly if `flight_briefing_app` does not exist.
 - Reference aerodrome, runway, weather station and default station-pin data is loaded separately through `flight-briefing-backend seed --file <path>` under `DB_OWNER_URL` after `migrate`. The container image contains no seed file; operators mount a seed YAML file at runtime (`deploy/dev/seed-fixture.yaml` shows the expected format), and the loader validates the file, updates `reference.source_manifest` and backfills default station pins for users who have none yet. Cited-edition immutability, canonical hashing, in-place `edition_valid_to` updates, concurrency checks and `--allow-older` rollbacks are specified in [Seed Immutability and Rollback](maintenance.md#seed-immutability-and-rollback). Before any seed is loaded, `/readyz` returns 200 and `/status` reports `missing`.
 - Migration 0002 allows null ratings on informational awareness notes (`kind = 'note'`, enforced by `chk_finding_kind_rating`). It also bounds flight ETD window offsets to 0 to 1440 minutes via `chk_flight_etd_window`, indexes `app.snapshot_reference (ref_id)` for cited-edition checks and indexes `app.flight (briefed_snapshot_id)` via `idx_flight_briefed_snapshot_id` for marked-snapshot lookups.
-- `serve` connects as `flight_briefing_app` with least-privilege grants: no DDL rights, `USAGE` on `public` with `SELECT` on `public.goose_db_version`, read-only access to `reference.*`, column-level `UPDATE` on `app.app_user (email, last_login_at)` and `app.session (last_seen_at, expires_at, revoked_at)`, `SELECT, INSERT` only on append-only history tables (`app.import`, `app.pilot_profile_revision`, `app.personal_minima_revision`), `SELECT, INSERT, UPDATE (status, confirmed_at)` only on `app.aircraft_type_revision` and `app.registration_revision`, and no `UPDATE` privilege on the five snapshot tables.
+- Migration 0003 adds `app.briefing_job` and `app.flight_briefing_sequence`, both deleted with their flight.
+- `serve` connects as `flight_briefing_app` with least-privilege grants: no DDL rights, `USAGE` on `public` with `SELECT` on `public.goose_db_version`, read-only access to `reference.*`, column-level `UPDATE` on `app.app_user (email, last_login_at)` and `app.session (last_seen_at, expires_at, revoked_at)`, `SELECT, INSERT` only on append-only history tables (`app.import`, `app.pilot_profile_revision`, `app.personal_minima_revision`), `SELECT, INSERT, UPDATE (status, confirmed_at)` only on `app.aircraft_type_revision` and `app.registration_revision`, `SELECT, INSERT, DELETE, UPDATE (state, attempt, claimed_by, lease_until, progress, error_code, cancel_reason, snapshot_id, started_at, finished_at, retain_until)` on `app.briefing_job`, `SELECT, INSERT, UPDATE (seq)` on `app.flight_briefing_sequence` and no `UPDATE` privilege on the five snapshot tables.
 - `/readyz` queries `public.goose_db_version` as `flight_briefing_app` and returns 503 while the applied schema version is older than the migrations embedded in the binary. A newer schema version is accepted, so migrations must remain backward-compatible with the previous application version (expand and contract) across rolling upgrades.
 - Database `BEFORE UPDATE` and `BEFORE DELETE` triggers on `app.briefing_snapshot`, `app.snapshot_input`, `app.snapshot_reference`, `app.finding` and `app.not_checked_item` block in-place updates and require a transaction-local `app.delete_reason` setting (`retention` or `flight_delete`) before any snapshot deletion.
 - `app.aircraft_type` and `app.registration` carry `deleted_at` with partial unique indexes on active rows (`WHERE deleted_at IS NULL`): unused entries hard-delete and cascade their revisions, while entries referenced by flights (or types with soft-deleted registrations) soft-delete so historical flights remain readable and the same code or registration can be recreated cleanly.
@@ -163,6 +194,7 @@ erDiagram
   - `weather_awc_cache_events_total`: weather cache lookups by `kind` and `event` (`hit`, `miss`, `bypass`, `cooldown`)
   - `weather_awc_semaphore_wait_seconds`: time in seconds spent waiting to acquire the global NOAA AWC concurrency semaphore
   - `weather_parse_unknown_tokens_total`: unrecognized weather report tokens by `report_kind` (`METAR`, `SPECI`, `TAF`)
+  - `briefing_job_*`: the job queue and its runs, listed in [`operations.md`](operations.md#briefing-job-metrics-and-alerts)
   - Standard Go runtime and process collectors
 
-On SIGINT or SIGTERM both servers stop accepting connections and wait up to 65 s for running requests. See [Operations](operations.md) for production timeouts, roles and deployment order.
+On SIGINT or SIGTERM the worker stops and releases its briefing jobs within 10 s, then both servers stop accepting connections and wait up to 65 s for running requests. See `operations.md` for production timeouts, roles and deployment order.

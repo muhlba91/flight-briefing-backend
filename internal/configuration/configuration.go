@@ -45,6 +45,14 @@ const (
 	defaultAWCTafCacheTTL    = 10 * time.Minute
 	defaultAWCRefreshCool    = 15 * time.Second
 	defaultAWCMaxConcurrency = 8
+	defaultJobWorkers        = 2
+	defaultJobPollInterval   = time.Second
+	defaultJobLeaseTTL       = 90 * time.Second
+	defaultJobRenewInterval  = 20 * time.Second
+	defaultJobSweepInterval  = 15 * time.Second
+	defaultJobMaxAttempts    = 3
+	defaultJobMaxAge         = 6 * time.Minute
+	defaultJobRetention      = 168 * time.Hour
 )
 
 // TimeoutBudget holds the startup timeout parameters validated for end-to-end consistency.
@@ -119,6 +127,22 @@ type Config struct {
 	AWCRefreshCooldown time.Duration `default:"${awc_refresh_cooldown}" env:"AWC_REFRESH_COOLDOWN" help:"Minimum cooldown between forced AWC refreshes."`
 	// AWCMaxConcurrency is the maximum number of concurrent outbound AWC requests, defaults to 8.
 	AWCMaxConcurrency int `default:"${awc_max_concurrency}" env:"AWC_MAX_CONCURRENCY" help:"Maximum concurrent outbound AWC requests."`
+	// JobWorkers is the number of briefing jobs run at the same time, defaults to 2.
+	JobWorkers int `default:"${job_workers}" env:"JOB_WORKERS" help:"Briefing jobs run at the same time."`
+	// JobPollInterval is the wait before an idle worker looks for a queued job again, defaults to 1s.
+	JobPollInterval time.Duration `default:"${job_poll_interval}" env:"JOB_POLL_INTERVAL" help:"Wait before an idle worker looks for a job."`
+	// JobLeaseTTL is how long a claimed job stays with its worker without renewal, defaults to 90s.
+	JobLeaseTTL time.Duration `default:"${job_lease_ttl}" env:"JOB_LEASE_TTL" help:"Lease lifetime of a claimed job."`
+	// JobRenewInterval is the time between lease renewals of a running job, defaults to 20s.
+	JobRenewInterval time.Duration `default:"${job_renew_interval}" env:"JOB_RENEW_INTERVAL" help:"Time between lease renewals."`
+	// JobSweepInterval is the time between sweeps of stale and old jobs and queue measurements, defaults to 15s.
+	JobSweepInterval time.Duration `default:"${job_sweep_interval}" env:"JOB_SWEEP_INTERVAL" help:"Time between sweeps of stale and old jobs and queue measurements."`
+	// JobMaxAttempts is the number of claims after which a job fails, defaults to 3.
+	JobMaxAttempts int32 `default:"${job_max_attempts}" env:"JOB_MAX_ATTEMPTS" help:"Attempts after which a job fails."`
+	// JobMaxAge is the time from enqueue after which a job expires, defaults to 6m.
+	JobMaxAge time.Duration `default:"${job_max_age}" env:"JOB_MAX_AGE" help:"Time after which a job expires."`
+	// JobRetention is how long a finished job is kept, defaults to 168h.
+	JobRetention time.Duration `default:"${job_retention}" env:"JOB_RETENTION" help:"Time a finished job is kept."`
 }
 
 // CLI holds the selected subcommand and its parsed configuration.
@@ -165,6 +189,14 @@ func Parse(args []string) (*CLI, error) {
 			"awc_taf_cache_ttl":    defaultAWCTafCacheTTL.String(),
 			"awc_refresh_cooldown": defaultAWCRefreshCool.String(),
 			"awc_max_concurrency":  strconv.Itoa(defaultAWCMaxConcurrency),
+			"job_workers":          strconv.Itoa(defaultJobWorkers),
+			"job_poll_interval":    defaultJobPollInterval.String(),
+			"job_lease_ttl":        defaultJobLeaseTTL.String(),
+			"job_renew_interval":   defaultJobRenewInterval.String(),
+			"job_sweep_interval":   defaultJobSweepInterval.String(),
+			"job_max_attempts":     strconv.Itoa(defaultJobMaxAttempts),
+			"job_max_age":          defaultJobMaxAge.String(),
+			"job_retention":        defaultJobRetention.String(),
 		},
 	)
 	if err != nil {
@@ -236,6 +268,55 @@ func validateServeConfig(cfg Config) error {
 	}
 	if cfg.AWCMaxConcurrency <= 0 {
 		return fmt.Errorf("%w: awc_max_concurrency must be positive", errInvalidConfig)
+	}
+	return validateJobConfig(cfg)
+}
+
+func validateJobConfig(cfg Config) error {
+	positive := []struct {
+		name  string
+		value int64
+	}{
+		{name: "job_workers", value: int64(cfg.JobWorkers)},
+		{name: "job_poll_interval", value: int64(cfg.JobPollInterval)},
+		{name: "job_lease_ttl", value: int64(cfg.JobLeaseTTL)},
+		{name: "job_renew_interval", value: int64(cfg.JobRenewInterval)},
+		{name: "job_sweep_interval", value: int64(cfg.JobSweepInterval)},
+		{name: "job_max_attempts", value: int64(cfg.JobMaxAttempts)},
+		{name: "job_max_age", value: int64(cfg.JobMaxAge)},
+		{name: "job_retention", value: int64(cfg.JobRetention)},
+	}
+	for _, setting := range positive {
+		if setting.value <= 0 {
+			return fmt.Errorf("%w: %s must be positive", errInvalidConfig, setting.name)
+		}
+	}
+	// written as differences and quotients, so that huge values cannot overflow
+	if cfg.JobLeaseTTL-cfg.JobRenewInterval <= briefing.JobFinalizeTimeout {
+		return fmt.Errorf(
+			"%w: job_lease_ttl (%s) must exceed job_renew_interval (%s) + the final transaction timeout (%s)",
+			errInvalidConfig,
+			cfg.JobLeaseTTL,
+			cfg.JobRenewInterval,
+			briefing.JobFinalizeTimeout,
+		)
+	}
+	if cfg.JobSweepInterval >= cfg.JobLeaseTTL {
+		return fmt.Errorf(
+			"%w: job_sweep_interval (%s) must be shorter than job_lease_ttl (%s)",
+			errInvalidConfig,
+			cfg.JobSweepInterval,
+			cfg.JobLeaseTTL,
+		)
+	}
+	if time.Duration(cfg.JobMaxAttempts) > (cfg.JobMaxAge-1)/briefing.DefaultFetchDeadline {
+		return fmt.Errorf(
+			"%w: job_max_age (%s) must exceed job_max_attempts (%d) * fetch deadline (%s)",
+			errInvalidConfig,
+			cfg.JobMaxAge,
+			cfg.JobMaxAttempts,
+			briefing.DefaultFetchDeadline,
+		)
 	}
 	return nil
 }

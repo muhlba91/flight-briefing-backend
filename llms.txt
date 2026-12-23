@@ -12,7 +12,7 @@
 - [`docs/rules.md`](docs/rules.md): rating levels, embedded limits and deterministic evaluation rules
 - [`docs/data-sources.md`](docs/data-sources.md): NOAA AWC weather client and reference seed lifecycle
 - [`docs/maintenance.md`](docs/maintenance.md): upkeep guide for embedded limits, reference seeds, dev fixture and golden parser tooling (`scripts/generate_mivek_golden.py` and `scripts/requirements-mivek.txt`)
-- [`docs/operations.md`](docs/operations.md): production roles, environment variables, timeout budgets, gateway contract and deployment order
+- [`docs/operations.md`](docs/operations.md): production roles, environment variables, timeout budgets, briefing job metrics and alerts, gateway contract and deployment order
 - [`docs/adr/`](docs/adr/): architecture decision records (including [`docs/adr/0009-asynchronous-briefing-execution.md`](docs/adr/0009-asynchronous-briefing-execution.md) and [`docs/adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`](docs/adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md))
 - [`api/openapi.yaml`](api/openapi.yaml): API contract
 - [`docs/development.md`](docs/development.md): tool setup, checks, releases

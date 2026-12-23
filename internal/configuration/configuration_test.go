@@ -41,6 +41,14 @@ func clearEnv(t *testing.T) {
 		"AWC_TAF_CACHE_TTL",
 		"AWC_REFRESH_COOLDOWN",
 		"AWC_MAX_CONCURRENCY",
+		"JOB_WORKERS",
+		"JOB_POLL_INTERVAL",
+		"JOB_LEASE_TTL",
+		"JOB_RENEW_INTERVAL",
+		"JOB_SWEEP_INTERVAL",
+		"JOB_MAX_ATTEMPTS",
+		"JOB_MAX_AGE",
+		"JOB_RETENTION",
 	} {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
@@ -61,6 +69,14 @@ func TestParse_Serve(t *testing.T) {
 		AWCTafCacheTTL:     10 * time.Minute,
 		AWCRefreshCooldown: 15 * time.Second,
 		AWCMaxConcurrency:  8,
+		JobWorkers:         2,
+		JobPollInterval:    time.Second,
+		JobLeaseTTL:        90 * time.Second,
+		JobRenewInterval:   20 * time.Second,
+		JobSweepInterval:   15 * time.Second,
+		JobMaxAttempts:     3,
+		JobMaxAge:          6 * time.Minute,
+		JobRetention:       168 * time.Hour,
 	}
 
 	tests := []struct {
@@ -92,6 +108,14 @@ func TestParse_Serve(t *testing.T) {
 				"AWC_TAF_CACHE_TTL":    "6m",
 				"AWC_REFRESH_COOLDOWN": "30s",
 				"AWC_MAX_CONCURRENCY":  "4",
+				"JOB_WORKERS":          "3",
+				"JOB_POLL_INTERVAL":    "2s",
+				"JOB_LEASE_TTL":        "1m",
+				"JOB_RENEW_INTERVAL":   "10s",
+				"JOB_SWEEP_INTERVAL":   "5s",
+				"JOB_MAX_ATTEMPTS":     "4",
+				"JOB_MAX_AGE":          "10m",
+				"JOB_RETENTION":        "24h",
 			},
 			expected: configuration.Config{
 				APIAddress:         ":1",
@@ -112,6 +136,14 @@ func TestParse_Serve(t *testing.T) {
 				AWCTafCacheTTL:     6 * time.Minute,
 				AWCRefreshCooldown: 30 * time.Second,
 				AWCMaxConcurrency:  4,
+				JobWorkers:         3,
+				JobPollInterval:    2 * time.Second,
+				JobLeaseTTL:        time.Minute,
+				JobRenewInterval:   10 * time.Second,
+				JobSweepInterval:   5 * time.Second,
+				JobMaxAttempts:     4,
+				JobMaxAge:          10 * time.Minute,
+				JobRetention:       24 * time.Hour,
 			},
 		},
 		{
@@ -151,6 +183,9 @@ func TestParse_Serve(t *testing.T) {
 				"AWC_TAF_CACHE_TTL":    "   ",
 				"AWC_REFRESH_COOLDOWN": "   ",
 				"AWC_MAX_CONCURRENCY":  "   ",
+				"JOB_WORKERS":          "   ",
+				"JOB_LEASE_TTL":        "   ",
+				"JOB_MAX_ATTEMPTS":     "   ",
 			},
 			expected: defaults,
 		},
@@ -174,6 +209,14 @@ func TestParse_Serve(t *testing.T) {
 				AWCTafCacheTTL:     10 * time.Minute,
 				AWCRefreshCooldown: 15 * time.Second,
 				AWCMaxConcurrency:  8,
+				JobWorkers:         2,
+				JobPollInterval:    time.Second,
+				JobLeaseTTL:        90 * time.Second,
+				JobRenewInterval:   20 * time.Second,
+				JobSweepInterval:   15 * time.Second,
+				JobMaxAttempts:     3,
+				JobMaxAge:          6 * time.Minute,
+				JobRetention:       168 * time.Hour,
 			},
 		},
 		{
@@ -195,6 +238,14 @@ func TestParse_Serve(t *testing.T) {
 				AWCTafCacheTTL:     10 * time.Minute,
 				AWCRefreshCooldown: 15 * time.Second,
 				AWCMaxConcurrency:  8,
+				JobWorkers:         2,
+				JobPollInterval:    time.Second,
+				JobLeaseTTL:        90 * time.Second,
+				JobRenewInterval:   20 * time.Second,
+				JobSweepInterval:   15 * time.Second,
+				JobMaxAttempts:     3,
+				JobMaxAge:          6 * time.Minute,
+				JobRetention:       168 * time.Hour,
 			},
 		},
 		{
@@ -218,6 +269,14 @@ func TestParse_Serve(t *testing.T) {
 				AWCTafCacheTTL:     10 * time.Minute,
 				AWCRefreshCooldown: 15 * time.Second,
 				AWCMaxConcurrency:  8,
+				JobWorkers:         2,
+				JobPollInterval:    time.Second,
+				JobLeaseTTL:        90 * time.Second,
+				JobRenewInterval:   20 * time.Second,
+				JobSweepInterval:   15 * time.Second,
+				JobMaxAttempts:     3,
+				JobMaxAge:          6 * time.Minute,
+				JobRetention:       168 * time.Hour,
 			},
 		},
 	}
@@ -236,6 +295,18 @@ func TestParse_Serve(t *testing.T) {
 			assert.Equal(t, tc.expected, got.Serve)
 		})
 	}
+}
+
+func TestParse_JobLimitsJustInside(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("JOB_LEASE_TTL", "30001ms")
+	t.Setenv("JOB_MAX_AGE", "120001ms")
+
+	got, err := configuration.Parse([]string{"serve"})
+
+	require.NoError(t, err)
+	assert.Equal(t, 30001*time.Millisecond, got.Serve.JobLeaseTTL)
+	assert.Equal(t, 120001*time.Millisecond, got.Serve.JobMaxAge)
 }
 
 func TestParse_Migrate(t *testing.T) {
@@ -437,6 +508,23 @@ func TestParse_InvalidEnvRejected(t *testing.T) {
 		{name: "non-positive awc taf ttl", env: map[string]string{"AWC_TAF_CACHE_TTL": "0s"}},
 		{name: "negative awc refresh cooldown", env: map[string]string{"AWC_REFRESH_COOLDOWN": "-5s"}},
 		{name: "zero awc max concurrency", env: map[string]string{"AWC_MAX_CONCURRENCY": "0"}},
+		{name: "zero job workers", env: map[string]string{"JOB_WORKERS": "0"}},
+		{name: "zero job poll interval", env: map[string]string{"JOB_POLL_INTERVAL": "0s"}},
+		{name: "negative job lease ttl", env: map[string]string{"JOB_LEASE_TTL": "-1s"}},
+		{name: "zero job renew interval", env: map[string]string{"JOB_RENEW_INTERVAL": "0s"}},
+		{name: "negative job sweep interval", env: map[string]string{"JOB_SWEEP_INTERVAL": "-1s"}},
+		{name: "zero job max attempts", env: map[string]string{"JOB_MAX_ATTEMPTS": "0"}},
+		{name: "job max attempts beyond int32", env: map[string]string{"JOB_MAX_ATTEMPTS": "2147483648"}},
+		{name: "zero job max age", env: map[string]string{"JOB_MAX_AGE": "0s"}},
+		{name: "zero job retention", env: map[string]string{"JOB_RETENTION": "0s"}},
+		{
+			name: "job lease ttl equal to renew interval plus final transaction timeout",
+			env:  map[string]string{"JOB_LEASE_TTL": "30s"},
+		},
+		{name: "job renew interval too close to lease ttl", env: map[string]string{"JOB_RENEW_INTERVAL": "81s"}},
+		{name: "job sweep interval equal to lease ttl", env: map[string]string{"JOB_SWEEP_INTERVAL": "90s"}},
+		{name: "job max age equal to all fetch deadlines", env: map[string]string{"JOB_MAX_AGE": "2m"}},
+		{name: "job max attempts exceed max age", env: map[string]string{"JOB_MAX_ATTEMPTS": "9"}},
 	}
 
 	for _, tc := range tests {
