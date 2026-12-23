@@ -44,8 +44,38 @@ const (
 	TriggerCreate = "create"
 	// TriggerRefresh identifies a snapshot created by an explicit weather refresh.
 	TriggerRefresh = "refresh"
+	// TriggerEdit identifies a snapshot created after a change of the flight.
+	TriggerEdit = "edit"
 	// TriggerScheduled identifies a snapshot created by a scheduled refresh.
 	TriggerScheduled = "scheduled"
+
+	// JobStateQueued marks a briefing job waiting for a worker.
+	JobStateQueued = "queued"
+	// JobStateRunning marks a briefing job claimed by a worker.
+	JobStateRunning = "running"
+	// JobStateSucceeded marks a briefing job which wrote its snapshot.
+	JobStateSucceeded = "succeeded"
+	// JobStateFailed marks a briefing job which gave up without a snapshot.
+	JobStateFailed = "failed"
+	// JobStateCanceled marks a briefing job canceled before it finished.
+	JobStateCanceled = "canceled"
+	// JobStateExpired marks a briefing job which did not finish within its maximum age.
+	JobStateExpired = "expired"
+
+	// JobErrorAerodromeNotFound marks a job whose aerodrome is not in the active reference seed.
+	JobErrorAerodromeNotFound = "aerodrome_not_found"
+	// JobErrorInputsChanged marks an attempt whose flight, stations or seed changed while it ran.
+	JobErrorInputsChanged = "inputs_changed"
+	// JobErrorInternal marks an attempt ended by any other error, such as a database error or a panic.
+	JobErrorInternal = "internal_error"
+	// JobErrorLeaseExpired marks an attempt whose worker stopped renewing its lease.
+	JobErrorLeaseExpired = "lease_expired"
+	// JobErrorWorkerShutdown marks an attempt released by a stopping worker.
+	JobErrorWorkerShutdown = "worker_shutdown"
+
+	// JobFinalizeTimeout bounds every transaction and maintenance statement of the worker. The final transaction
+	// is the longest step without lease renewal.
+	JobFinalizeTimeout = 10 * time.Second
 
 	// FlightKindQuickCheck identifies a single-aerodrome route-less briefing.
 	FlightKindQuickCheck = "quick_check"
