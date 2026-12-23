@@ -8,6 +8,14 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
+// ServeWithWorker exposes serveWithWorker to tests.
+// ctx: The context whose end starts the shutdown.
+// work: The worker, which returns after its context ends.
+// serve: The servers, which return after their context ends.
+func ServeWithWorker(ctx context.Context, work func(context.Context), serve func(context.Context) error) error {
+	return serveWithWorker(ctx, work, serve)
+}
+
 // ReadyzHandler exposes readyzHandler to tests.
 // logger: The logger for readiness check failures.
 // pool: The PostgreSQL connection pool to inspect.

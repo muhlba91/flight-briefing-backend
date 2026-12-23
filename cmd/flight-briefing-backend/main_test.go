@@ -156,3 +156,44 @@ func TestReadyzHandler_SchemaReadiness(t *testing.T) {
 	rec = invokeReadyz(t, handler)
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }
+
+func TestServeWithWorker(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a signal stops the worker before serving drains", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var order []string
+		err := mainpkg.ServeWithWorker(ctx,
+			func(workerCtx context.Context) {
+				<-workerCtx.Done()
+				order = append(order, "worker")
+			},
+			func(serveCtx context.Context) error {
+				<-serveCtx.Done()
+				order = append(order, "servers")
+				return nil
+			},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"worker", "servers"}, order)
+	})
+
+	t.Run("a failing server stops the worker", func(t *testing.T) {
+		t.Parallel()
+
+		failure := errors.New("listener failed")
+		stopped := false
+		err := mainpkg.ServeWithWorker(context.Background(),
+			func(workerCtx context.Context) {
+				<-workerCtx.Done()
+				stopped = true
+			},
+			func(context.Context) error { return failure },
+		)
+		require.ErrorIs(t, err, failure)
+		assert.True(t, stopped)
+	})
+}

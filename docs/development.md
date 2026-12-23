@@ -62,6 +62,14 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `serve` | `--awc-taf-cache-ttl` | `AWC_TAF_CACHE_TTL` | `10m` |
 | `serve` | `--awc-refresh-cooldown` | `AWC_REFRESH_COOLDOWN` | `15s` |
 | `serve` | `--awc-max-concurrency` | `AWC_MAX_CONCURRENCY` | `8` |
+| `serve` | `--job-workers` | `JOB_WORKERS` | `2` |
+| `serve` | `--job-poll-interval` | `JOB_POLL_INTERVAL` | `1s` |
+| `serve` | `--job-lease-ttl` | `JOB_LEASE_TTL` | `90s` |
+| `serve` | `--job-renew-interval` | `JOB_RENEW_INTERVAL` | `20s` |
+| `serve` | `--job-sweep-interval` | `JOB_SWEEP_INTERVAL` | `15s` |
+| `serve` | `--job-max-attempts` | `JOB_MAX_ATTEMPTS` | `3` |
+| `serve` | `--job-max-age` | `JOB_MAX_AGE` | `6m` |
+| `serve` | `--job-retention` | `JOB_RETENTION` | `168h` |
 
 ### Reference Seed
 

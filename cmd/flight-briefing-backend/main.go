@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -150,6 +151,17 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 	}, weatherMetrics)
 	briefingService := briefing.NewService(pool, loadedRules, awcClient, weatherMetrics, Version, logger)
 
+	jobWorker := briefing.NewJobWorker(briefingService, briefing.JobConfig{
+		Workers:       cfg.JobWorkers,
+		PollInterval:  cfg.JobPollInterval,
+		LeaseTTL:      cfg.JobLeaseTTL,
+		RenewInterval: cfg.JobRenewInterval,
+		SweepInterval: cfg.JobSweepInterval,
+		MaxAttempts:   cfg.JobMaxAttempts,
+		MaxAge:        cfg.JobMaxAge,
+		Retention:     cfg.JobRetention,
+	}, briefing.NewJobMetrics(registry))
+
 	apiHandler := api.NewHandler(pool, logger).WithBriefingService(briefingService)
 	servers := transport.New(
 		logger,
@@ -164,12 +176,33 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 
 	logger.InfoContext(ctx, "starting",
 		slog.String(logging.KeyVersion, Version), slog.String(logging.KeyGitsha, Gitsha))
-	err = servers.Serve(ctx, apiListener, internalListener)
+	err = serveWithWorker(ctx, jobWorker.Run, func(serveCtx context.Context) error {
+		return servers.Serve(serveCtx, apiListener, internalListener)
+	})
 	logger.InfoContext(ctx, "stopped")
 	if err != nil {
 		return fmt.Errorf("failed to serve: %w", err)
 	}
 	return nil
+}
+
+// serveWithWorker runs the job worker and the HTTP servers until ctx ends or a server fails. On shutdown the
+// worker stops and releases its jobs before the servers are told to drain. Both have returned when it returns.
+func serveWithWorker(ctx context.Context, work func(context.Context), serve func(context.Context) error) error {
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	defer stopWorker()
+	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopServing()
+
+	var worker sync.WaitGroup
+	worker.Go(func() {
+		defer stopServing()
+		work(workerCtx)
+	})
+	err := serve(serveCtx)
+	stopWorker()
+	worker.Wait()
+	return err
 }
 
 func readyzHandler(logger *slog.Logger, pool *pgxpool.Pool) echo.HandlerFunc {

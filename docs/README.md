@@ -4,7 +4,7 @@
 - `rules.md`: rating levels, embedded limits, METAR/TAF evaluation, crosswind, daylight and staleness rules
 - `data-sources.md`: NOAA Aviation Weather Data API client behavior and external reference seed management
 - `maintenance.md`: field-by-field upkeep guide for embedded limits, external reference seeds, the dev fixture and the METAR/TAF golden comparison tooling (`scripts/generate_mivek_golden.py` and `scripts/requirements-mivek.txt`)
-- `operations.md`: production PostgreSQL roles, environment checklist, timeout budgets, gateway contract and deployment order
+- `operations.md`: production PostgreSQL roles, environment checklist, timeout budgets, briefing job metrics and alerts, gateway contract and deployment order
 - `development.md`: tool setup, local PostgreSQL and Dex setup, checks and releases
 - `adr/`: architecture decision records, one file per decision
   - `adr/0001-go-with-echo.md`: Go binary with Echo v5

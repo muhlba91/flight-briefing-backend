@@ -1,6 +1,6 @@
 # Operations
 
-This runbook covers production PostgreSQL roles, environment variables, timeouts, network exposure, gateway expectations and deployment order for `flight-briefing-backend`.
+This runbook covers production PostgreSQL roles, environment variables, timeouts, network exposure, briefing job metrics and alerts, gateway expectations and deployment order for `flight-briefing-backend`.
 
 ## PostgreSQL Roles and Grants
 
@@ -9,11 +9,11 @@ Production uses two dedicated non-superuser PostgreSQL 19 roles, matching the st
 - `flight_briefing_owner`: owns the application database and holds `CREATE` on `public` (`NOSUPERUSER NOCREATEDB NOCREATEROLE`). Used exclusively by the `migrate` and `seed` subcommands via `DB_OWNER_URL`.
 - `flight_briefing_app`: least-privilege runtime role (`NOSUPERUSER NOCREATEDB NOCREATEROLE`). Used exclusively by `serve` via `DB_APP_URL`.
 
-The initial schema migration fails if `flight_briefing_app` does not already exist, and grants it:
+The initial schema migration fails if `flight_briefing_app` does not already exist. The migrations grant it:
 
 - `USAGE` on `public` and `SELECT` on `public.goose_db_version` (for `/readyz`)
 - Read-only `SELECT` on `reference.*`
-- Scoped DML on `app.*` with column-level `UPDATE` on `app.app_user`, `app.session`, `app.aircraft_type_revision` and `app.registration_revision`
+- Scoped DML on `app.*` with column-level `UPDATE` on `app.app_user`, `app.session`, `app.aircraft_type_revision`, `app.registration_revision`, `app.briefing_job` and `app.flight_briefing_sequence`
 - No DDL privileges and no `UPDATE` privilege on the five immutable snapshot tables
 
 ## Ports and Network Exposure
@@ -51,6 +51,16 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime |
 | `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime |
 | `AUTH_RATE_LIMIT` | `serve` | no | `20` | Requests per minute per client IP on `/api/auth/*` |
+| `JOB_WORKERS` | `serve` | no | `2` | Briefing jobs run at the same time per instance |
+| `JOB_POLL_INTERVAL` | `serve` | no | `1s` | Wait before an idle worker looks for a queued job again |
+| `JOB_LEASE_TTL` | `serve` | no | `90s` | Lease of a claimed job; must exceed `JOB_RENEW_INTERVAL` + `10s` (final transaction timeout) |
+| `JOB_RENEW_INTERVAL` | `serve` | no | `20s` | Time between lease renewals of a running job |
+| `JOB_SWEEP_INTERVAL` | `serve` | no | `15s` | Time between sweeps of stale and old jobs and queue measurements, the first at start; must be shorter than `JOB_LEASE_TTL` |
+| `JOB_MAX_ATTEMPTS` | `serve` | no | `3` | Attempts after which a job fails |
+| `JOB_MAX_AGE` | `serve` | no | `6m` | Time from enqueue after which a job expires; must exceed `JOB_MAX_ATTEMPTS` * `40s` (fetch deadline) |
+| `JOB_RETENTION` | `serve` | no | `168h` | Time a finished job is kept |
+
+Every `JOB_*` value must be positive.
 
 ## Timeouts and Graceful Shutdown
 
@@ -58,12 +68,49 @@ Timeout budgets layer from outbound upstream calls up to the edge gateway so no 
 
 | Layer | Budget | Notes |
 | --- | --- | --- |
-| Outbound weather fetch deadline | `40 s` | Caps total upstream METAR/TAF wait per flight create or refresh |
-| HTTP server write timeout | `60 s` | Exceeds the `40 s` fetch deadline with headroom for evaluation and persistence |
-| Graceful shutdown timeout | `65 s` | Exceeds the `60 s` write timeout so in-flight requests drain cleanly on `SIGINT` or `SIGTERM` |
-| Pod `terminationGracePeriodSeconds` | `>= 70 s` | Must exceed the `65 s` graceful shutdown timeout before Kubernetes sends `SIGKILL` |
-| Frontend create/refresh timeout | `65 s` | Matches server response completion without aborting valid slow briefings |
-| Gateway/proxy read and write timeout | `>= 65 s` | Minimum upstream proxy timeout so the gateway does not cut a `60 s` backend response early |
+| Outbound weather fetch deadline | 40 s | Caps total upstream METAR/TAF wait per flight create or refresh |
+| HTTP server write timeout | 60 s | Exceeds the 40 s fetch deadline with headroom for evaluation and persistence |
+| Briefing job release | 10 s | On `SIGINT` or `SIGTERM` the worker stops claiming and releases its jobs before HTTP drains |
+| Graceful shutdown timeout | 65 s | Exceeds the 60 s write timeout so in-flight requests drain cleanly after the release |
+| Pod `terminationGracePeriodSeconds` | >= 80 s | Must exceed the 10 s release plus the 65 s drain before Kubernetes sends `SIGKILL` |
+| Frontend create/refresh timeout | 65 s | Matches server response completion without aborting valid slow briefings |
+| Gateway/proxy read and write timeout | >= 65 s | Minimum upstream proxy timeout so the gateway does not cut a 60 s backend response early |
+
+A job which is not released, for example after `SIGKILL`, is taken over by a sweeper once its lease expires.
+
+## Briefing Job Metrics and Alerts
+
+The API does not queue briefing jobs yet, so the queue values stay at zero. Metrics with labels have no series before their first use.
+
+| Metric | Meaning |
+| --- | --- |
+| `briefing_job_queue_depth` | Queued jobs |
+| `briefing_job_oldest_queued_age_seconds` | Age of the oldest queued job |
+| `briefing_job_run_duration_seconds` | Run duration by `outcome` |
+| `briefing_job_outcomes_total` | Runs and state changes by `outcome` and `failure_class` |
+| `briefing_job_lease_reclaims_total` | Running jobs taken back after their lease expired |
+| `briefing_job_attempts_total` | Claims by `attempt` number |
+
+`outcome` is one of:
+
+- `succeeded`: a snapshot was written
+- `queued`: the job returned to the queue
+- `failed`, `canceled`, `expired`: the job ended without a snapshot
+- `discarded`: the run changed nothing, because it was canceled or stopped, no longer held the job, finished after the job expired, its flight was deleted or its result could not be confirmed
+
+`failure_class` is empty or one of `aerodrome_not_found`, `inputs_changed`, `internal_error`, `lease_expired` and `worker_shutdown`.
+
+Starting values for alerts:
+
+- an oldest queued job older than 30 s
+- more than 3 lease reclaims in 15 min
+- more than 3 failures (`outcome="failed"` or `outcome="expired"`) in 15 min
+
+The queue age counts from the first enqueue, so a requeued job includes its earlier attempts. Every instance measures the same queue every `JOB_SWEEP_INTERVAL`, so aggregate the queue gauges with `max`, not `sum`.
+
+## Time Sync
+
+Keep the clocks of the `serve` hosts in sync, for example with NTP: the age of weather reports, and with it the rating, is judged by the clock of the instance.
 
 ## Gateway Contract
 
