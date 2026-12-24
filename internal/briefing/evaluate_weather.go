@@ -154,9 +154,9 @@ func prepareAerodromeWeather(
 
 func resolveMetarMode(ad AerodromeEvalInput, in EvalInput) (metarEvalMode, bool) {
 	lead := in.ETD.UTC().Sub(in.NowUTC.UTC())
-	isDepOrTarget := ad.Role == RoleTarget || ad.Role == RoleDeparture
+	isDepOrQuickCheck := ad.Role == RoleQuickCheck || ad.Role == RoleDeparture
 
-	if isDepOrTarget {
+	if isDepOrQuickCheck {
 		if lead < departurePhaseMaxLead {
 			return metarModePrimary, true
 		}
@@ -512,8 +512,8 @@ func shouldIncludeMetarForRating(wctx *aerodromeWeatherContext, cat string, mode
 		return false
 	}
 	// destination/alternate METAR co-primary inclusion uses own or reference stations
-	isDepOrTarget := wctx.aerodrome.Role == RoleTarget || wctx.aerodrome.Role == RoleDeparture
-	return isDepOrTarget || cat != weather.StationCategoryDistantProxy
+	isDepOrQuickCheck := wctx.aerodrome.Role == RoleQuickCheck || wctx.aerodrome.Role == RoleDeparture
+	return isDepOrQuickCheck || cat != weather.StationCategoryDistantProxy
 }
 
 func processStationTaf(

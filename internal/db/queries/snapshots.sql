@@ -74,17 +74,18 @@ ORDER BY r.id ASC;
 -- name: CreateFinding :one
 INSERT INTO app.finding (
     id, snapshot_id, kind, check_code, note_id, subject, rating, sub_type,
-    basis, reason, values, exceeds_red, stale_at, input_ids
+    basis, reason, values, exceeds_red, stale_at, input_ids, subject_role
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 RETURNING
     id, snapshot_id, kind, check_code, note_id, subject, rating, sub_type,
-    basis, reason, values, exceeds_red, stale_at, input_ids;
+    basis, reason, values, exceeds_red, stale_at, input_ids, subject_role;
 
 -- name: ListSnapshotFindings :many
 SELECT
     fn.id, fn.snapshot_id, fn.kind, fn.check_code, fn.note_id, fn.subject, fn.rating,
-    fn.sub_type, fn.basis, fn.reason, fn.values, fn.exceeds_red, fn.stale_at, fn.input_ids
+    fn.sub_type, fn.basis, fn.reason, fn.values, fn.exceeds_red, fn.stale_at, fn.input_ids,
+    fn.subject_role
 FROM app.finding fn
 JOIN app.briefing_snapshot s ON s.id = fn.snapshot_id
 JOIN app.flight f ON f.id = s.flight_id

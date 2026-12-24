@@ -2836,12 +2836,22 @@ components:
           $ref: "#/components/schemas/RatingSubType"
           nullable: true
 
+    SubjectRole:
+      type: string
+      description: what the aerodrome of a finding is to the flight
+      enum:
+        - quick_check
+        - departure
+        - destination
+        - alternate
+
     Finding:
       type: object
       required:
         - id
         - kind
         - subject
+        - subject_role
         - exceeds_red
         - reason
         - input_ids
@@ -2859,6 +2869,11 @@ components:
           nullable: true
         subject:
           type: string
+        subject_role:
+          nullable: true
+          description: "`null` in snapshots created before the field was added"
+          allOf:
+            - $ref: "#/components/schemas/SubjectRole"
         rating:
           $ref: "#/components/schemas/Rating"
           nullable: true

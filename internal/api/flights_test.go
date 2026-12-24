@@ -824,6 +824,8 @@ func TestFlights_DegradedSeedStatesAllowCreateAndRefresh(t *testing.T) {
 
 		ratings := make(map[string]api.Rating, len(snap.Findings))
 		for _, f := range snap.Findings {
+			require.NotNil(t, f.SubjectRole)
+			assert.Equal(t, api.QuickCheck, *f.SubjectRole)
 			if f.CheckCode != nil && f.Rating != nil {
 				ratings[*f.CheckCode] = *f.Rating
 			}
