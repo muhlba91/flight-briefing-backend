@@ -17,7 +17,6 @@ import (
 
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
-	"github.com/muhlba91/flight-briefing-backend/internal/transport"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
@@ -28,9 +27,6 @@ const (
 	CommandMigrate = "migrate"
 	// CommandSeed loads a reference seed YAML file and exits.
 	CommandSeed = "seed"
-
-	// DefaultDBPersistMargin is the minimum headroom of the HTTP write timeout over the weather fetch deadline.
-	DefaultDBPersistMargin = 10 * time.Second
 
 	defaultLogLevel            = "info"
 	defaultAPIAddress          = ":8080"
@@ -59,12 +55,8 @@ const (
 
 // TimeoutBudget holds the startup timeout parameters validated for end-to-end consistency.
 type TimeoutBudget struct {
-	// WriteTimeout is the HTTP server write timeout.
-	WriteTimeout time.Duration
 	// FetchDeadline is the total weather fetch deadline for a briefing evaluation.
 	FetchDeadline time.Duration
-	// DBPersistMargin is the minimum headroom of the write timeout over the fetch deadline.
-	DBPersistMargin time.Duration
 	// AWCTimeout is the per-request HTTP timeout for NOAA AWC fetches.
 	AWCTimeout time.Duration
 	// AWCAttempts is the maximum number of outbound HTTP attempts per AWC fetch.
@@ -259,9 +251,7 @@ func validateServeConfig(cfg Config) error {
 		return fmt.Errorf("%w: awc_timeout must be positive", errInvalidConfig)
 	}
 	if err = ValidateTimeoutBudget(TimeoutBudget{
-		WriteTimeout:    transport.WriteTimeout,
 		FetchDeadline:   briefing.DefaultFetchDeadline,
-		DBPersistMargin: DefaultDBPersistMargin,
 		AWCTimeout:      cfg.AWCTimeout,
 		AWCAttempts:     weather.DefaultMaxRetryAttempts,
 		AWCRetryBackoff: weather.DefaultRetryBackoff,
@@ -335,26 +325,14 @@ func validateJobConfig(cfg Config) error {
 	return nil
 }
 
-// ValidateTimeoutBudget enforces the startup timeout invariants across HTTP server write timeout,
-// total briefing weather fetch deadline, DB persistence margin, and outbound AWC retry budget.
+// ValidateTimeoutBudget enforces that the outbound AWC retry budget fits into the weather fetch deadline of a briefing.
 // budget: The timeout budget parameters to verify.
 func ValidateTimeoutBudget(budget TimeoutBudget) error {
-	if budget.WriteTimeout <= 0 ||
-		budget.FetchDeadline <= 0 ||
-		budget.DBPersistMargin <= 0 ||
+	if budget.FetchDeadline <= 0 ||
 		budget.AWCTimeout <= 0 ||
 		budget.AWCAttempts <= 0 ||
 		budget.AWCRetryBackoff < 0 {
 		return fmt.Errorf("%w: timeout budget parameters must be positive", errInvalidConfig)
-	}
-	if budget.WriteTimeout <= budget.FetchDeadline+budget.DBPersistMargin {
-		return fmt.Errorf(
-			"%w: write timeout (%s) must exceed fetch deadline (%s) + DB persist margin (%s)",
-			errInvalidConfig,
-			budget.WriteTimeout,
-			budget.FetchDeadline,
-			budget.DBPersistMargin,
-		)
 	}
 	if budget.FetchDeadline < budget.AWCRetryBackoff ||
 		budget.AWCTimeout > (budget.FetchDeadline-budget.AWCRetryBackoff)/time.Duration(budget.AWCAttempts) {

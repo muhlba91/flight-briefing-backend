@@ -78,7 +78,7 @@ Weather is fetched by briefing jobs, not inside HTTP requests. The budgets are:
 | Layer | Budget | Notes |
 | --- | --- | --- |
 | Outbound weather fetch deadline | 40 s | Caps the upstream METAR/TAF wait per station and job attempt; stations are fetched at the same time |
-| HTTP server write timeout | 60 s | Startup requires it to exceed the 40 s fetch deadline by more than 10 s |
+| HTTP server write timeout | 60 s | Limits writing a response; requests do not wait for weather |
 | Lease renewal and loading of the inputs of a briefing job | 10 s | A renewal which gets no answer is tried again at the next `JOB_RENEW_INTERVAL` |
 | Briefing job release | 10 s | On `SIGINT` or `SIGTERM` the worker stops claiming and releases its jobs before HTTP drains |
 | Graceful shutdown timeout | 65 s | Exceeds the 60 s write timeout so in-flight requests drain cleanly after the release |
