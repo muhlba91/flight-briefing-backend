@@ -290,7 +290,12 @@ func (e *jobEnv) worker(cfg briefing.JobConfig) testWorker {
 func (e *jobEnv) start(t *testing.T, cfg briefing.JobConfig) testWorker {
 	t.Helper()
 
-	worker := e.worker(cfg)
+	return startWorker(t, e.worker(cfg))
+}
+
+func startWorker(t *testing.T, worker testWorker) testWorker {
+	t.Helper()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -710,6 +715,55 @@ func TestJobWorker_RenewalExtendsTheLease(t *testing.T) {
 
 	close(fetch.open)
 	assert.Equal(t, int32(1), env.awaitState(t, job.ID, briefing.JobStateSucceeded).Attempt)
+}
+
+func TestJobWorker_BlockedStatementsEndAtTheLimit(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("a renewal is tried again", func(t *testing.T) {
+		env := newJobEnv(t)
+		cfg := idleConfig()
+		cfg.RenewInterval = 20 * time.Millisecond
+		held := env.fetcher.holdFirst()
+		worker := env.worker(cfg)
+		briefing.SetJobTxLimitForTest(worker.JobWorker, time.Second)
+		startWorker(t, worker)
+		job := env.enqueue(t, worker, env.flight(t, "LZZ1", nil))
+		await(t, held.entered)
+
+		blocker, err := env.owner.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = blocker.Rollback(ctx) }()
+		_, err = blocker.Exec(ctx, `SELECT id FROM app.briefing_job WHERE id = $1 FOR UPDATE`, job.ID)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			return strings.Contains(env.logs.String(), "failed to renew briefing job lease")
+		}, jobWait, jobPoll)
+		require.NoError(t, blocker.Rollback(ctx))
+
+		close(held.open)
+		assert.Equal(t, int32(1), env.awaitState(t, job.ID, briefing.JobStateSucceeded).Attempt)
+	})
+
+	t.Run("a run does not wait for its inputs", func(t *testing.T) {
+		env := newJobEnv(t)
+		idle := env.worker(idleConfig())
+		briefing.SetJobTxLimitForTest(idle.JobWorker, 100*time.Millisecond)
+		job := env.enqueue(t, idle, env.flight(t, "LZZ1", nil))
+
+		for _, table := range []string{"app.flight", "reference.aerodrome"} {
+			blocker, err := env.owner.Begin(ctx)
+			require.NoError(t, err)
+			_, err = blocker.Exec(ctx, "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE")
+			require.NoError(t, err)
+			waitCtx, cancel := context.WithTimeout(ctx, jobWait)
+			err = briefing.PrepareRunForTest(waitCtx, idle.JobWorker, job)
+			require.ErrorIs(t, err, context.DeadlineExceeded, table)
+			require.NoError(t, waitCtx.Err(), table)
+			cancel()
+			require.NoError(t, blocker.Rollback(ctx))
+		}
+	})
 }
 
 func TestJobWorker_RunStopsWithItsLease(t *testing.T) {

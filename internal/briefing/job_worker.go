@@ -96,7 +96,11 @@ func (w *JobWorker) renewLease(ctx context.Context, job sqlc.AppBriefingJob, log
 		}
 
 		sent := time.Now()
-		renewCtx, cancel := context.WithDeadline(ctx, leaseEnd)
+		attemptEnd := sent.Add(w.txLimit)
+		if attemptEnd.After(leaseEnd) {
+			attemptEnd = leaseEnd
+		}
+		renewCtx, cancel := context.WithDeadline(ctx, attemptEnd)
 		rows, err := sqlc.New(w.service.pool).RenewBriefingJobLease(renewCtx, sqlc.RenewBriefingJobLeaseParams{
 			LeaseSeconds: w.cfg.LeaseTTL.Seconds(),
 			ID:           job.ID,

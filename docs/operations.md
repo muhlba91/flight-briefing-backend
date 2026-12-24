@@ -1,6 +1,6 @@
 # Operations
 
-This runbook covers production PostgreSQL roles, environment variables, timeouts, network exposure, briefing job metrics and alerts, gateway expectations and deployment order for `flight-briefing-backend`.
+This runbook covers production PostgreSQL roles, environment variables, the connection pool, timeouts, network exposure, briefing job metrics and alerts, gateway expectations and deployment order for `flight-briefing-backend`.
 
 ## PostgreSQL Roles and Grants
 
@@ -33,7 +33,7 @@ Flags override environment variables; an empty or whitespace-only variable count
 | --- | --- | --- | --- | --- |
 | `LOG_LEVEL` | all | no | `info` | Minimum structured log level (`debug`, `info`, `warn`, `error`); keep `info` in production (routine `< 500` API request logs emit at `debug`) |
 | `DB_OWNER_URL` | `migrate`, `seed` | yes | none | `flight_briefing_owner` connection URI with TLS enabled; never pass to `serve` |
-| `DB_APP_URL` | `serve` | yes | none | `flight_briefing_app` connection URI with TLS enabled |
+| `DB_APP_URL` | `serve` | yes | none | `flight_briefing_app` connection URI with TLS enabled and `pool_max_conns` set, see [Connection Pool](#connection-pool) |
 | `SEED_FILE` | `seed` | yes (or `--file`) | none | Path to the mounted external reference seed YAML file |
 | `SEED_ALLOW_OLDER` | `seed` | no | `false` | Leave `false`; enable only for intentional rollbacks |
 | `COOKIE_SECURE` | `serve` | no | `true` | Keep `true` in production so session cookies require HTTPS |
@@ -65,6 +65,12 @@ Flags override environment variables; an empty or whitespace-only variable count
 
 Every `JOB_*` value must be positive.
 
+## Connection Pool
+
+HTTP requests, briefing jobs and `/readyz` of an instance share one pool. Without `pool_max_conns` in `DB_APP_URL` it holds 4 connections, or one per CPU if there are more, so busy workers can delay requests and the readiness probe on a small pod.
+
+Set `pool_max_conns` to at least `2 * JOB_WORKERS + 1` for the jobs (a run and its lease renewal per worker, and the sweeper) plus 5 for HTTP requests and the probe: `pool_max_conns=10` with the default of 2 workers. Raise it together with `JOB_WORKERS`, and keep the sum of all instances below `max_connections` of PostgreSQL.
+
 ## Timeouts and Graceful Shutdown
 
 Weather is fetched by briefing jobs, not inside HTTP requests. The budgets are:
@@ -73,6 +79,7 @@ Weather is fetched by briefing jobs, not inside HTTP requests. The budgets are:
 | --- | --- | --- |
 | Outbound weather fetch deadline | 40 s | Caps the upstream METAR/TAF wait per station and job attempt; stations are fetched at the same time |
 | HTTP server write timeout | 60 s | Startup requires it to exceed the 40 s fetch deadline by more than 10 s |
+| Lease renewal and loading of the inputs of a briefing job | 10 s | A renewal which gets no answer is tried again at the next `JOB_RENEW_INTERVAL` |
 | Briefing job release | 10 s | On `SIGINT` or `SIGTERM` the worker stops claiming and releases its jobs before HTTP drains |
 | Graceful shutdown timeout | 65 s | Exceeds the 60 s write timeout so in-flight requests drain cleanly after the release |
 | Pod `terminationGracePeriodSeconds` | >= 80 s | Must exceed the 10 s release plus the 65 s drain before Kubernetes sends `SIGKILL` |
