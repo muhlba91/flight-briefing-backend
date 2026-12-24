@@ -744,7 +744,7 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
     post:
       operationId: createFlight
-      summary: Create a single-aerodrome quick-check flight and evaluate its initial briefing snapshot
+      summary: Create a single-aerodrome quick-check flight and queue its first briefing run
       requestBody:
         required: true
         content:
@@ -752,22 +752,24 @@ paths:
             schema:
               $ref: "#/components/schemas/CreateFlightRequest"
       responses:
-        "201":
-          description: created flight with initial briefing snapshot
+        "202":
+          description: >-
+            flight created and briefing run queued; the flight has no snapshot until the run succeeds,
+            follow it through `/api/flights/{id}/briefing-status`
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FlightDetail"
+                $ref: "#/components/schemas/BriefingRunAccepted"
         "400":
           $ref: "#/components/responses/ErrorResponse"
         "401":
           $ref: "#/components/responses/ErrorResponse"
         "404":
           $ref: "#/components/responses/ErrorResponse"
-        "409":
-          $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
+        "503":
+          $ref: "#/components/responses/BriefingQueueFullResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -822,7 +824,10 @@ paths:
   /api/flights/{id}/refresh:
     post:
       operationId: refreshFlight
-      summary: Re-fetch weather for a flight and create a new briefing snapshot
+      summary: Queue a briefing run which re-fetches weather and creates a new snapshot
+      description: >-
+        While a run of the flight is queued or running, that run is returned with `already_running: true`,
+        and neither the cooldown nor the queue limits apply.
       parameters:
         - name: id
           in: path
@@ -831,17 +836,103 @@ paths:
             type: string
             format: uuid
       responses:
-        "200":
-          description: refreshed flight detail with new snapshot
+        "202":
+          description: briefing run queued or already active
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/FlightDetail"
+                $ref: "#/components/schemas/BriefingRunAccepted"
         "401":
           $ref: "#/components/responses/ErrorResponse"
         "404":
           $ref: "#/components/responses/ErrorResponse"
-        "409":
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        "429":
+          $ref: "#/components/responses/RefreshCooldownResponse"
+        "503":
+          $ref: "#/components/responses/BriefingQueueFullResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/flights/{id}/briefing-status:
+    get:
+      operationId: getBriefingStatus
+      summary: Return the state and progress of the flight's newest briefing run
+      description: >-
+        Poll with `If-None-Match` set to the last `ETag`. The status never carries a rating, a direction
+        or weather text: read the flight once the run ended.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Entity tags of earlier answers, comma separated, weak tags and `*` included
+          schema:
+            type: string
+      responses:
+        "200":
+          description: briefing status
+          headers:
+            ETag:
+              $ref: "#/components/headers/BriefingStatusETag"
+            Cache-Control:
+              $ref: "#/components/headers/BriefingStatusCacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BriefingStatus"
+        "304":
+          description: unchanged since the given entity tag
+          headers:
+            ETag:
+              $ref: "#/components/headers/BriefingStatusETag"
+            Cache-Control:
+              $ref: "#/components/headers/BriefingStatusCacheControl"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/flights/{id}/briefing-jobs/{job_id}/cancel:
+    post:
+      operationId: cancelBriefingJob
+      summary: Cancel one briefing run of a flight
+      description: >-
+        Cancels the run while it is queued or running. A run which already ended is left alone. Both
+        answer with the current status of the flight.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: current briefing status of the flight
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BriefingStatus"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
           $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
@@ -876,6 +967,12 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
         "404":
           $ref: "#/components/responses/ErrorResponse"
+        "409":
+          description: the flight has no snapshot yet
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
         default:
@@ -907,6 +1004,24 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
 
 components:
+  headers:
+    RetryAfter:
+      description: seconds to wait before the request can succeed
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    BriefingStatusETag:
+      description: quoted briefing sequence of the flight
+      required: true
+      schema:
+        type: string
+    BriefingStatusCacheControl:
+      description: always `private, no-cache`
+      required: true
+      schema:
+        type: string
+
   responses:
     ErrorResponse:
       description: the request failed
@@ -926,6 +1041,26 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ValidationError"
+    RefreshCooldownResponse:
+      description: >-
+        the newest briefing run of the flight succeeded too recently, `Retry-After` holds the remaining seconds;
+        a canceled, failed or expired run never causes this
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    BriefingQueueFullResponse:
+      description: the queue of briefing runs is full, nothing was created or queued
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     AircraftTypeDeleteConflictResponse:
       description: aircraft type still has undeleted registrations
       content:
@@ -2912,6 +3047,160 @@ components:
         to:
           type: string
 
+    BriefingJobState:
+      type: string
+      enum:
+        - queued
+        - running
+        - succeeded
+        - failed
+        - canceled
+        - expired
+
+    BriefingJobErrorCode:
+      type: string
+      enum:
+        - aerodrome_not_found
+        - inputs_changed
+        - internal_error
+        - lease_expired
+        - worker_shutdown
+
+    BriefingJobStage:
+      type: string
+      enum:
+        - queued
+        - preparing
+        - fetching
+        - evaluating
+
+    BriefingStationStatus:
+      type: string
+      description: >-
+        Fetch state of a station, never a rating: `pending` while its reports are fetched, `done` when every
+        report the station issues (METAR, TAF or both) was fetched, `partial` when only one of two was,
+        `no_report` when the source answered but has none at the moment (or only a NIL or canceled one), for
+        example outside the station's hours, and `failed` when none was fetched for another reason. A report which could not be read counts
+        as not fetched.
+      enum:
+        - pending
+        - done
+        - partial
+        - no_report
+        - failed
+
+    BriefingStationProgress:
+      type: object
+      required:
+        - icao
+        - status
+      properties:
+        icao:
+          type: string
+        status:
+          $ref: "#/components/schemas/BriefingStationStatus"
+
+    BriefingJobProgress:
+      type: object
+      required:
+        - stage
+        - stations
+      properties:
+        stage:
+          $ref: "#/components/schemas/BriefingJobStage"
+        stations:
+          type: array
+          items:
+            $ref: "#/components/schemas/BriefingStationProgress"
+
+    BriefingJob:
+      type: object
+      required:
+        - id
+        - trigger
+        - state
+        - error_code
+        - enqueued_at
+        - started_at
+        - finished_at
+        - expires_at
+        - progress
+      properties:
+        id:
+          type: string
+          format: uuid
+        trigger:
+          $ref: "#/components/schemas/SnapshotTrigger"
+        state:
+          $ref: "#/components/schemas/BriefingJobState"
+        error_code:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/BriefingJobErrorCode"
+        enqueued_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+        progress:
+          $ref: "#/components/schemas/BriefingJobProgress"
+
+    BriefingStatus:
+      type: object
+      required:
+        - flight_id
+        - latest_snapshot_id
+        - refreshing
+        - refresh_failed
+        - briefing_sequence
+        - briefing_job
+      properties:
+        flight_id:
+          type: string
+          format: uuid
+        latest_snapshot_id:
+          type: string
+          format: uuid
+          nullable: true
+        refreshing:
+          type: boolean
+        refresh_failed:
+          type: boolean
+          description: >-
+            true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds
+            ends it, not a new or canceled one, and `green` must not be shown until then
+        briefing_sequence:
+          type: integer
+          format: int64
+          description: >-
+            rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two
+            answers about a flight, the one with the lower value is outdated
+        briefing_job:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/BriefingJob"
+
+    BriefingRunAccepted:
+      type: object
+      required:
+        - flight
+        - already_running
+      properties:
+        flight:
+          $ref: "#/components/schemas/FlightDetail"
+        already_running:
+          type: boolean
+          description: true when the flight already had an active run; always false on create
+
     FlightSummary:
       type: object
       required:
@@ -2921,6 +3210,10 @@ components:
         - created_at
         - updated_at
         - has_exceeds_red
+        - briefing_job
+        - refreshing
+        - refresh_failed
+        - briefing_sequence
       properties:
         id:
           type: string
@@ -2998,6 +3291,25 @@ components:
           nullable: true
         has_exceeds_red:
           type: boolean
+        briefing_job:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/BriefingJob"
+          description: newest briefing run of the flight in any state, null when none exists or it was cleaned up
+        refreshing:
+          type: boolean
+          description: true while a run is queued or running and the flight already has a snapshot
+        refresh_failed:
+          type: boolean
+          description: >-
+            true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds
+            ends it, not a new or canceled one, and `green` must not be shown until then
+        briefing_sequence:
+          type: integer
+          format: int64
+          description: >-
+            rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two
+            answers about a flight, the one with the lower value is outdated
 
     FlightList:
       type: object
@@ -3018,6 +3330,10 @@ components:
         - created_at
         - updated_at
         - change_since_mark
+        - briefing_job
+        - refreshing
+        - refresh_failed
+        - briefing_sequence
       properties:
         id:
           type: string
@@ -3078,6 +3394,25 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SnapshotChangeItem"
+        briefing_job:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/BriefingJob"
+          description: newest briefing run of the flight in any state, null when none exists or it was cleaned up
+        refreshing:
+          type: boolean
+          description: true while a run is queued or running and the flight already has a snapshot
+        refresh_failed:
+          type: boolean
+          description: >-
+            true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds
+            ends it, not a new or canceled one, and `green` must not be shown until then
+        briefing_sequence:
+          type: integer
+          format: int64
+          description: >-
+            rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two
+            answers about a flight, the one with the lower value is outdated
 
     QuickCheckDefaults:
       type: object

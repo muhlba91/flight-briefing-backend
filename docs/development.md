@@ -70,6 +70,9 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `serve` | `--job-max-attempts` | `JOB_MAX_ATTEMPTS` | `3` |
 | `serve` | `--job-max-age` | `JOB_MAX_AGE` | `6m` |
 | `serve` | `--job-retention` | `JOB_RETENTION` | `168h` |
+| `serve` | `--job-refresh-cooldown` | `JOB_REFRESH_COOLDOWN` | `15s` |
+| `serve` | `--job-max-queued-per-user` | `JOB_MAX_QUEUED_PER_USER` | `5` |
+| `serve` | `--job-max-queued` | `JOB_MAX_QUEUED` | `50` |
 
 ### Reference Seed
 

@@ -43,7 +43,6 @@ type loadedEvalInputs struct {
 type evaluatedQuickCheck struct {
 	evalRes      EvalResult
 	flightParams map[string]any
-	regLabel     *string
 	seedState    SeedSourceState
 }
 
@@ -76,39 +75,6 @@ type parsedWeatherReport[T any] struct {
 	parseErr  error
 }
 
-func (s *Service) evaluateQuickCheckSnapshot(
-	ctx context.Context,
-	userID uuid.UUID,
-	targetICAO string,
-	etdUTC time.Time,
-	beforeMin *int,
-	afterMin *int,
-	registrationID *uuid.UUID,
-	allowDeletedAircraft bool,
-	bypassCache bool,
-	rejectPastWindow bool,
-) (evaluatedQuickCheck, error) {
-	inputs, err := s.loadEvaluationInputs(
-		ctx,
-		sqlc.New(s.pool),
-		s.loadSeedAerodromeBundleTx,
-		userID,
-		targetICAO,
-		etdUTC,
-		beforeMin,
-		afterMin,
-		registrationID,
-		allowDeletedAircraft,
-		rejectPastWindow,
-	)
-	if err != nil {
-		return evaluatedQuickCheck{}, err
-	}
-
-	stationReports := s.fetchAndParseStations(ctx, inputs.selectedStations, inputs.nowUTC, bypassCache)
-	return s.evaluateLoadedQuickCheck(inputs, stationReports, targetICAO, etdUTC)
-}
-
 func (s *Service) evaluateLoadedQuickCheck(
 	inputs loadedEvalInputs,
 	stationReports []StationReportInput,
@@ -128,74 +94,11 @@ func (s *Service) evaluateLoadedQuickCheck(
 		inputs.effectiveAfter,
 		inputs.aircraft,
 	)
-	var regLabel *string
-	if inputs.aircraft != nil {
-		r := inputs.aircraft.Registration
-		regLabel = &r
-	}
 	return evaluatedQuickCheck{
 		evalRes:      evalRes,
 		flightParams: flightParams,
-		regLabel:     regLabel,
 		seedState:    inputs.seedState,
 	}, nil
-}
-
-func (s *Service) createQuickCheckFlightTx(
-	ctx context.Context,
-	userID uuid.UUID,
-	norm CreateQuickCheckParams,
-	flightParams map[string]any,
-	evalRes EvalResult,
-	seedState SeedSourceState,
-) (sqlc.AppFlight, sqlc.AppBriefingSnapshot, error) {
-	flightID := mustUUIDv7()
-	snapID := mustUUIDv7()
-
-	var createdFlight sqlc.AppFlight
-	var createdSnap sqlc.AppBriefingSnapshot
-	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
-		q := sqlc.New(tx)
-		if norm.RegistrationID != nil {
-			if lockErr := lockActiveRegistrationForFlight(txCtx, q, userID, *norm.RegistrationID); lockErr != nil {
-				return lockErr
-			}
-		}
-
-		var createErr error
-		createdFlight, createErr = q.CreateQuickCheckFlight(txCtx, sqlc.CreateQuickCheckFlightParams{
-			ID:              flightID,
-			UserID:          userID,
-			Title:           norm.Title,
-			TargetAerodrome: &norm.TargetAerodrome,
-			EtdUtc:          norm.ETDUTC.UTC(),
-			EtdBeforeMin:    toInt32Ptr(norm.ETDBeforeMin),
-			EtdAfterMin:     toInt32Ptr(norm.ETDAfterMin),
-			RegistrationID:  norm.RegistrationID,
-		})
-		if createErr != nil {
-			return fmt.Errorf("failed to create flight: %w", createErr)
-		}
-
-		createdSnap, _, createErr = persistSnapshotTx(
-			txCtx,
-			q,
-			snapID,
-			createdFlight.ID,
-			1,
-			nil,
-			TriggerCreate,
-			s.appVersion,
-			flightParams,
-			evalRes,
-			seedState,
-		)
-		return createErr
-	})
-	if err != nil {
-		return sqlc.AppFlight{}, sqlc.AppBriefingSnapshot{}, err
-	}
-	return createdFlight, createdSnap, nil
 }
 
 func lockFlightForUpdate(ctx context.Context, q *sqlc.Queries, userID, flightID uuid.UUID) (sqlc.AppFlight, error) {
@@ -243,41 +146,18 @@ func strPtrEqual(a, b *string) bool {
 	return *a == *b
 }
 
-func resolveMarkTargetSnapshotID(
-	ctx context.Context,
-	q *sqlc.Queries,
-	userID uuid.UUID,
-	flightID uuid.UUID,
-	snapshotID *uuid.UUID,
-) (uuid.UUID, error) {
-	if snapshotID != nil {
-		snap, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{
-			ID:     *snapshotID,
-			UserID: userID,
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return uuid.Nil, ErrSnapshotNotFound
-			}
-			return uuid.Nil, fmt.Errorf("failed to verify snapshot: %w", err)
-		}
-		if snap.FlightID != flightID {
-			return uuid.Nil, ErrSnapshotNotFound
-		}
-		return snap.ID, nil
-	}
-
-	latest, err := q.GetLatestSnapshotByFlightID(ctx, sqlc.GetLatestSnapshotByFlightIDParams{
-		FlightID: flightID,
-		UserID:   userID,
-	})
+func verifyFlightSnapshot(ctx context.Context, q *sqlc.Queries, userID, flightID, snapshotID uuid.UUID) error {
+	snap, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{ID: snapshotID, UserID: userID})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, ErrSnapshotNotFound
+			return ErrSnapshotNotFound
 		}
-		return uuid.Nil, fmt.Errorf("failed to load latest snapshot for mark: %w", err)
+		return fmt.Errorf("failed to verify snapshot: %w", err)
 	}
-	return latest.ID, nil
+	if snap.FlightID != flightID {
+		return ErrSnapshotNotFound
+	}
+	return nil
 }
 
 func resolveCachedRegistrationLabel(
@@ -304,6 +184,7 @@ func resolveCachedRegistrationLabel(
 }
 
 func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) FlightSummary {
+	job := joinedJob(r)
 	return FlightSummary{
 		ID:                      r.ID,
 		Title:                   r.Title,
@@ -328,6 +209,10 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		AutoDirection:           unmarshalDirection(r.LatestSnapshotAutoDirection),
 		EarliestGreenStaleAt:    r.EarliestGreenStaleAt,
 		HasExceedsRed:           r.HasExceedsRed,
+		Sequence:                r.Sequence,
+		Job:                     job,
+		Refreshing:              isRefreshing(r.LatestSnapshotID, job),
+		RefreshFailed:           r.LatestSnapshotID != nil && r.LastRunFailed,
 	}
 }
 
@@ -1034,6 +919,7 @@ func persistSnapshotNotCheckedTx(
 func (s *Service) loadFlightDetailTx(ctx context.Context, userID, flightID uuid.UUID) (FlightDetail, error) {
 	var detail FlightDetail
 	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		// one view of the data: an old snapshot with a newer sequence would pass as the current briefing
 		if _, isoErr := tx.Exec(txCtx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); isoErr != nil {
 			return fmt.Errorf("failed to set read transaction isolation level: %w", isoErr)
 		}
@@ -1089,8 +975,18 @@ func loadFlightDetailInTx(
 		return FlightDetail{}, err
 	}
 
+	summary := mapFlightSummary(flight, regLabel, latestSnap)
+	status, err := loadStatus(ctx, q, userID, flight.ID)
+	if err != nil {
+		return FlightDetail{}, err
+	}
+	summary.Sequence = status.Sequence
+	summary.Job = status.Job
+	summary.Refreshing = status.Refreshing
+	summary.RefreshFailed = status.RefreshFailed
+
 	return FlightDetail{
-		Flight:          mapFlightSummary(flight, regLabel, latestSnap),
+		Flight:          summary,
 		LatestSnapshot:  latestSnap,
 		ChangeSinceMark: changes,
 	}, nil
@@ -1671,28 +1567,6 @@ func buildFlightParamsMap(
 		params["aircraft_type"] = aircraft.TypeCode
 	}
 	return params
-}
-
-func assembleSnapshotDetail(
-	row sqlc.AppBriefingSnapshot,
-	flightParams map[string]any,
-	evalRes EvalResult,
-) SnapshotDetail {
-	return SnapshotDetail{
-		ID:            row.ID,
-		CreatedAt:     row.CreatedAt.UTC(),
-		Trigger:       row.Trigger,
-		Overall:       evalRes.Overall,
-		AutoDirection: evalRes.AutoDirection,
-		InputsStatus:  evalRes.InputsStatus,
-		FlightParams:  flightParams,
-		Computed:      evalRes.Computed,
-		OldestInputAt: evalRes.OldestInputAt,
-		Inputs:        evalRes.Inputs,
-		Findings:      evalRes.Findings,
-		NotChecked:    evalRes.NotChecked,
-		References:    evalRes.References,
-	}
 }
 
 func mapFlightSummary(

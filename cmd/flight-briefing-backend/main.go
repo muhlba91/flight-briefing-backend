@@ -152,17 +152,20 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 	briefingService := briefing.NewService(pool, loadedRules, awcClient, weatherMetrics, Version, logger)
 
 	jobWorker := briefing.NewJobWorker(briefingService, briefing.JobConfig{
-		Workers:       cfg.JobWorkers,
-		PollInterval:  cfg.JobPollInterval,
-		LeaseTTL:      cfg.JobLeaseTTL,
-		RenewInterval: cfg.JobRenewInterval,
-		SweepInterval: cfg.JobSweepInterval,
-		MaxAttempts:   cfg.JobMaxAttempts,
-		MaxAge:        cfg.JobMaxAge,
-		Retention:     cfg.JobRetention,
+		Workers:          cfg.JobWorkers,
+		PollInterval:     cfg.JobPollInterval,
+		LeaseTTL:         cfg.JobLeaseTTL,
+		RenewInterval:    cfg.JobRenewInterval,
+		SweepInterval:    cfg.JobSweepInterval,
+		MaxAttempts:      cfg.JobMaxAttempts,
+		MaxAge:           cfg.JobMaxAge,
+		Retention:        cfg.JobRetention,
+		RefreshCooldown:  cfg.JobRefreshCooldown,
+		MaxQueuedPerUser: cfg.JobMaxQueuedPerUser,
+		MaxQueued:        cfg.JobMaxQueued,
 	}, briefing.NewJobMetrics(registry))
 
-	apiHandler := api.NewHandler(pool, logger).WithBriefingService(briefingService)
+	apiHandler := api.NewHandler(pool, logger).WithBriefingService(briefingService).WithJobWorker(jobWorker)
 	servers := transport.New(
 		logger,
 		apiHandler,

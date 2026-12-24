@@ -2,6 +2,7 @@ package briefing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
 // outcomeDiscarded labels a run which changed nothing: canceled, superseded, stopped or its flight deleted.
@@ -80,7 +82,7 @@ func (w *JobWorker) execute(
 	service := *w.service
 	service.logger = logger
 
-	prepared, err := prepareRun(ctx, &service, job)
+	prepared, err := w.prepareRun(ctx, &service, job)
 	if err != nil {
 		return 0, err
 	}
@@ -93,7 +95,7 @@ func (w *JobWorker) execute(
 	return w.finalize(ctx, &service, job, prepared)
 }
 
-func prepareRun(ctx context.Context, s *Service, job sqlc.AppBriefingJob) (preparedRun, error) {
+func (w *JobWorker) prepareRun(ctx context.Context, s *Service, job sqlc.AppBriefingJob) (preparedRun, error) {
 	q := sqlc.New(s.pool)
 	flight, err := q.GetFlightByID(ctx, sqlc.GetFlightByIDParams{ID: job.FlightID, UserID: job.UserID})
 	if err != nil {
@@ -108,11 +110,137 @@ func prepareRun(ctx context.Context, s *Service, job sqlc.AppBriefingJob) (prepa
 	}
 	// a retry reuses the reports which are still within their cache TTL
 	bypassCache := job.Trigger == TriggerRefresh && job.Attempt == 1
-	return preparedRun{
-		flight:  flight,
-		inputs:  inputs,
-		reports: s.fetchAndParseStations(ctx, inputs.selectedStations, inputs.nowUTC, bypassCache),
-	}, nil
+	reports, err := w.fetchStations(ctx, s, job, inputs, bypassCache)
+	if err != nil {
+		return preparedRun{}, err
+	}
+	return preparedRun{flight: flight, inputs: inputs, reports: reports}, nil
+}
+
+// fetchStations fetches every station on its own and writes the progress of the job after each one. All
+// fetches start together, so their deadlines bound the whole step. All progress writes are done when it returns.
+func (w *JobWorker) fetchStations(
+	ctx context.Context,
+	s *Service,
+	job sqlc.AppBriefingJob,
+	inputs loadedEvalInputs,
+	bypassCache bool,
+) ([]StationReportInput, error) {
+	type fetched struct {
+		index  int
+		report StationReportInput
+		ok     bool
+	}
+	selected := inputs.selectedStations
+	progress := JobProgress{Stage: JobStageFetching, Stations: make([]StationProgress, len(selected))}
+	for i, sel := range selected {
+		progress.Stations[i] = StationProgress{ICAO: sel.Station.ICAO, Status: StationStatusPending}
+	}
+	if len(selected) == 0 {
+		progress.Stage = JobStageEvaluating
+	}
+	w.writeProgress(ctx, s.logger, job, progress)
+
+	results := make(chan fetched, len(selected))
+	for i, sel := range selected {
+		go func() {
+			result := fetched{index: i}
+			// a panic here would end the process, and runJob cannot recover it
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					s.logger.ErrorContext(ctx, "briefing job run panicked",
+						slog.String(logging.KeyStack, string(debug.Stack())))
+				}
+				results <- result
+			}()
+			result.report = s.fetchAndParseStations(
+				ctx, []weather.SelectedStation{sel}, inputs.nowUTC, bypassCache)[0]
+			result.ok = true
+		}()
+	}
+
+	reports := make([]StationReportInput, len(selected))
+	var err error
+	for pending := len(selected) - 1; pending >= 0; pending-- {
+		result := <-results
+		if !result.ok {
+			err = errRunPanicked
+		}
+		if err != nil {
+			continue
+		}
+		reports[result.index] = result.report
+		progress.Stations[result.index].Status = stationStatus(result.report)
+		if pending == 0 {
+			progress.Stage = JobStageEvaluating
+		}
+		w.writeProgress(ctx, s.logger, job, progress)
+	}
+	return reports, err
+}
+
+// stationStatus compares the reports which were fetched and read with those the station issues. A NIL or canceled
+// report counts as none, as in the evaluation. It says nothing else about their content.
+func stationStatus(r StationReportInput) string {
+	hasMetar := r.Metar != nil && !r.Metar.IsNil && !r.Metar.IsCanceled
+	hasTaf := r.Taf != nil && !r.Taf.IsNil && !r.Taf.IsCanceled
+	missesMetar := !hasMetar && stationSupportsReport(r.Selected.Station, sourceMetar)
+	missesTaf := !hasTaf && stationSupportsReport(r.Selected.Station, sourceTaf)
+	answered := (r.MetarFetched || r.TafFetched) &&
+		r.MetarFetchErr == nil && r.MetarParseErr == nil && r.TafFetchErr == nil && r.TafParseErr == nil
+	switch {
+	case !hasMetar && !hasTaf && answered:
+		return StationStatusNoReport
+	case !hasMetar && !hasTaf:
+		return StationStatusFailed
+	case missesMetar || missesTaf:
+		return StationStatusPartial
+	default:
+		return StationStatusDone
+	}
+}
+
+// writeProgress stores the progress while this run still holds the job. A failure is only logged: the progress
+// informs the client and decides nothing.
+func (w *JobWorker) writeProgress(
+	ctx context.Context,
+	logger *slog.Logger,
+	job sqlc.AppBriefingJob,
+	progress JobProgress,
+) {
+	var sequence, rows int64
+	err := func() error {
+		encoded, err := json.Marshal(progress)
+		if err != nil {
+			return fmt.Errorf("failed to encode the progress: %w", err)
+		}
+		return w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+			q := sqlc.New(tx)
+			rows, err = q.SetBriefingJobProgress(txCtx, sqlc.SetBriefingJobProgressParams{
+				Progress:  encoded,
+				ID:        job.ID,
+				ClaimedBy: w.id,
+				Attempt:   job.Attempt,
+			})
+			if err != nil {
+				return fmt.Errorf("failed to set the progress: %w", err)
+			}
+			if rows == 0 {
+				return nil
+			}
+			sequence, err = raiseSequence(txCtx, q, job.FlightID)
+			return err
+		})
+	}()
+	if err != nil {
+		if ctx.Err() == nil {
+			logger.WarnContext(ctx, "failed to write briefing job progress", slog.Any(logging.KeyError, err))
+		}
+		return
+	}
+	if rows > 0 {
+		w.Publish(job.FlightID, sequence)
+	}
 }
 
 // loadFlightInputs loads the inputs of a stored flight by the rules of a refresh: a deleted aircraft and an
@@ -126,6 +254,10 @@ func loadFlightInputs(
 ) (loadedEvalInputs, error) {
 	if flight.TargetAerodrome == nil {
 		return loadedEvalInputs{}, ErrAerodromeNotFound
+	}
+	// set after the claim, which skips such flights: a worker which can evaluate them takes over
+	if flight.RouteID != nil || flight.AlternateIcao != nil {
+		return loadedEvalInputs{}, errInputsChanged
 	}
 	return s.loadEvaluationInputs(
 		ctx,
@@ -273,6 +405,9 @@ func (w *JobWorker) settle(
 		logger.ErrorContext(ctx, "failed to update the briefing job", slog.Any(logging.KeyError, err))
 		return outcomeDiscarded, class
 	}
+	if outcome == JobStateExpired {
+		class = ""
+	}
 	return outcome, class
 }
 
@@ -288,11 +423,10 @@ func (w *JobWorker) requeueOrFail(
 	var sequence int64
 	err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
-		state := JobStateQueued
-		var rows int64
+		state := JobStateFailed
 		var err error
 		if permanent || job.Attempt >= w.cfg.MaxAttempts {
-			state = JobStateFailed
+			var rows int64
 			rows, err = q.FailBriefingJob(txCtx, sqlc.FailBriefingJobParams{
 				ErrorCode:        class,
 				RetentionSeconds: w.cfg.Retention.Seconds(),
@@ -300,18 +434,22 @@ func (w *JobWorker) requeueOrFail(
 				ClaimedBy:        w.id,
 				Attempt:          job.Attempt,
 			})
+			if err == nil && rows == 0 {
+				return nil
+			}
 		} else {
-			rows, err = q.RequeueBriefingJob(txCtx, sqlc.RequeueBriefingJobParams{
-				ID:        job.ID,
-				ClaimedBy: w.id,
-				Attempt:   job.Attempt,
+			state, err = q.RequeueBriefingJob(txCtx, sqlc.RequeueBriefingJobParams{
+				RetentionSeconds: w.cfg.Retention.Seconds(),
+				ID:               job.ID,
+				ClaimedBy:        w.id,
+				Attempt:          job.Attempt,
 			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
 		}
 		if err != nil {
-			return fmt.Errorf("failed to move briefing job to %q: %w", state, err)
-		}
-		if rows == 0 {
-			return nil
+			return fmt.Errorf("failed to end the attempt of the briefing job: %w", err)
 		}
 		outcome = state
 		sequence, err = raiseSequence(txCtx, q, job.FlightID)

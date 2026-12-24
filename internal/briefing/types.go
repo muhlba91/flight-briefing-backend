@@ -422,6 +422,14 @@ type FlightSummary struct {
 	EarliestGreenStaleAt *time.Time
 	// HasExceedsRed is true when any finding in the latest snapshot sets exceeds_red.
 	HasExceedsRed bool
+	// Job is the newest briefing job of the flight in any state, or nil.
+	Job *Job
+	// Sequence rises with every change of the flight's jobs and snapshots, 0 before the first one.
+	Sequence int64
+	// Refreshing is true while a flight with a snapshot has an active job.
+	Refreshing bool
+	// RefreshFailed is true while a flight with a snapshot waits for a success after a failed or expired job.
+	RefreshFailed bool
 }
 
 // FlightDetail holds a flight together with its latest snapshot and change-since-mark diff.

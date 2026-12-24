@@ -52,6 +52,7 @@ type Handler struct {
 	logger   *slog.Logger
 	now      func() time.Time
 	briefing *briefing.Service
+	jobs     *briefing.JobWorker
 }
 
 // NewHandler creates an API handler backed by pool and logger.
@@ -76,6 +77,13 @@ func (h Handler) WithClock(nowFn func() time.Time) Handler {
 // svc: The briefing service handling quick-check defaults, flights, and snapshots.
 func (h Handler) WithBriefingService(svc *briefing.Service) Handler {
 	h.briefing = svc
+	return h
+}
+
+// WithJobWorker returns a shallow copy of Handler which queues and cancels briefing jobs with jobs.
+// jobs: The worker which creates, refreshes and cancels.
+func (h Handler) WithJobWorker(jobs *briefing.JobWorker) Handler {
+	h.jobs = jobs
 	return h
 }
 

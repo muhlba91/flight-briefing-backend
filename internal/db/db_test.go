@@ -2138,11 +2138,10 @@ func TestBriefingJob_FencingReleaseAndSweep(t *testing.T) {
 		})
 		require.NoError(t, failErr)
 		assert.Zero(t, rows)
-		rows, requeueErr := env.queries.RequeueBriefingJob(ctx, sqlc.RequeueBriefingJobParams{
-			ID: job.ID, ClaimedBy: stale.worker, Attempt: stale.attempt,
+		_, requeueErr := env.queries.RequeueBriefingJob(ctx, sqlc.RequeueBriefingJobParams{
+			ID: job.ID, ClaimedBy: stale.worker, Attempt: stale.attempt, RetentionSeconds: testRetentionSeconds,
 		})
-		require.NoError(t, requeueErr)
-		assert.Zero(t, rows)
+		require.ErrorIs(t, requeueErr, pgx.ErrNoRows)
 	}
 
 	rows, err := env.queries.RenewBriefingJobLease(ctx, sqlc.RenewBriefingJobLeaseParams{
@@ -2150,11 +2149,11 @@ func TestBriefingJob_FencingReleaseAndSweep(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), rows)
-	rows, err = env.queries.RequeueBriefingJob(ctx, sqlc.RequeueBriefingJobParams{
-		ID: job.ID, ClaimedBy: "a", Attempt: job.Attempt,
+	state, err := env.queries.RequeueBriefingJob(ctx, sqlc.RequeueBriefingJobParams{
+		ID: job.ID, ClaimedBy: "a", Attempt: job.Attempt, RetentionSeconds: testRetentionSeconds,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), rows)
+	assert.Equal(t, "queued", state)
 
 	release := sqlc.ReleaseBriefingJobsByWorkerParams{
 		ClaimedBy: "a", MaxAttempts: testMaxAttempts,
@@ -2168,14 +2167,20 @@ func TestBriefingJob_FencingReleaseAndSweep(t *testing.T) {
 	assert.Equal(t, "queued", released[0].State)
 	assert.Nil(t, released[0].FinishedAt)
 
-	_, err = env.queries.ClaimNextBriefingJob(ctx, claimParams("a", testLeaseSeconds))
+	last, err := env.queries.ClaimNextBriefingJob(ctx, claimParams("a", testLeaseSeconds))
 	require.NoError(t, err)
+	rows, err = env.queries.SetBriefingJobProgress(ctx, sqlc.SetBriefingJobProgressParams{
+		ID: last.ID, ClaimedBy: "a", Attempt: last.Attempt, Progress: []byte(`{"stage": "fetching"}`),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), rows)
 	released, err = env.queries.ReleaseBriefingJobsByWorker(ctx, release)
 	require.NoError(t, err)
 	require.Len(t, released, 1)
 	assert.Equal(t, "failed", released[0].State, "no attempts left")
 	require.NotNil(t, released[0].ErrorCode)
 	assert.Equal(t, testErrorCode, *released[0].ErrorCode)
+	assert.JSONEq(t, `{"stage": "fetching"}`, string(released[0].Progress), "an ended job keeps its progress")
 
 	env.enqueue(ctx, t, testMaxAgeSeconds)
 	for attempt := 1; attempt <= testMaxAttempts; attempt++ {
@@ -2261,6 +2266,47 @@ func TestBriefingJob_FinishCancelAndRetention(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), rows)
 	require.NoError(t, env.appPool.QueryRow(ctx, read, job.ID).Scan(&state, &snapshotID))
+}
+
+func TestBriefingJob_RetentionKeepsTheLastResult(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+	flightID := env.createFlight(ctx, t)
+
+	// add writes an ended job whose retention time passes after the given number of hours
+	add := func(state string, enqueuedAt time.Time, retainHours int) uuid.UUID {
+		t.Helper()
+		id := uuid.Must(uuid.NewV7())
+		_, err := env.ownerPool.Exec(ctx, `
+			INSERT INTO app.briefing_job
+				(id, flight_id, user_id, trigger, state, error_code, enqueued_at, finished_at, expires_at, retain_until)
+			VALUES ($1, $2, $3, 'refresh', $4, CASE WHEN $4 = 'failed' THEN $5 END, $6, $6, $6,
+				statement_timestamp() + make_interval(hours => $7))`,
+			id, flightID, env.userID, state, testErrorCode, enqueuedAt, retainHours)
+		require.NoError(t, err)
+		return id
+	}
+	remaining := func() []uuid.UUID {
+		t.Helper()
+		_, err := env.queries.DeleteRetiredBriefingJobs(ctx, 10)
+		require.NoError(t, err)
+		rows, err := env.appPool.Query(ctx, `SELECT id FROM app.briefing_job ORDER BY enqueued_at`)
+		require.NoError(t, err)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		return ids
+	}
+
+	start := time.Now().Add(-4 * time.Hour)
+	failed := add("failed", start, 1)
+	succeeded := add("succeeded", start.Add(time.Hour), -1)
+	assert.Equal(t, []uuid.UUID{failed, succeeded}, remaining(), "the failed job would become the last result")
+
+	_, err := env.ownerPool.Exec(ctx,
+		`UPDATE app.briefing_job SET retain_until = statement_timestamp() WHERE id = $1`, failed)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{succeeded}, remaining())
+	assert.Empty(t, remaining())
 }
 
 func TestBriefingJobMigration_DownAndUp(t *testing.T) {

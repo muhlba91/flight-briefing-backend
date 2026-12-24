@@ -50,6 +50,24 @@ SELECT
     latest.auto_direction AS latest_snapshot_auto_direction,
     latest.oldest_input_at AS latest_snapshot_oldest_input_at,
     earliest_green.stale_at AS earliest_green_stale_at,
+    COALESCE(seq.seq, 0)::bigint AS sequence,
+    job.id AS job_id,
+    job.trigger AS job_trigger,
+    job.state AS job_state,
+    job.error_code AS job_error_code,
+    job.progress AS job_progress,
+    job.enqueued_at AS job_enqueued_at,
+    job.started_at AS job_started_at,
+    job.finished_at AS job_finished_at,
+    job.expires_at AS job_expires_at,
+    COALESCE((
+        SELECT j.state IN ('failed', 'expired')
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+          AND j.state IN ('succeeded', 'failed', 'expired')
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    ), false)::boolean AS last_run_failed,
     COALESCE((
         SELECT bool_or(fn.exceeds_red)
         FROM app.finding fn
@@ -73,9 +91,60 @@ LEFT JOIN LATERAL (
     ORDER BY fn.stale_at ASC
     LIMIT 1
 ) earliest_green ON true
+LEFT JOIN app.briefing_job job
+    ON job.id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
+LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
 WHERE f.user_id = $1
 ORDER BY f.etd_utc DESC, f.created_at DESC, f.id DESC
 LIMIT $2;
+
+-- name: GetBriefingStatus :one
+-- one statement, so that the sequence always matches the content
+SELECT
+    f.id AS flight_id,
+    COALESCE(seq.seq, 0)::bigint AS sequence,
+    latest.id AS latest_snapshot_id,
+    job.id AS job_id,
+    job.trigger AS job_trigger,
+    job.state AS job_state,
+    job.error_code AS job_error_code,
+    job.progress AS job_progress,
+    job.enqueued_at AS job_enqueued_at,
+    job.started_at AS job_started_at,
+    job.finished_at AS job_finished_at,
+    job.expires_at AS job_expires_at,
+    COALESCE((
+        SELECT j.state IN ('failed', 'expired')
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+          AND j.state IN ('succeeded', 'failed', 'expired')
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    ), false)::boolean AS last_run_failed
+FROM app.flight f
+LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
+LEFT JOIN app.briefing_snapshot latest
+    ON latest.flight_id = f.id
+   AND latest.version_no = (
+       SELECT MAX(bs.version_no)
+       FROM app.briefing_snapshot bs
+       WHERE bs.flight_id = f.id
+   )
+LEFT JOIN app.briefing_job job
+    ON job.id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
+WHERE f.id = $1 AND f.user_id = $2;
 
 -- name: ListRecentFlightAerodromes :many
 SELECT target_aerodrome::text AS target_aerodrome

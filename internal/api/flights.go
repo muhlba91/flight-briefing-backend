@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -13,6 +17,8 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
 )
+
+const statusCacheControl = "private, no-cache"
 
 // GetQuickCheckDefaults returns pre-filled ETD, window, recent aerodromes, and preferred aircraft defaults.
 // ctx: The request context.
@@ -60,7 +66,7 @@ func (h Handler) GetQuickCheckDefaults(
 	}, nil
 }
 
-// ListFlights lists the authenticated user's flights with their latest snapshot summary.
+// ListFlights lists the authenticated user's flights with their latest snapshot summary and newest job.
 // ctx: The request context.
 // request: Optional limit query parameter.
 func (h Handler) ListFlights(
@@ -96,7 +102,7 @@ func (h Handler) ListFlights(
 	return ListFlights200JSONResponse{Items: items}, nil
 }
 
-// CreateFlight creates a single-aerodrome quick-check flight and evaluates its initial briefing snapshot.
+// CreateFlight creates a single-aerodrome quick-check flight and queues its first briefing job.
 // ctx: The request context.
 // request: The flight creation payload.
 func (h Handler) CreateFlight(
@@ -112,14 +118,14 @@ func (h Handler) CreateFlight(
 			ErrorResponseJSONResponse: statusErrorResp(http.StatusBadRequest),
 		}, nil
 	}
-	if h.briefing == nil {
+	if h.jobs == nil {
 		return CreateFlightdefaultJSONResponse{
 			Body:       statusError(http.StatusServiceUnavailable),
 			StatusCode: http.StatusServiceUnavailable,
 		}, nil
 	}
 
-	detail, err := h.briefing.CreateQuickCheck(ctx, sess.UserID, briefing.CreateQuickCheckParams{
+	detail, err := h.jobs.CreateQuickCheck(ctx, sess.UserID, briefing.CreateQuickCheckParams{
 		TargetAerodrome: request.Body.TargetAerodrome,
 		ETDUTC:          request.Body.EtdUtc,
 		ETDBeforeMin:    request.Body.EtdBeforeMin,
@@ -130,7 +136,7 @@ func (h Handler) CreateFlight(
 	if err != nil {
 		return h.mapCreateFlightError(ctx, err), nil
 	}
-	return CreateFlight201JSONResponse(mapAPIFlightDetail(detail)), nil
+	return CreateFlight202JSONResponse{Flight: mapAPIFlightDetail(detail)}, nil
 }
 
 // GetFlight returns a single flight with its latest briefing snapshot and change-since-mark diff.
@@ -201,7 +207,7 @@ func (h Handler) DeleteFlight(
 	return DeleteFlight204Response{}, nil
 }
 
-// RefreshFlight re-fetches weather for a flight and appends a new briefing snapshot.
+// RefreshFlight queues a briefing job which re-fetches the weather of a flight, or returns the active one.
 // ctx: The request context.
 // request: The target flight UUID.
 func (h Handler) RefreshFlight(
@@ -214,20 +220,29 @@ func (h Handler) RefreshFlight(
 			ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized),
 		}, nil
 	}
-	if h.briefing == nil {
+	if h.jobs == nil {
 		return RefreshFlightdefaultJSONResponse{
 			Body:       statusError(http.StatusServiceUnavailable),
 			StatusCode: http.StatusServiceUnavailable,
 		}, nil
 	}
 
-	detail, err := h.briefing.RefreshFlight(ctx, sess.UserID, request.Id)
+	detail, existing, err := h.jobs.RefreshFlight(ctx, sess.UserID, request.Id)
 	if err != nil {
+		var retry *briefing.RetryLaterError
+		if errors.As(err, &retry) {
+			if errors.Is(err, briefing.ErrRefreshCooldown) {
+				return RefreshFlight429JSONResponse{
+					RefreshCooldownResponseJSONResponse: RefreshCooldownResponseJSONResponse{
+						Body:    statusError(http.StatusTooManyRequests),
+						Headers: RefreshCooldownResponseResponseHeaders{RetryAfter: retryAfterSeconds(retry.After)},
+					},
+				}, nil
+			}
+			return RefreshFlight503JSONResponse{BriefingQueueFullResponseJSONResponse: queueFullResponse(retry)}, nil
+		}
 		if errors.Is(err, briefing.ErrFlightNotFound) || errors.Is(err, briefing.ErrAerodromeNotFound) {
 			return RefreshFlight404JSONResponse(statusError(http.StatusNotFound)), nil
-		}
-		if errors.Is(err, briefing.ErrConflict) {
-			return RefreshFlight409JSONResponse(statusError(http.StatusConflict)), nil
 		}
 		h.log().ErrorContext(ctx, "failed to refresh flight", slog.Any(logging.KeyError, err))
 		return RefreshFlightdefaultJSONResponse{
@@ -235,7 +250,93 @@ func (h Handler) RefreshFlight(
 			StatusCode: http.StatusInternalServerError,
 		}, nil
 	}
-	return RefreshFlight200JSONResponse(mapAPIFlightDetail(detail)), nil
+	return RefreshFlight202JSONResponse{Flight: mapAPIFlightDetail(detail), AlreadyRunning: existing}, nil
+}
+
+// GetBriefingStatus returns the state and progress of the newest briefing job of a flight.
+// ctx: The request context.
+// request: The target flight UUID and the optional If-None-Match header.
+func (h Handler) GetBriefingStatus(
+	ctx context.Context,
+	request GetBriefingStatusRequestObject,
+) (GetBriefingStatusResponseObject, error) {
+	sess, ok := h.requireSession(ctx)
+	if !ok {
+		return GetBriefingStatus401JSONResponse{
+			ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized),
+		}, nil
+	}
+	if h.briefing == nil {
+		return GetBriefingStatusdefaultJSONResponse{
+			Body:       statusError(http.StatusServiceUnavailable),
+			StatusCode: http.StatusServiceUnavailable,
+		}, nil
+	}
+
+	status, err := h.briefing.GetBriefingStatus(ctx, sess.UserID, request.Id)
+	if err != nil {
+		if errors.Is(err, briefing.ErrFlightNotFound) {
+			return GetBriefingStatus404JSONResponse(statusError(http.StatusNotFound)), nil
+		}
+		h.log().ErrorContext(ctx, "failed to get briefing status", slog.Any(logging.KeyError, err))
+		return GetBriefingStatusdefaultJSONResponse{
+			Body:       statusError(http.StatusInternalServerError),
+			StatusCode: http.StatusInternalServerError,
+		}, nil
+	}
+
+	etag := `"` + strconv.FormatInt(status.Sequence, 10) + `"`
+	if request.Params.IfNoneMatch != nil && matchesETag(*request.Params.IfNoneMatch, etag) {
+		return GetBriefingStatus304Response{
+			Headers: GetBriefingStatus304ResponseHeaders{CacheControl: statusCacheControl, ETag: etag},
+		}, nil
+	}
+	return GetBriefingStatus200JSONResponse{
+		Body:    mapAPIBriefingStatus(status),
+		Headers: GetBriefingStatus200ResponseHeaders{CacheControl: statusCacheControl, ETag: etag},
+	}, nil
+}
+
+// CancelBriefingJob cancels one briefing job of a flight and returns the current status. A job which already
+// ended is left alone.
+// ctx: The request context.
+// request: The flight and job UUIDs.
+func (h Handler) CancelBriefingJob(
+	ctx context.Context,
+	request CancelBriefingJobRequestObject,
+) (CancelBriefingJobResponseObject, error) {
+	sess, ok := h.requireSession(ctx)
+	if !ok {
+		return CancelBriefingJob401JSONResponse{
+			ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized),
+		}, nil
+	}
+	if h.briefing == nil || h.jobs == nil {
+		return CancelBriefingJobdefaultJSONResponse{
+			Body:       statusError(http.StatusServiceUnavailable),
+			StatusCode: http.StatusServiceUnavailable,
+		}, nil
+	}
+
+	err := h.jobs.CancelJob(ctx, sess.UserID, request.Id, request.JobId)
+	if errors.Is(err, briefing.ErrJobNotFound) {
+		err = h.briefing.CheckBriefingJob(ctx, sess.UserID, request.Id, request.JobId)
+	}
+	var status briefing.Status
+	if err == nil {
+		status, err = h.briefing.GetBriefingStatus(ctx, sess.UserID, request.Id)
+	}
+	if err != nil {
+		if errors.Is(err, briefing.ErrJobNotFound) || errors.Is(err, briefing.ErrFlightNotFound) {
+			return CancelBriefingJob404JSONResponse(statusError(http.StatusNotFound)), nil
+		}
+		h.log().ErrorContext(ctx, "failed to cancel briefing job", slog.Any(logging.KeyError, err))
+		return CancelBriefingJobdefaultJSONResponse{
+			Body:       statusError(http.StatusInternalServerError),
+			StatusCode: http.StatusInternalServerError,
+		}, nil
+	}
+	return CancelBriefingJob200JSONResponse(mapAPIBriefingStatus(status)), nil
 }
 
 // MarkFlightBriefed marks a flight as briefed against the latest or specified snapshot.
@@ -266,6 +367,9 @@ func (h Handler) MarkFlightBriefed(
 	if err != nil {
 		if errors.Is(err, briefing.ErrFlightNotFound) || errors.Is(err, briefing.ErrSnapshotNotFound) {
 			return MarkFlightBriefed404JSONResponse(statusError(http.StatusNotFound)), nil
+		}
+		if errors.Is(err, briefing.ErrNoSnapshot) {
+			return MarkFlightBriefed409JSONResponse(statusError(http.StatusConflict)), nil
 		}
 		h.log().ErrorContext(ctx, "failed to mark flight briefed", slog.Any(logging.KeyError, err))
 		return MarkFlightBriefeddefaultJSONResponse{
@@ -325,14 +429,88 @@ func (h Handler) mapCreateFlightError(ctx context.Context, err error) CreateFlig
 	if errors.Is(err, briefing.ErrAerodromeNotFound) || errors.Is(err, briefing.ErrRegistrationNotFound) {
 		return CreateFlight404JSONResponse(statusError(http.StatusNotFound))
 	}
-	if errors.Is(err, briefing.ErrConflict) {
-		return CreateFlight409JSONResponse(statusError(http.StatusConflict))
+	var retry *briefing.RetryLaterError
+	if errors.As(err, &retry) {
+		return CreateFlight503JSONResponse{BriefingQueueFullResponseJSONResponse: queueFullResponse(retry)}
 	}
 	h.log().ErrorContext(ctx, "failed to create flight", slog.Any(logging.KeyError, err))
 	return CreateFlightdefaultJSONResponse{
 		Body:       statusError(http.StatusInternalServerError),
 		StatusCode: http.StatusInternalServerError,
 	}
+}
+
+func queueFullResponse(retry *briefing.RetryLaterError) BriefingQueueFullResponseJSONResponse {
+	return BriefingQueueFullResponseJSONResponse{
+		Body:    statusError(http.StatusServiceUnavailable),
+		Headers: BriefingQueueFullResponseResponseHeaders{RetryAfter: retryAfterSeconds(retry.After)},
+	}
+}
+
+// retryAfterSeconds rounds up, so that a client which waits that long is not rejected again.
+func retryAfterSeconds(after time.Duration) int {
+	return max(1, int(math.Ceil(after.Seconds())))
+}
+
+// matchesETag reports whether an If-None-Match value names etag, by the weak comparison of RFC 9110.
+func matchesETag(header, etag string) bool {
+	if strings.TrimSpace(header) == "*" {
+		return true
+	}
+	for candidate := range strings.SplitSeq(header, ",") {
+		if strings.TrimPrefix(strings.TrimSpace(candidate), "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func mapAPIBriefingStatus(s briefing.Status) BriefingStatus {
+	return BriefingStatus{
+		FlightId:         s.FlightID,
+		LatestSnapshotId: uuidPtrToOpenAPI(s.LatestSnapshotID),
+		Refreshing:       s.Refreshing,
+		RefreshFailed:    s.RefreshFailed,
+		BriefingSequence: s.Sequence,
+		BriefingJob:      mapAPIBriefingJob(s.Job),
+	}
+}
+
+func mapAPIBriefingJob(j *briefing.Job) *BriefingJob {
+	if j == nil {
+		return nil
+	}
+	var errorCode *BriefingJobErrorCode
+	if j.ErrorCode != nil {
+		code := BriefingJobErrorCode(*j.ErrorCode)
+		errorCode = &code
+	}
+	stations := make([]BriefingStationProgress, 0, len(j.Progress.Stations))
+	for _, st := range j.Progress.Stations {
+		stations = append(stations, BriefingStationProgress{Icao: st.ICAO, Status: BriefingStationStatus(st.Status)})
+	}
+	return &BriefingJob{
+		Id:         j.ID,
+		Trigger:    SnapshotTrigger(j.Trigger),
+		State:      BriefingJobState(j.State),
+		ErrorCode:  errorCode,
+		EnqueuedAt: j.EnqueuedAt.UTC(),
+		StartedAt:  utcPtr(j.StartedAt),
+		FinishedAt: utcPtr(j.FinishedAt),
+		ExpiresAt:  j.ExpiresAt.UTC(),
+		Progress: BriefingJobProgress{
+			Stage:    BriefingJobStage(j.Progress.Stage),
+			Stations: stations,
+		},
+	}
+}
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	utc := t.UTC()
+	return &utc
 }
 
 func inactiveRegistrationValidationError() ValidationErrorResponseJSONResponse {
@@ -398,6 +576,10 @@ func mapAPIFlightSummary(s briefing.FlightSummary) FlightSummary {
 		OldestInputAt:           s.OldestInputAt,
 		EarliestGreenStaleAt:    s.EarliestGreenStaleAt,
 		HasExceedsRed:           s.HasExceedsRed,
+		BriefingJob:             mapAPIBriefingJob(s.Job),
+		Refreshing:              s.Refreshing,
+		RefreshFailed:           s.RefreshFailed,
+		BriefingSequence:        s.Sequence,
 	}
 }
 
@@ -437,6 +619,10 @@ func mapAPIFlightDetail(d briefing.FlightDetail) FlightDetail {
 		UpdatedAt:         f.UpdatedAt,
 		LatestSnapshot:    latest,
 		ChangeSinceMark:   changes,
+		BriefingJob:       mapAPIBriefingJob(f.Job),
+		Refreshing:        f.Refreshing,
+		RefreshFailed:     f.RefreshFailed,
+		BriefingSequence:  f.Sequence,
 	}
 }
 
