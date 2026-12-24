@@ -192,7 +192,7 @@ func (h Handler) patchSettingsTx(
 		Units:                   unitsBytes,
 		TimeDisplay:             string(merged.TimeDisplay),
 		Theme:                   string(merged.Theme),
-		EtdDefaultRule:          merged.EtdDefaultRule,
+		EtdDefaultRule:          (*string)(merged.EtdDefaultRule),
 		PreferredRegistrationID: merged.PreferredRegistrationId,
 		EtdBeforeMinDefault:     toInt32Ptr(merged.EtdBeforeMinDefault),
 		EtdAfterMinDefault:      toInt32Ptr(merged.EtdAfterMinDefault),
@@ -259,7 +259,7 @@ func applyScalarSettingsPatch(current Settings, patch SettingsPatch) Settings {
 		current.Theme = *patch.Theme
 	}
 	if patch.EtdDefaultRule != nil {
-		current.EtdDefaultRule = trimOptionalString(*patch.EtdDefaultRule)
+		current.EtdDefaultRule = etdDefaultRule(string(*patch.EtdDefaultRule))
 	}
 	current.EtdBeforeMinDefault = patchOptionalInt(
 		current.EtdBeforeMinDefault,
@@ -280,6 +280,16 @@ func trimOptionalString(v string) *string {
 		return nil
 	}
 	return &trimmed
+}
+
+// etdDefaultRule returns the contract value of a rule; nil for none and for a stored value the contract does not know,
+// both of which mean the next full hour.
+func etdDefaultRule(v string) *EtdDefaultRule {
+	rule := EtdDefaultRule(strings.ToLower(strings.TrimSpace(v)))
+	if !rule.Valid() {
+		return nil
+	}
+	return &rule
 }
 
 func patchOptionalInt(current *int, value *int, clearFlag *bool) *int {
@@ -304,14 +314,13 @@ func validateSettingsPatchFields(patch SettingsPatch) []profiles.Message {
 			Message:  fmt.Sprintf("display_name must be at most %d characters", maxSettingsTextLength),
 		})
 	}
-	if patch.EtdDefaultRule != nil &&
-		utf8.RuneCountInString(strings.TrimSpace(*patch.EtdDefaultRule)) > maxSettingsTextLength {
+	if patch.EtdDefaultRule != nil && !patch.EtdDefaultRule.Valid() {
 		f := "etd_default_rule"
 		msgs = append(msgs, profiles.Message{
 			Severity: profiles.SeverityError,
-			Code:     "text_too_long",
+			Code:     "invalid_etd_default_rule",
 			Field:    &f,
-			Message:  fmt.Sprintf("etd_default_rule must be at most %d characters", maxSettingsTextLength),
+			Message:  "etd_default_rule must be next_hour, plus_30m, plus_1h or plus_2h",
 		})
 	}
 	if patch.TimeDisplay != nil && !patch.TimeDisplay.Valid() {
@@ -447,12 +456,16 @@ func mapSettings(row sqlc.AppSetting) (Settings, error) {
 			return Settings{}, fmt.Errorf("failed to unmarshal settings units: %w", err)
 		}
 	}
+	var rule *EtdDefaultRule
+	if row.EtdDefaultRule != nil {
+		rule = etdDefaultRule(*row.EtdDefaultRule)
+	}
 	return Settings{
 		DisplayName:             row.DisplayName,
 		Units:                   units,
 		TimeDisplay:             TimeDisplay(row.TimeDisplay),
 		Theme:                   Theme(row.Theme),
-		EtdDefaultRule:          row.EtdDefaultRule,
+		EtdDefaultRule:          rule,
 		PreferredRegistrationId: uuidPtrToOpenAPI(row.PreferredRegistrationID),
 		EtdBeforeMinDefault:     toIntPtr(row.EtdBeforeMinDefault),
 		EtdAfterMinDefault:      toIntPtr(row.EtdAfterMinDefault),
