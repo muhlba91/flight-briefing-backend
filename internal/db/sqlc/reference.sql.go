@@ -21,35 +21,6 @@ func (q *Queries) AcquireSeedAdvisoryLockShared(ctx context.Context, dollar_1 in
 	return err
 }
 
-const countCurrentSeedRows = `-- name: CountCurrentSeedRows :one
-SELECT
-    (SELECT count(*) FROM reference.aerodrome a WHERE a.version_id = m.current_version_id) AS aerodrome_count,
-    (SELECT count(*) FROM reference.runway r JOIN reference.aerodrome a ON a.id = r.aerodrome_id WHERE a.version_id = m.current_version_id) AS runway_count,
-    (SELECT count(*) FROM reference.station s WHERE s.version_id = m.current_version_id) AS station_count,
-    (SELECT count(*) FROM reference.default_station_pin d WHERE d.version_id = m.current_version_id) AS default_pin_count
-FROM reference.source_manifest m
-WHERE m.source = 'seed'
-`
-
-type CountCurrentSeedRowsRow struct {
-	AerodromeCount  int64 `json:"aerodrome_count"`
-	RunwayCount     int64 `json:"runway_count"`
-	StationCount    int64 `json:"station_count"`
-	DefaultPinCount int64 `json:"default_pin_count"`
-}
-
-func (q *Queries) CountCurrentSeedRows(ctx context.Context) (CountCurrentSeedRowsRow, error) {
-	row := q.db.QueryRow(ctx, countCurrentSeedRows)
-	var i CountCurrentSeedRowsRow
-	err := row.Scan(
-		&i.AerodromeCount,
-		&i.RunwayCount,
-		&i.StationCount,
-		&i.DefaultPinCount,
-	)
-	return i, err
-}
-
 const getCurrentSeedAerodromeByICAO = `-- name: GetCurrentSeedAerodromeByICAO :one
 SELECT
     a.id,
@@ -419,57 +390,6 @@ func (q *Queries) ListCurrentSeedAerodromes(ctx context.Context, q_ *string) ([]
 			&i.ChartRef,
 			&i.OwnMetar,
 			&i.OwnTaf,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCurrentSeedStations = `-- name: ListCurrentSeedStations :many
-SELECT
-    s.id,
-    s.version_id,
-    s.icao,
-    s.name,
-    s.country,
-    s.lat,
-    s.lon,
-    s.elevation_ft,
-    s.reports,
-    s.hours,
-    s.taf_validity_h
-FROM reference.station s
-JOIN reference.source_manifest m ON m.current_version_id = s.version_id
-WHERE m.source = 'seed'
-ORDER BY s.icao
-`
-
-func (q *Queries) ListCurrentSeedStations(ctx context.Context) ([]ReferenceStation, error) {
-	rows, err := q.db.Query(ctx, listCurrentSeedStations)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ReferenceStation{}
-	for rows.Next() {
-		var i ReferenceStation
-		if err := rows.Scan(
-			&i.ID,
-			&i.VersionID,
-			&i.Icao,
-			&i.Name,
-			&i.Country,
-			&i.Lat,
-			&i.Lon,
-			&i.ElevationFt,
-			&i.Reports,
-			&i.Hours,
-			&i.TafValidityH,
 		); err != nil {
 			return nil, err
 		}

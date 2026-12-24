@@ -110,13 +110,6 @@ ORDER BY nc.id ASC;
 -- name: SetDeleteReason :exec
 SELECT set_config('app.delete_reason', $1::text, true);
 
--- name: DeleteBriefingSnapshotByID :execrows
-DELETE FROM app.briefing_snapshot s
-USING app.flight f
-WHERE s.flight_id = f.id
-  AND s.id = $1
-  AND f.user_id = $2;
-
 -- name: DeleteSnapshotsByFlightID :execrows
 DELETE FROM app.briefing_snapshot s
 USING app.flight f

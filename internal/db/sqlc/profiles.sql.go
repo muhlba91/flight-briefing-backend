@@ -1266,53 +1266,6 @@ func (q *Queries) GetRegistrationByIDIncludingDeleted(ctx context.Context, arg G
 	return i, err
 }
 
-const getRegistrationByReg = `-- name: GetRegistrationByReg :one
-SELECT
-    r.id,
-    r.user_id,
-    r.registration,
-    r.type_id,
-    r.active,
-    r.created_at,
-    t.code AS type_code,
-    t.name AS type_name
-FROM app.registration r
-JOIN app.aircraft_type t ON t.id = r.type_id
-WHERE r.registration = $1 AND r.user_id = $2 AND r.deleted_at IS NULL AND t.deleted_at IS NULL
-`
-
-type GetRegistrationByRegParams struct {
-	Registration string    `json:"registration"`
-	UserID       uuid.UUID `json:"user_id"`
-}
-
-type GetRegistrationByRegRow struct {
-	ID           uuid.UUID `json:"id"`
-	UserID       uuid.UUID `json:"user_id"`
-	Registration string    `json:"registration"`
-	TypeID       uuid.UUID `json:"type_id"`
-	Active       bool      `json:"active"`
-	CreatedAt    time.Time `json:"created_at"`
-	TypeCode     string    `json:"type_code"`
-	TypeName     string    `json:"type_name"`
-}
-
-func (q *Queries) GetRegistrationByReg(ctx context.Context, arg GetRegistrationByRegParams) (GetRegistrationByRegRow, error) {
-	row := q.db.QueryRow(ctx, getRegistrationByReg, arg.Registration, arg.UserID)
-	var i GetRegistrationByRegRow
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.Registration,
-		&i.TypeID,
-		&i.Active,
-		&i.CreatedAt,
-		&i.TypeCode,
-		&i.TypeName,
-	)
-	return i, err
-}
-
 const getRegistrationByRegForNoKeyUpdate = `-- name: GetRegistrationByRegForNoKeyUpdate :one
 SELECT id, user_id, registration, type_id, active, created_at
 FROM app.registration

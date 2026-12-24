@@ -267,20 +267,6 @@ FROM app.registration r
 JOIN app.aircraft_type t ON t.id = r.type_id
 WHERE r.id = $1 AND r.user_id = $2;
 
--- name: GetRegistrationByReg :one
-SELECT
-    r.id,
-    r.user_id,
-    r.registration,
-    r.type_id,
-    r.active,
-    r.created_at,
-    t.code AS type_code,
-    t.name AS type_name
-FROM app.registration r
-JOIN app.aircraft_type t ON t.id = r.type_id
-WHERE r.registration = $1 AND r.user_id = $2 AND r.deleted_at IS NULL AND t.deleted_at IS NULL;
-
 -- name: CreateRegistration :one
 INSERT INTO app.registration (id, user_id, registration, type_id, active)
 VALUES ($1, $2, $3, $4, $5)

@@ -1107,9 +1107,9 @@ func TestOIDC_DexEndToEnd(t *testing.T) {
 	userID, err := uuid.Parse(me["user_id"])
 	require.NoError(t, err)
 	q := sqlc.New(appPool)
-	userRow, err := q.GetUserByID(ctx, userID)
-	require.NoError(t, err)
-	assert.Equal(t, dexExpectedSub, userRow.OidcSub, "unexpected Dex sub")
+	var sub string
+	require.NoError(t, appPool.QueryRow(ctx, `SELECT oidc_sub FROM app.app_user WHERE id = $1`, userID).Scan(&sub))
+	assert.Equal(t, dexExpectedSub, sub, "unexpected Dex sub")
 
 	pins, err := q.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userID})
 	require.NoError(t, err)
