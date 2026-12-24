@@ -210,6 +210,24 @@ func (e CeilingState) Valid() bool {
 	}
 }
 
+// Defines values for ChangedProfile.
+const (
+	ChangedProfileAircraft       ChangedProfile = "aircraft"
+	ChangedProfilePersonalMinima ChangedProfile = "personal_minima"
+)
+
+// Valid indicates whether the value is a known member of the ChangedProfile enum.
+func (e ChangedProfile) Valid() bool {
+	switch e {
+	case ChangedProfileAircraft:
+		return true
+	case ChangedProfilePersonalMinima:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DefaultSeedStatus.
 const (
 	DefaultSeedStatusExpired         DefaultSeedStatus = "expired"
@@ -278,22 +296,22 @@ func (e EtdDefaultRule) Valid() bool {
 
 // Defines values for FindingBasis.
 const (
-	Aircraft FindingBasis = "aircraft"
-	Legal    FindingBasis = "legal"
-	Personal FindingBasis = "personal"
-	Safety   FindingBasis = "safety"
+	FindingBasisAircraft FindingBasis = "aircraft"
+	FindingBasisLegal    FindingBasis = "legal"
+	FindingBasisPersonal FindingBasis = "personal"
+	FindingBasisSafety   FindingBasis = "safety"
 )
 
 // Valid indicates whether the value is a known member of the FindingBasis enum.
 func (e FindingBasis) Valid() bool {
 	switch e {
-	case Aircraft:
+	case FindingBasisAircraft:
 		return true
-	case Legal:
+	case FindingBasisLegal:
 		return true
-	case Personal:
+	case FindingBasisPersonal:
 		return true
-	case Safety:
+	case FindingBasisSafety:
 		return true
 	default:
 		return false
@@ -1133,6 +1151,12 @@ type BriefingStatus struct {
 // CeilingState Resolution state for a ceiling check finding: `measured` when a numeric cloud ceiling or vertical visibility resolved without being degraded by an unreadable ceiling group; `no_ceiling` when clear sky or no BKN/OVC/VV ceiling layer was reported; `unreadable` when a cloud or vertical visibility group was unreadable or degraded a clear measured ceiling to `purple` (`incomplete`); `unavailable` when no usable ceiling data covered the evaluation window.
 type CeilingState string
 
+// ChangedProfile personal_minima: other minima than the snapshot used, also minima first saved after a briefing on the default values. aircraft: other data or another verification state of the aircraft type or registration; never set for a flight without a registration.
+type ChangedProfile string
+
+// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also while a refresh runs. The list can change without a new briefing_sequence.
+type ChangedProfiles = []ChangedProfile
+
 // CreateFlightRequest defines model for CreateFlightRequest.
 type CreateFlightRequest struct {
 	EtdAfterMin    *int                `json:"etd_after_min"`
@@ -1218,16 +1242,19 @@ type FlightDetail struct {
 	BriefingJob *BriefingJob `json:"briefing_job"`
 
 	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
-	BriefingSequence int64                   `json:"briefing_sequence"`
-	ChangeSinceMark  []SnapshotChangeItem    `json:"change_since_mark"`
-	CreatedAt        time.Time               `json:"created_at"`
-	EtdAfterMin      *int                    `json:"etd_after_min"`
-	EtdBeforeMin     *int                    `json:"etd_before_min"`
-	EtdUtc           time.Time               `json:"etd_utc"`
-	Id               openapi_types.UUID      `json:"id"`
-	Keep             bool                    `json:"keep"`
-	KeepUntil        *time.Time              `json:"keep_until"`
-	LatestSnapshot   *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
+	BriefingSequence int64                `json:"briefing_sequence"`
+	ChangeSinceMark  []SnapshotChangeItem `json:"change_since_mark"`
+
+	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also while a refresh runs. The list can change without a new briefing_sequence.
+	ChangedProfiles ChangedProfiles         `json:"changed_profiles"`
+	CreatedAt       time.Time               `json:"created_at"`
+	EtdAfterMin     *int                    `json:"etd_after_min"`
+	EtdBeforeMin    *int                    `json:"etd_before_min"`
+	EtdUtc          time.Time               `json:"etd_utc"`
+	Id              openapi_types.UUID      `json:"id"`
+	Keep            bool                    `json:"keep"`
+	KeepUntil       *time.Time              `json:"keep_until"`
+	LatestSnapshot  *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
 
 	// RefreshFailed true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
 	RefreshFailed bool `json:"refresh_failed"`
@@ -1258,8 +1285,11 @@ type FlightSummary struct {
 	BriefingJob *BriefingJob `json:"briefing_job"`
 
 	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
-	BriefingSequence int64     `json:"briefing_sequence"`
-	CreatedAt        time.Time `json:"created_at"`
+	BriefingSequence int64 `json:"briefing_sequence"`
+
+	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also while a refresh runs. The list can change without a new briefing_sequence.
+	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
+	CreatedAt       time.Time       `json:"created_at"`
 
 	// EarliestGreenStaleAt earliest `stale_at` of the `green` check findings in the latest snapshot
 	EarliestGreenStaleAt    *time.Time          `json:"earliest_green_stale_at"`

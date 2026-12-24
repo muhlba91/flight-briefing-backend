@@ -632,6 +632,7 @@ func mapAPIFlightSummary(s briefing.FlightSummary) FlightSummary {
 		Refreshing:              s.Refreshing,
 		RefreshFailed:           s.RefreshFailed,
 		BriefingSequence:        s.Sequence,
+		ChangedProfiles:         mapAPIChangedProfiles(s.ChangedProfiles),
 	}
 }
 
@@ -675,7 +676,16 @@ func mapAPIFlightDetail(d briefing.FlightDetail) FlightDetail {
 		Refreshing:        f.Refreshing,
 		RefreshFailed:     f.RefreshFailed,
 		BriefingSequence:  f.Sequence,
+		ChangedProfiles:   mapAPIChangedProfiles(f.ChangedProfiles),
 	}
+}
+
+func mapAPIChangedProfiles(changed []string) []ChangedProfile {
+	mapped := make([]ChangedProfile, 0, len(changed))
+	for _, c := range changed {
+		mapped = append(mapped, ChangedProfile(c))
+	}
+	return mapped
 }
 
 func mapAPISnapshotDetail(s briefing.SnapshotDetail) BriefingSnapshotDetail {

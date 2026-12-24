@@ -3302,6 +3302,25 @@ components:
           type: boolean
           description: true when the flight already had an active run; always false on create
 
+    ChangedProfiles:
+      type: array
+      description: >-
+        Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without
+        a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also
+        while a refresh runs. The list can change without a new briefing_sequence.
+      items:
+        $ref: "#/components/schemas/ChangedProfile"
+
+    ChangedProfile:
+      type: string
+      description: >-
+        personal_minima: other minima than the snapshot used, also minima first saved after a briefing on the default
+        values. aircraft: other data or another verification state of the aircraft type or registration; never set for
+        a flight without a registration.
+      enum:
+        - personal_minima
+        - aircraft
+
     FlightSummary:
       type: object
       required:
@@ -3315,7 +3334,10 @@ components:
         - refreshing
         - refresh_failed
         - briefing_sequence
+        - changed_profiles
       properties:
+        changed_profiles:
+          $ref: "#/components/schemas/ChangedProfiles"
         id:
           type: string
           format: uuid
@@ -3436,7 +3458,10 @@ components:
         - refreshing
         - refresh_failed
         - briefing_sequence
+        - changed_profiles
       properties:
+        changed_profiles:
+          $ref: "#/components/schemas/ChangedProfiles"
         id:
           type: string
           format: uuid

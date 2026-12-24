@@ -14,7 +14,7 @@ Each active safety check produces one finding per evaluated aerodrome with a rat
 | `purple` | `judgement` | Steady wind is within limits while gusts meet or exceed a personal or red boundary (`exceeds_red: true` when gusts reach a red boundary) |
 | `purple` | `incomplete` | Data looks clear (`green`) but a gap, unknown token, distant proxy, missing aircraft limit, unverified aircraft or expired seed prevents a clear rating |
 | `green` | none | All contributing inputs meet personal and fixed boundaries |
-| `purple` | `stale` | Client-side only, on a stored `green` rating: when a device clock passes `Finding.stale_at`, or when the client cannot confirm the briefing (failed read, failed or expired refresh, run without a final state after 2 minutes, another reported snapshot, skewed device clock, expired session); `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
+| `purple` | `stale` | Client-side only, on a stored `green` rating: when a device clock passes `Finding.stale_at`, or when the client cannot confirm the briefing (failed read, failed or expired refresh, run without a final state after 2 minutes, another reported snapshot, skewed device clock, expired session), or when `changed_profiles` is not empty, and after a save of minima or aircraft data until the flight is read again; `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
 
 Single-check merging (across stations, METAR and TAF groups, and candidate runway comparisons) uses one 7-tier severity order from lowest to highest:
 
@@ -119,3 +119,12 @@ For departure and quick-check aerodromes evaluated with `lead >= 2 h`, every `gr
 If the flight UTC date falls outside `[valid_from, valid_to]` of the active reference seed, or if the seed is missing or disabled, `not_checked` records the gap. Seed-dependent checks (`crosswind`, `tailwind`, `daylight`) then cap at `purple` `incomplete` at best, while `red`, `amber` and non-seed weather checks remain unaffected.
 
 When a departure window has already ended (`etd_utc + etd_after_min < now_utc`), `POST /api/flights` rejects the request with HTTP 422 on `etd_utc`. Refreshing an existing past-window flight via `POST /api/flights/{id}/refresh` records `departure window has already ended` (`stale`) in `not_checked` and caps every `green` finding along with `auto_direction` and `overall` at `purple` `incomplete`, while `red`, `amber`, `purple` `judgement` and `unknown` stand.
+
+## Changed Profiles
+
+A snapshot is rated with the personal minima and aircraft data of its time. Flight list and detail name in `changed_profiles` what differs from the latest snapshot ([`adr/0014-flight-answers-report-changed-profiles.md`](adr/0014-flight-answers-report-changed-profiles.md)), and clients do not show a `green` while the list is not empty.
+
+- `personal_minima`: the hash of the current minima differs from the one in the snapshot, or minima exist now and the snapshot used the default values.
+- `aircraft`: the hash or the `unverified` state of the current aircraft type or registration revision differs from the snapshot. It is never set without a registration. Deleted registrations and types are resolved as in a refresh.
+
+Without a snapshot the list is empty.
