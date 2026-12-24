@@ -36,7 +36,7 @@ In local development the frontend's dev and preview servers forward `/api` to th
 
 | Listener | Default | Paths | Exposure |
 | --- | --- | --- | --- |
-| API | `:8080` | `/api/health`, `/api/auth/*`, authenticated `/api/*` | public |
+| API | `:8080` | `/api/health`, `/api/auth/*`, authenticated `/api/*` | public, behind the gateway |
 | Internal | `:9090` | `/healthz`, `/readyz`, `/status`, `/metrics` | never public |
 
 Health probes, readiness checks, seed status and metric scrapes stay on the internal port, so exposing the API does not expose them.
@@ -70,8 +70,10 @@ flowchart TD
     briefing --> daylight["internal/daylight"]
     briefing --> logging
     weather --> daylight
+    profiles --> rules
     auth --> db
     auth --> profiles
+    auth --> rules
     auth --> logging
     contract["api/openapi.yaml"] -.->|make generate| api
     queries["internal/db/queries/*.sql"] -.->|make generate| db
@@ -171,7 +173,7 @@ stateDiagram-v2
 - Migration 0002 allows null ratings on informational awareness notes (`kind = 'note'`, enforced by `chk_finding_kind_rating`). It also bounds flight ETD window offsets to 0 to 1440 minutes via `chk_flight_etd_window`, indexes `app.snapshot_reference (ref_id)` for cited-edition checks and indexes `app.flight (briefed_snapshot_id)` via `idx_flight_briefed_snapshot_id` for marked-snapshot lookups.
 - Migration 0003 adds `app.briefing_job` and `app.flight_briefing_sequence`, both deleted with their flight.
 - Migration 0004 indexes the job list, the newest job of a flight and the flight list by departure time, and requires an `error_code` on `failed` jobs and on no other.
-- `serve` connects as `flight_briefing_app` with least-privilege grants: no DDL rights, `USAGE` on `public` with `SELECT` on `public.goose_db_version`, read-only access to `reference.*`, column-level `UPDATE` on `app.app_user (email, last_login_at)` and `app.session (last_seen_at, expires_at, revoked_at)`, `SELECT, INSERT` only on append-only history tables (`app.import`, `app.pilot_profile_revision`, `app.personal_minima_revision`), `SELECT, INSERT, UPDATE (status, confirmed_at)` only on `app.aircraft_type_revision` and `app.registration_revision`, `SELECT, INSERT, DELETE, UPDATE (state, attempt, claimed_by, lease_until, progress, error_code, cancel_reason, snapshot_id, started_at, finished_at, retain_until)` on `app.briefing_job`, `SELECT, INSERT, UPDATE (seq)` on `app.flight_briefing_sequence` and no `UPDATE` privilege on the five snapshot tables.
+- `serve` connects as `flight_briefing_app` with least-privilege grants: no DDL rights, `USAGE` on `public` with `SELECT` on `public.goose_db_version`, read-only access to `reference.*`, column-level `UPDATE` on `app.app_user (email, last_login_at)` and `app.session (last_seen_at, expires_at, revoked_at)`, `SELECT, INSERT` only on append-only history tables (`app.import`, `app.pilot_profile_revision`, `app.personal_minima_revision`), `SELECT, INSERT, UPDATE (status, confirmed_at)` only on `app.aircraft_type_revision` and `app.registration_revision`, `SELECT, INSERT, DELETE, UPDATE (state, attempt, claimed_by, lease_until, progress, error_code, cancel_reason, snapshot_id, started_at, finished_at, retain_until)` on `app.briefing_job`, `SELECT, INSERT, UPDATE (seq)` on `app.flight_briefing_sequence`, `SELECT, INSERT, UPDATE` on `app.settings`, `SELECT, INSERT, UPDATE, DELETE` on station pins, aircraft types, registrations, routes, route waypoints and flights, and `SELECT, INSERT, DELETE` without `UPDATE` on the five snapshot tables.
 - `/readyz` queries `public.goose_db_version` as `flight_briefing_app` and returns 503 while the applied schema version is older than the migrations embedded in the binary. A newer schema version is accepted, so migrations must remain backward-compatible with the previous application version (expand and contract) across rolling upgrades.
 - Database `BEFORE UPDATE` and `BEFORE DELETE` triggers on `app.briefing_snapshot`, `app.snapshot_input`, `app.snapshot_reference`, `app.finding` and `app.not_checked_item` block in-place updates and require a transaction-local `app.delete_reason` setting (`retention` or `flight_delete`) before any snapshot deletion.
 - `app.aircraft_type` and `app.registration` carry `deleted_at` with partial unique indexes on active rows (`WHERE deleted_at IS NULL`): unused entries hard-delete and cascade their revisions, while entries referenced by flights (or types with soft-deleted registrations) soft-delete so historical flights remain readable and the same code or registration can be recreated cleanly.

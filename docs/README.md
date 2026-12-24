@@ -16,5 +16,5 @@
   - `adr/0007-on-demand-weather-fetching-with-in-memory-cache.md`: on-demand weather fetching with in-memory cache
   - `adr/0008-own-strict-metar-taf-parser.md`: own strict METAR and TAF parser
   - `adr/0009-asynchronous-briefing-execution.md`: asynchronous PostgreSQL-backed briefing execution and SSE seams
-  - `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`: briefing job cancellation, expiry, activity API, configurable station cap and JSON route import contract
+  - `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`: briefing job cancellation, expiry and activity API; the station cap, route import, flight edits and offline cache settings it decides are planned
   - `adr/0011-refresh-only-deduplication-and-server-side-refresh-failure.md`: changes to 9 and 10 for deduplication, cooldown, refresh failures and the order of answers
