@@ -1185,9 +1185,11 @@ type Finding struct {
 	NoteId     *string              `json:"note_id"`
 	Rating     *Rating              `json:"rating,omitempty"`
 	Reason     string               `json:"reason"`
-	StaleAt    *time.Time           `json:"stale_at"`
-	SubType    *RatingSubType       `json:"sub_type,omitempty"`
-	Subject    string               `json:"subject"`
+
+	// StaleAt When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the latest.
+	StaleAt *time.Time     `json:"stale_at"`
+	SubType *RatingSubType `json:"sub_type,omitempty"`
+	Subject string         `json:"subject"`
 
 	// Values Check-specific structured values. Ceiling check findings include `ceiling_state`.
 	Values *Finding_Values `json:"values"`
@@ -1256,8 +1258,10 @@ type FlightSummary struct {
 	BriefingJob *BriefingJob `json:"briefing_job"`
 
 	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
-	BriefingSequence        int64               `json:"briefing_sequence"`
-	CreatedAt               time.Time           `json:"created_at"`
+	BriefingSequence int64     `json:"briefing_sequence"`
+	CreatedAt        time.Time `json:"created_at"`
+
+	// EarliestGreenStaleAt earliest `stale_at` of the `green` check findings in the latest snapshot
 	EarliestGreenStaleAt    *time.Time          `json:"earliest_green_stale_at"`
 	EtdAfterMin             *int                `json:"etd_after_min"`
 	EtdBeforeMin            *int                `json:"etd_before_min"`

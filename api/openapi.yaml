@@ -2855,6 +2855,10 @@ components:
           type: string
           format: date-time
           nullable: true
+          description: >-
+            When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a
+            departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the
+            latest.
         input_ids:
           type: array
           items:
@@ -3385,6 +3389,7 @@ components:
           type: string
           format: date-time
           nullable: true
+          description: earliest `stale_at` of the `green` check findings in the latest snapshot
         has_exceeds_red:
           type: boolean
         briefing_job:

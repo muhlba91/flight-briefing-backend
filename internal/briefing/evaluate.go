@@ -152,8 +152,24 @@ func evaluateAerodrome(
 	findings = append(findings, windFindings...)
 	notChecked = append(notChecked, windNC...)
 
+	endGreenAtDeparturePhase(findings, ad, in)
+
 	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
 	return wctx.inputs, findings, notChecked, wctx.missingItems, nil
+}
+
+// endGreenAtDeparturePhase ends the green findings of a departure or target aerodrome, evaluated before the departure
+// phase, at its start, from which on a current METAR is required (ADR 12).
+func endGreenAtDeparturePhase(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
+	phaseStart := in.ETD.UTC().Add(-departurePhaseMaxLead)
+	if (ad.Role != RoleTarget && ad.Role != RoleDeparture) || phaseStart.Before(in.NowUTC.UTC()) {
+		return
+	}
+	for i := range findings {
+		if findings[i].Rating != nil && *findings[i].Rating == RatingGreen {
+			findings[i].StaleAt = minTimePtr(findings[i].StaleAt, &phaseStart)
+		}
+	}
 }
 
 func checkSeedValidity(seed SeedInfo, etdUTC time.Time) (bool, string, *NotCheckedItem, *InputsStatusMissingItem) {
