@@ -30,6 +30,7 @@ import (
 
 type errorResponse struct {
 	Message string `json:"message"`
+	Code    string `json:"code,omitempty"`
 }
 
 type oidcTransaction struct {
@@ -150,12 +151,12 @@ func (s *Service) buildRateLimitMiddleware() echo.MiddlewareFunc {
 			return c.RealIP(), nil
 		},
 		ErrorHandler: func(c *echo.Context, _ error) error {
-			return writeStatusError(c, http.StatusTooManyRequests)
+			return writeRateLimited(c)
 		},
 		DenyHandler: func(c *echo.Context, _ string, _ error) error {
 			s.metrics.recordRateLimitRejection()
 			c.Response().Header().Set("Retry-After", retryAfterSeconds)
-			return writeStatusError(c, http.StatusTooManyRequests)
+			return writeRateLimited(c)
 		},
 	})
 }
@@ -586,6 +587,13 @@ func redirectCallbackError(c *echo.Context, code string) error {
 
 func writeStatusError(c *echo.Context, status int) error {
 	return c.JSON(status, errorResponse{Message: http.StatusText(status)})
+}
+
+func writeRateLimited(c *echo.Context) error {
+	return c.JSON(http.StatusTooManyRequests, errorResponse{
+		Message: http.StatusText(http.StatusTooManyRequests),
+		Code:    "rate_limited",
+	})
 }
 
 func randomToken() (string, error) {

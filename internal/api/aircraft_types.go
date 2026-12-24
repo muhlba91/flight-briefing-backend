@@ -107,8 +107,8 @@ func (h Handler) CreateAircraftType(
 		return saveErr
 	})
 	if err != nil {
-		if isPGUniqueViolation(err) {
-			return CreateAircraftType409JSONResponse(statusError(http.StatusConflict)), nil
+		if conflict, isConflict := conflictError(err); isConflict {
+			return CreateAircraftType409JSONResponse(conflict), nil
 		}
 		h.log().ErrorContext(ctx, "failed to create aircraft type", slog.Any(logging.KeyError, err))
 		return CreateAircraftTypedefaultJSONResponse{
@@ -211,8 +211,8 @@ func (h Handler) UpdateAircraftType(
 		if errors.Is(err, errNotFound) || errors.Is(err, pgx.ErrNoRows) {
 			return UpdateAircraftType404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
-		if errors.Is(err, errStaleRevision) || isPGUniqueViolation(err) {
-			return UpdateAircraftType409JSONResponse(statusError(http.StatusConflict)), nil
+		if conflict, isConflict := conflictError(err); isConflict {
+			return UpdateAircraftType409JSONResponse(conflict), nil
 		}
 		h.log().ErrorContext(ctx, "failed to update aircraft type", slog.Any(logging.KeyError, err))
 		return UpdateAircraftTypedefaultJSONResponse{
@@ -254,6 +254,7 @@ func (h Handler) DeleteAircraftType(
 			return DeleteAircraftType409JSONResponse{
 				AircraftTypeDeleteConflictResponseJSONResponse: AircraftTypeDeleteConflictResponseJSONResponse{
 					Message:       http.StatusText(http.StatusConflict),
+					Code:          new(AircraftTypeInUse),
 					Registrations: conflictErr.registrations,
 				},
 			}, nil
@@ -338,7 +339,7 @@ func (h Handler) ConfirmAircraftTypeRevision(
 		}, nil
 	}
 	if request.Rev < 1 || request.Rev > math.MaxInt32 {
-		return ConfirmAircraftTypeRevision409JSONResponse(statusError(http.StatusConflict)), nil
+		return ConfirmAircraftTypeRevision409JSONResponse(codedError(http.StatusConflict, RevisionNotConfirmable)), nil
 	}
 
 	q := sqlc.New(h.pool)
@@ -364,7 +365,9 @@ func (h Handler) ConfirmAircraftTypeRevision(
 		RevNo:  revNo,
 	}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ConfirmAircraftTypeRevision409JSONResponse(statusError(http.StatusConflict)), nil
+			return ConfirmAircraftTypeRevision409JSONResponse(
+				codedError(http.StatusConflict, RevisionNotConfirmable),
+			), nil
 		}
 		h.log().ErrorContext(ctx, "failed to confirm aircraft type revision", slog.Any(logging.KeyError, err))
 		return ConfirmAircraftTypeRevisiondefaultJSONResponse{

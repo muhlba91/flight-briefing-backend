@@ -205,6 +205,10 @@ func statusError(code int) Error {
 	return Error{Message: http.StatusText(code)}
 }
 
+func codedError(status int, code ErrorCode) Error {
+	return Error{Message: http.StatusText(status), Code: &code}
+}
+
 func statusErrorResp(code int) ErrorResponseJSONResponse {
 	return ErrorResponseJSONResponse{Message: http.StatusText(code)}
 }
@@ -271,9 +275,24 @@ func toInt32Ptr(v *int) *int32 {
 	return &n
 }
 
-func isPGUniqueViolation(err error) bool {
+// conflictError returns the 409 body of a save which another save or another entry of the user prevented.
+func conflictError(err error) (Error, bool) {
+	if errors.Is(err, errStaleRevision) {
+		return codedError(http.StatusConflict, StaleRevision), true
+	}
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == pgCodeUniqueViolation
+	if !errors.As(err, &pgErr) || pgErr.Code != pgCodeUniqueViolation {
+		return Error{}, false
+	}
+	switch pgErr.ConstraintName {
+	case "uq_aircraft_type_user_code_active":
+		return codedError(http.StatusConflict, DuplicateAircraftTypeCode), true
+	case "uq_registration_user_reg_active":
+		return codedError(http.StatusConflict, DuplicateRegistration), true
+	default:
+		// the other unique keys of a save number revisions, so a concurrent save took the number
+		return codedError(http.StatusConflict, StaleRevision), true
+	}
 }
 
 func seedStatusFromRow(row sqlc.GetSourceManifestWithVersionRow, now time.Time) DefaultSeedStatus {

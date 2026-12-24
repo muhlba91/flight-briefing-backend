@@ -234,7 +234,7 @@ func (h Handler) RefreshFlight(
 			if errors.Is(err, briefing.ErrRefreshCooldown) {
 				return RefreshFlight429JSONResponse{
 					RefreshCooldownResponseJSONResponse: RefreshCooldownResponseJSONResponse{
-						Body:    statusError(http.StatusTooManyRequests),
+						Body:    codedError(http.StatusTooManyRequests, RefreshCooldown),
 						Headers: RefreshCooldownResponseResponseHeaders{RetryAfter: retryAfterSeconds(retry.After)},
 					},
 				}, nil
@@ -421,7 +421,7 @@ func (h Handler) MarkFlightBriefed(
 			return MarkFlightBriefed404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
 		if errors.Is(err, briefing.ErrNoSnapshot) {
-			return MarkFlightBriefed409JSONResponse(statusError(http.StatusConflict)), nil
+			return MarkFlightBriefed409JSONResponse(codedError(http.StatusConflict, NoSnapshot)), nil
 		}
 		h.log().ErrorContext(ctx, "failed to mark flight briefed", slog.Any(logging.KeyError, err))
 		return MarkFlightBriefeddefaultJSONResponse{
@@ -494,7 +494,7 @@ func (h Handler) mapCreateFlightError(ctx context.Context, err error) CreateFlig
 
 func queueFullResponse(retry *briefing.RetryLaterError) BriefingQueueFullResponseJSONResponse {
 	return BriefingQueueFullResponseJSONResponse{
-		Body:    statusError(http.StatusServiceUnavailable),
+		Body:    codedError(http.StatusServiceUnavailable, BriefingQueueFull),
 		Headers: BriefingQueueFullResponseResponseHeaders{RetryAfter: retryAfterSeconds(retry.After)},
 	}
 }

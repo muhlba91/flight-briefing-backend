@@ -162,8 +162,8 @@ func (h Handler) CreateRegistration(
 		if errors.Is(err, errNotFound) {
 			return CreateRegistration404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
-		if isPGUniqueViolation(err) {
-			return CreateRegistration409JSONResponse(statusError(http.StatusConflict)), nil
+		if conflict, isConflict := conflictError(err); isConflict {
+			return CreateRegistration409JSONResponse(conflict), nil
 		}
 		h.log().ErrorContext(ctx, "failed to create registration", slog.Any(logging.KeyError, err))
 		return CreateRegistrationdefaultJSONResponse{
@@ -289,8 +289,8 @@ func (h Handler) UpdateRegistration(
 		if errors.Is(err, errNotFound) || errors.Is(err, pgx.ErrNoRows) {
 			return UpdateRegistration404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
-		if errors.Is(err, errStaleRevision) || isPGUniqueViolation(err) {
-			return UpdateRegistration409JSONResponse(statusError(http.StatusConflict)), nil
+		if conflict, isConflict := conflictError(err); isConflict {
+			return UpdateRegistration409JSONResponse(conflict), nil
 		}
 		h.log().ErrorContext(ctx, "failed to update registration", slog.Any(logging.KeyError, err))
 		return UpdateRegistrationdefaultJSONResponse{
@@ -393,7 +393,7 @@ func (h Handler) ConfirmRegistrationRevision(
 		}, nil
 	}
 	if request.Rev < 1 || request.Rev > math.MaxInt32 {
-		return ConfirmRegistrationRevision409JSONResponse(statusError(http.StatusConflict)), nil
+		return ConfirmRegistrationRevision409JSONResponse(codedError(http.StatusConflict, RevisionNotConfirmable)), nil
 	}
 
 	q := sqlc.New(h.pool)
@@ -419,7 +419,9 @@ func (h Handler) ConfirmRegistrationRevision(
 		RevNo:  revNo,
 	}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ConfirmRegistrationRevision409JSONResponse(statusError(http.StatusConflict)), nil
+			return ConfirmRegistrationRevision409JSONResponse(
+				codedError(http.StatusConflict, RevisionNotConfirmable),
+			), nil
 		}
 		h.log().ErrorContext(ctx, "failed to confirm registration revision", slog.Any(logging.KeyError, err))
 		return ConfirmRegistrationRevisiondefaultJSONResponse{
