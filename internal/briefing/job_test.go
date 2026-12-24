@@ -1594,6 +1594,33 @@ func TestJobWorker_SweeperCleansUpAndMeasures(t *testing.T) {
 	assert.Equal(t, briefing.JobStateQueued, env.job(t, waiting.ID).State)
 }
 
+func TestJobWorker_DeletesExpiredSessions(t *testing.T) {
+	env := newJobEnv(t)
+	add := func(name, expiresIn string, count int, isRevoked bool) {
+		env.exec(t, `
+			INSERT INTO app.session (id, user_id, token_hash, csrf_token, expires_at, hard_expires_at, revoked_at)
+			SELECT uuidv7(), $1, $2 || n, 'csrf', now() + $3::text::interval, now() + interval '30 days',
+				CASE WHEN $5 THEN now() END
+			FROM generate_series(1, $4::integer) n`, env.userID, name, expiresIn, count, isRevoked)
+	}
+	remaining := func(name string) int64 {
+		return env.count(t, `SELECT count(*) FROM app.session WHERE starts_with(token_hash, $1)`, name)
+	}
+	// more than one batch
+	add("expired-", "-1 second", 150, false)
+	add("signed-out-expired-", "-1 second", 1, true)
+	add("signed-out-", "1 hour", 1, true)
+	add("active-", "1 hour", 1, false)
+
+	env.start(t, idleConfig())
+
+	require.Eventually(t, func() bool {
+		return remaining("expired-") == 0 && remaining("signed-out-expired-") == 0
+	}, jobWait, jobPoll)
+	assert.Equal(t, int64(1), remaining("signed-out-"))
+	assert.Equal(t, int64(1), remaining("active-"))
+}
+
 func TestJobWorker_FlightDeletedWhileRunFinishes(t *testing.T) {
 	ctx := context.Background()
 	env := newJobEnv(t)

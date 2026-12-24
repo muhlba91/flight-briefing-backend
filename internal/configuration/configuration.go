@@ -135,8 +135,9 @@ type Config struct {
 	JobLeaseTTL time.Duration `default:"${job_lease_ttl}" env:"JOB_LEASE_TTL" help:"Lease lifetime of a claimed job."`
 	// JobRenewInterval is the time between lease renewals of a running job, defaults to 20s.
 	JobRenewInterval time.Duration `default:"${job_renew_interval}" env:"JOB_RENEW_INTERVAL" help:"Time between lease renewals."`
-	// JobSweepInterval is the time between sweeps of stale and old jobs and queue measurements, defaults to 15s.
-	JobSweepInterval time.Duration `default:"${job_sweep_interval}" env:"JOB_SWEEP_INTERVAL" help:"Time between sweeps of stale and old jobs and queue measurements."`
+	// JobSweepInterval is the time between sweeps of stale and old jobs and expired sessions, and queue measurements,
+	// defaults to 15s.
+	JobSweepInterval time.Duration `default:"${job_sweep_interval}" env:"JOB_SWEEP_INTERVAL" help:"Time between sweeps of stale and old jobs and expired sessions, and queue measurements."`
 	// JobMaxAttempts is the number of claims after which a job fails, defaults to 3.
 	JobMaxAttempts int32 `default:"${job_max_attempts}" env:"JOB_MAX_ATTEMPTS" help:"Attempts after which a job fails."`
 	// JobMaxAge is the time from enqueue after which a job expires, defaults to 6m.

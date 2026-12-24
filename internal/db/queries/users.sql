@@ -46,3 +46,14 @@ WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL;
 UPDATE app.session
 SET revoked_at = now()
 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL;
+
+-- name: DeleteExpiredSessions :execrows
+DELETE FROM app.session
+WHERE id IN (
+    SELECT s.id
+    FROM app.session s
+    WHERE s.expires_at <= statement_timestamp()
+    ORDER BY s.expires_at
+    LIMIT sqlc.arg('batch_size')::integer
+    FOR UPDATE SKIP LOCKED
+);

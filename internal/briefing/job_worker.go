@@ -14,10 +14,10 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 )
 
-const jobCleanupBatchSize = 100
+const cleanupBatchSize = 100
 
-// Run claims and runs jobs, sweeps stale ones and deletes old ones until ctx ends. It then releases the
-// leases of this worker and returns once none of its goroutines uses the pool anymore.
+// Run claims and runs jobs, sweeps stale ones and deletes old ones and expired sessions until ctx ends. It then
+// releases the leases of this worker and returns once none of its goroutines uses the pool anymore.
 // ctx: Context whose end stops the worker.
 func (w *JobWorker) Run(ctx context.Context) {
 	var group sync.WaitGroup
@@ -133,9 +133,9 @@ func (w *JobWorker) sweepLoop(ctx context.Context) {
 	defer ticker.Stop()
 
 	for {
-		for _, task := range []func(context.Context) error{w.sweep, w.cleanup, w.measureQueue} {
+		for _, task := range []func(context.Context) error{w.sweep, w.deleteOldJobs, w.deleteExpiredSessions, w.measureQueue} {
 			if err := task(ctx); err != nil && ctx.Err() == nil {
-				w.service.logger.ErrorContext(ctx, "failed to maintain briefing jobs",
+				w.service.logger.ErrorContext(ctx, "failed to run maintenance",
 					slog.Any(logging.KeyError, err))
 			}
 		}
@@ -187,15 +187,32 @@ func (w *JobWorker) sweep(ctx context.Context) error {
 	}
 }
 
-func (w *JobWorker) cleanup(ctx context.Context) error {
+func (w *JobWorker) deleteOldJobs(ctx context.Context) error {
+	if err := w.deleteInBatches(ctx, sqlc.New(w.service.pool).DeleteRetiredBriefingJobs); err != nil {
+		return fmt.Errorf("failed to delete old briefing jobs: %w", err)
+	}
+	return nil
+}
+
+func (w *JobWorker) deleteExpiredSessions(ctx context.Context) error {
+	if err := w.deleteInBatches(ctx, sqlc.New(w.service.pool).DeleteExpiredSessions); err != nil {
+		return fmt.Errorf("failed to delete expired sessions: %w", err)
+	}
+	return nil
+}
+
+func (w *JobWorker) deleteInBatches(
+	ctx context.Context,
+	deleteBatch func(ctx context.Context, batchSize int32) (int64, error),
+) error {
 	for {
 		deleteCtx, cancel := context.WithTimeout(ctx, w.txLimit)
-		rows, err := sqlc.New(w.service.pool).DeleteRetiredBriefingJobs(deleteCtx, jobCleanupBatchSize)
+		rows, err := deleteBatch(deleteCtx, cleanupBatchSize)
 		cancel()
 		if err != nil {
-			return fmt.Errorf("failed to delete old briefing jobs: %w", err)
+			return err
 		}
-		if rows < jobCleanupBatchSize {
+		if rows < cleanupBatchSize {
 			return nil
 		}
 	}
