@@ -77,7 +77,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(3), version)
+	assert.Equal(t, int64(4), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -2010,18 +2010,24 @@ func TestBriefingJob_ConstraintsCascadeAndGrants(t *testing.T) {
 		briefing.JobErrorLeaseExpired,
 		briefing.JobErrorWorkerShutdown,
 	} {
-		_, err = env.appPool.Exec(ctx, `UPDATE app.briefing_job SET error_code = $2 WHERE id = $1`, job.ID, code)
+		_, err = env.appPool.Exec(ctx, `
+			UPDATE app.briefing_job SET state = 'failed', error_code = $2, finished_at = now(), retain_until = now()
+			WHERE id = $1`, job.ID, code)
 		require.NoError(t, err, code)
 	}
+	_, err = env.appPool.Exec(ctx, `
+		UPDATE app.briefing_job SET state = 'queued', error_code = NULL, finished_at = NULL, retain_until = NULL
+		WHERE id = $1`, job.ID)
+	require.NoError(t, err)
 
 	invalid := map[string]string{
 		"running without lease":  `state = 'running'`,
 		"queued with lease":      `claimed_by = 'w', lease_until = now()`,
-		"terminal not finished":  `state = 'failed'`,
+		"terminal not finished":  `state = 'succeeded'`,
 		"queued with finish":     `finished_at = now()`,
 		"reason without cancel":  `cancel_reason = 'user'`,
 		"unknown state":          `state = 'paused'`,
-		"unknown error code":     `error_code = 'other'`,
+		"unknown error code":     `state = 'failed', error_code = 'other', finished_at = now(), retain_until = now()`,
 		"unsupported trigger":    `trigger = 'scheduled'`,
 		"negative attempt count": `attempt = -1`,
 	}
@@ -2328,10 +2334,59 @@ func TestBriefingJobMigration_DownAndUp(t *testing.T) {
 		return count
 	}
 
+	indexes := func() []string {
+		rows, queryErr := env.ownerPool.Query(ctx, `
+			SELECT indexname::text FROM pg_indexes
+			WHERE schemaname = 'app' AND indexname = ANY($1)
+			UNION ALL
+			SELECT conname::text FROM pg_constraint WHERE conname = 'chk_briefing_job_error_code'
+			ORDER BY 1`,
+			[]string{
+				"idx_briefing_job_user", "idx_briefing_job_user_enqueued", "idx_briefing_job_flight",
+				"idx_briefing_job_flight_enqueued", "idx_flight_user_etd",
+			})
+		require.NoError(t, queryErr)
+		names, collectErr := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, collectErr)
+		return names
+	}
+	before := []string{"idx_briefing_job_flight", "idx_briefing_job_user"}
+	after := []string{
+		"chk_briefing_job_error_code", "idx_briefing_job_flight_enqueued", "idx_briefing_job_user_enqueued",
+		"idx_flight_user_etd",
+	}
+	assert.Equal(t, after, indexes())
+
+	_, err = provider.DownTo(ctx, 3)
+	require.NoError(t, err)
+	assert.Equal(t, before, indexes())
 	_, err = provider.DownTo(ctx, 2)
 	require.NoError(t, err)
 	assert.Zero(t, tables())
 	_, err = provider.Up(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 2, tables())
+	assert.Equal(t, after, indexes())
+}
+
+func TestBriefingJob_ErrorCodeOnlyOnFailedJobs(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+	flightID := env.createFlight(ctx, t)
+
+	insert := func(state string, errorCode *string) error {
+		_, err := env.appPool.Exec(ctx, `
+			INSERT INTO app.briefing_job
+				(id, flight_id, user_id, trigger, state, error_code, finished_at, expires_at, retain_until)
+			VALUES ($1, $2, $3, 'refresh', $4, $5, now(), now(), now())`,
+			uuid.Must(uuid.NewV7()), flightID, env.userID, state, errorCode)
+		return err
+	}
+	code := testErrorCode
+	assertPGCode(t, insert("failed", nil), "23514")
+	for _, state := range []string{"succeeded", "expired"} {
+		assertPGCode(t, insert(state, &code), "23514")
+		require.NoError(t, insert(state, nil))
+	}
+	require.NoError(t, insert("failed", &code))
 }

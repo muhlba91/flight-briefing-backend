@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
+	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
 )
 
 // Job is what a client may see of a briefing job: no rating, weather, claim or error text.
@@ -65,6 +66,87 @@ type Status struct {
 	RefreshFailed bool
 	// Job is the newest job in any state, or nil.
 	Job *Job
+}
+
+// ListedJob is a briefing job in the list of a user's jobs.
+type ListedJob struct {
+	// Flight identifies the flight of the job.
+	Flight JobFlight
+	// Job is the job itself.
+	Job Job
+	// Attempt counts the claims of the job, 0 before the first one.
+	Attempt int
+	// RetainUntil is the earliest deletion time of an ended job, or nil.
+	RetainUntil *time.Time
+}
+
+// JobFlight is what the job list shows of a flight.
+type JobFlight struct {
+	// ID is the flight UUID.
+	ID uuid.UUID
+	// Title is the title of the flight, or nil.
+	Title *string
+	// TargetAerodrome is the ICAO code of the quick-check aerodrome, or nil.
+	TargetAerodrome *string
+	// ETDUTC is the estimated time of departure.
+	ETDUTC time.Time
+}
+
+// ListBriefingJobs returns the briefing jobs of a user, newest first.
+// ctx: Request context.
+// userID: Authenticated user UUID.
+// limit: Maximum number of jobs from 1 to 200, nil for 50.
+func (s *Service) ListBriefingJobs(ctx context.Context, userID uuid.UUID, limit *int) ([]ListedJob, error) {
+	if s.pool == nil {
+		return nil, ErrNilPool
+	}
+	effLimit := defaultJobsListLimit
+	if limit != nil {
+		effLimit = *limit
+	}
+	if effLimit < 1 || effLimit > maxJobsListLimit {
+		field := "limit"
+		return nil, &ValidationError{Messages: []profiles.Message{{
+			Severity: profiles.SeverityError,
+			Code:     "invalid_limit",
+			Field:    &field,
+			Message:  fmt.Sprintf("limit must be between 1 and %d", maxJobsListLimit),
+		}}}
+	}
+
+	rows, err := sqlc.New(s.pool).ListBriefingJobsByUser(ctx, sqlc.ListBriefingJobsByUserParams{
+		UserID:  userID,
+		MaxRows: int32(effLimit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list briefing jobs: %w", err)
+	}
+
+	items := make([]ListedJob, 0, len(rows))
+	for _, r := range rows {
+		job := newJob(Job{
+			ID:         r.ID,
+			Trigger:    r.Trigger,
+			State:      r.State,
+			ErrorCode:  r.ErrorCode,
+			EnqueuedAt: r.EnqueuedAt,
+			StartedAt:  r.StartedAt,
+			FinishedAt: r.FinishedAt,
+			ExpiresAt:  r.ExpiresAt,
+		}, r.Progress)
+		items = append(items, ListedJob{
+			Flight: JobFlight{
+				ID:              r.FlightID,
+				Title:           r.Title,
+				TargetAerodrome: r.TargetAerodrome,
+				ETDUTC:          r.EtdUtc,
+			},
+			Job:         *job,
+			Attempt:     int(r.Attempt),
+			RetainUntil: r.RetainUntil,
+		})
+	}
+	return items, nil
 }
 
 // GetBriefingStatus returns the briefing status of a flight, read in one statement.

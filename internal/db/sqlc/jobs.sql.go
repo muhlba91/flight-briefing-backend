@@ -7,6 +7,7 @@ package sqlc
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -457,6 +458,77 @@ func (q *Queries) HasBriefingJob(ctx context.Context, arg HasBriefingJobParams) 
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listBriefingJobsByUser = `-- name: ListBriefingJobsByUser :many
+SELECT
+    j.id, j.trigger, j.state, j.attempt, j.error_code, j.progress, j.enqueued_at, j.started_at, j.finished_at,
+    j.expires_at, j.retain_until, f.id AS flight_id, f.title, f.target_aerodrome, f.etd_utc
+FROM app.briefing_job j
+JOIN app.flight f ON f.id = j.flight_id AND f.user_id = j.user_id
+WHERE j.user_id = $1
+ORDER BY j.enqueued_at DESC, j.id DESC
+LIMIT $2
+`
+
+type ListBriefingJobsByUserParams struct {
+	UserID  uuid.UUID `json:"user_id"`
+	MaxRows int32     `json:"max_rows"`
+}
+
+type ListBriefingJobsByUserRow struct {
+	ID              uuid.UUID  `json:"id"`
+	Trigger         string     `json:"trigger"`
+	State           string     `json:"state"`
+	Attempt         int32      `json:"attempt"`
+	ErrorCode       *string    `json:"error_code"`
+	Progress        []byte     `json:"progress"`
+	EnqueuedAt      time.Time  `json:"enqueued_at"`
+	StartedAt       *time.Time `json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at"`
+	ExpiresAt       time.Time  `json:"expires_at"`
+	RetainUntil     *time.Time `json:"retain_until"`
+	FlightID        uuid.UUID  `json:"flight_id"`
+	Title           *string    `json:"title"`
+	TargetAerodrome *string    `json:"target_aerodrome"`
+	EtdUtc          time.Time  `json:"etd_utc"`
+}
+
+// the claim of a job (claimed_by, lease_until) is not selected, so that it cannot reach a client
+func (q *Queries) ListBriefingJobsByUser(ctx context.Context, arg ListBriefingJobsByUserParams) ([]ListBriefingJobsByUserRow, error) {
+	rows, err := q.db.Query(ctx, listBriefingJobsByUser, arg.UserID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBriefingJobsByUserRow{}
+	for rows.Next() {
+		var i ListBriefingJobsByUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Trigger,
+			&i.State,
+			&i.Attempt,
+			&i.ErrorCode,
+			&i.Progress,
+			&i.EnqueuedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.ExpiresAt,
+			&i.RetainUntil,
+			&i.FlightID,
+			&i.Title,
+			&i.TargetAerodrome,
+			&i.EtdUtc,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const raiseFlightBriefingSequence = `-- name: RaiseFlightBriefingSequence :one

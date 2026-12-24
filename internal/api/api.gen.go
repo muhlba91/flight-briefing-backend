@@ -1021,6 +1021,30 @@ type BriefingJob struct {
 // BriefingJobErrorCode defines model for BriefingJobErrorCode.
 type BriefingJobErrorCode string
 
+// BriefingJobFlight defines model for BriefingJobFlight.
+type BriefingJobFlight struct {
+	EtdUtc          time.Time          `json:"etd_utc"`
+	Id              openapi_types.UUID `json:"id"`
+	TargetAerodrome *string            `json:"target_aerodrome"`
+	Title           *string            `json:"title"`
+}
+
+// BriefingJobList defines model for BriefingJobList.
+type BriefingJobList struct {
+	Items []BriefingJobListItem `json:"items"`
+}
+
+// BriefingJobListItem defines model for BriefingJobListItem.
+type BriefingJobListItem struct {
+	// Attempt number of the latest attempt, 0 before the first claim
+	Attempt int               `json:"attempt"`
+	Flight  BriefingJobFlight `json:"flight"`
+	Job     BriefingJob       `json:"job"`
+
+	// RetainUntil earliest time at which the cleanup deletes the ended run, null while it is queued or running; the last failed or expired run of a flight is kept beyond it until a later run ends with a result
+	RetainUntil *time.Time `json:"retain_until"`
+}
+
 // BriefingJobProgress defines model for BriefingJobProgress.
 type BriefingJobProgress struct {
 	Stage    BriefingJobStage          `json:"stage"`
@@ -1756,6 +1780,12 @@ type AuthLoginParams struct {
 	Next *string `form:"next,omitempty" json:"next,omitempty"`
 }
 
+// ListBriefingJobsParams defines parameters for ListBriefingJobs.
+type ListBriefingJobsParams struct {
+	// Limit Maximum number of runs to return (1 to 200, default 50)
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListFlightsParams defines parameters for ListFlights.
 type ListFlightsParams struct {
 	// Limit Maximum number of flights to return (1 to 200, default 50)
@@ -1925,6 +1955,9 @@ type ServerInterface interface {
 	// AuthLogout Revoke the active session and clear the session cookie
 	// (POST /api/auth/logout)
 	AuthLogout(ctx *echo.Context) error
+	// ListBriefingJobs List the authenticated user's briefing runs, newest first
+	// (GET /api/briefing-jobs)
+	ListBriefingJobs(ctx *echo.Context, params ListBriefingJobsParams) error
 	// ListFlights List the authenticated user's flights with latest snapshot summary
 	// (GET /api/flights)
 	ListFlights(ctx *echo.Context, params ListFlightsParams) error
@@ -2272,6 +2305,24 @@ func (w *ServerInterfaceWrapper) AuthLogout(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.AuthLogout(ctx)
+	return err
+}
+
+// ListBriefingJobs converts echo context to params.
+func (w *ServerInterfaceWrapper) ListBriefingJobs(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBriefingJobsParams
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", ctx.QueryParams(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter limit: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListBriefingJobs(ctx, params)
 	return err
 }
 
@@ -2642,6 +2693,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/api/flights/:id/refresh", wrapper.RefreshFlight, options.OperationMiddlewares["refreshFlight"]...)
 	router.GET(options.BaseURL+"/api/flights/:id/briefing-status", wrapper.GetBriefingStatus, options.OperationMiddlewares["getBriefingStatus"]...)
 	router.POST(options.BaseURL+"/api/flights/:id/briefing-jobs/:job_id/cancel", wrapper.CancelBriefingJob, options.OperationMiddlewares["cancelBriefingJob"]...)
+	router.GET(options.BaseURL+"/api/briefing-jobs", wrapper.ListBriefingJobs, options.OperationMiddlewares["listBriefingJobs"]...)
 	router.DELETE(options.BaseURL+"/api/flights/:id/mark", wrapper.UnmarkFlightBriefed, options.OperationMiddlewares["unmarkFlightBriefed"]...)
 	router.POST(options.BaseURL+"/api/flights/:id/mark", wrapper.MarkFlightBriefed, options.OperationMiddlewares["markFlightBriefed"]...)
 
@@ -4076,6 +4128,75 @@ type AuthLogoutdefaultJSONResponse struct {
 }
 
 func (response AuthLogoutdefaultJSONResponse) VisitAuthLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBriefingJobsRequestObject struct {
+	Params ListBriefingJobsParams
+}
+
+type ListBriefingJobsResponseObject interface {
+	VisitListBriefingJobsResponse(w http.ResponseWriter) error
+}
+
+type ListBriefingJobs200JSONResponse BriefingJobList
+
+func (response ListBriefingJobs200JSONResponse) VisitListBriefingJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBriefingJobs401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response ListBriefingJobs401JSONResponse) VisitListBriefingJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBriefingJobs422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response ListBriefingJobs422JSONResponse) VisitListBriefingJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBriefingJobsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListBriefingJobsdefaultJSONResponse) VisitListBriefingJobsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -5906,6 +6027,9 @@ type StrictServerInterface interface {
 	// AuthLogout Revoke the active session and clear the session cookie
 	// (POST /api/auth/logout)
 	AuthLogout(ctx context.Context, request AuthLogoutRequestObject) (AuthLogoutResponseObject, error)
+	// ListBriefingJobs List the authenticated user's briefing runs, newest first
+	// (GET /api/briefing-jobs)
+	ListBriefingJobs(ctx context.Context, request ListBriefingJobsRequestObject) (ListBriefingJobsResponseObject, error)
 	// ListFlights List the authenticated user's flights with latest snapshot summary
 	// (GET /api/flights)
 	ListFlights(ctx context.Context, request ListFlightsRequestObject) (ListFlightsResponseObject, error)
@@ -6489,6 +6613,31 @@ func (sh *strictHandler) AuthLogout(ctx *echo.Context) error {
 		return err
 	} else if validResponse, ok := response.(AuthLogoutResponseObject); ok {
 		return validResponse.VisitAuthLogoutResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// ListBriefingJobs operation middleware
+func (sh *strictHandler) ListBriefingJobs(ctx *echo.Context, params ListBriefingJobsParams) error {
+	var request ListBriefingJobsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.ListBriefingJobs(ctx.Request().Context(), request.(ListBriefingJobsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBriefingJobs")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(ListBriefingJobsResponseObject); ok {
+		return validResponse.VisitListBriefingJobsResponse(ctx.Response())
 	} else if response != nil {
 		return fmt.Errorf("unexpected response type: %T", response)
 	}
