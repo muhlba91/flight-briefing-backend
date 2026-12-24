@@ -31,7 +31,7 @@ The service implements the platform foundation and single-aerodrome quick-check 
 
 ## Development
 
-Tool versions (Go, sqlc, golangci-lint, actionlint, hadolint, gitleaks, rumdl, Trivy, pre-commit, Python) are managed with mise: run `mise trust` and `mise install` once, then use `make check`, `make build` and `make run`. See `docs/development.md`.
+Tool versions (Go, sqlc, golangci-lint, actionlint, hadolint, gitleaks, rumdl, ShellCheck, Trivy, pre-commit, Python) are managed with mise: run `mise trust` and `mise install` once, then use `make check`, `make build` and `make run`. See `docs/development.md`.
 
 ---
 

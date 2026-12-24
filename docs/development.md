@@ -40,6 +40,7 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 
 | Subcommand | Flag | Environment variable | Default |
 | --- | --- | --- | --- |
+| all | `--log-level` | `LOG_LEVEL` | `info` |
 | `migrate` | `--database-owner-url` | `DB_OWNER_URL` | none |
 | `seed` | `--database-owner-url` | `DB_OWNER_URL` | none |
 | `seed` | `--file` | `SEED_FILE` | none |

@@ -14,7 +14,7 @@ Each active safety check produces one finding per evaluated aerodrome with a rat
 | `purple` | `judgement` | Steady wind is within limits while gusts meet or exceed a personal or red boundary (`exceeds_red: true` when gusts reach a red boundary) |
 | `purple` | `incomplete` | Data looks clear (`green`) but a gap, unknown token, distant proxy, missing aircraft limit, unverified aircraft or expired seed prevents a clear rating |
 | `green` | none | All contributing inputs meet personal and fixed boundaries |
-| `purple` | `stale` | Client-side only when a device clock passes `Finding.stale_at` on a stored `green` finding; `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
+| `purple` | `stale` | Client-side only, on a stored `green` rating: when a device clock passes `Finding.stale_at`, or when the client cannot confirm the briefing (failed read, failed or expired refresh, run without a final state after 2 minutes, another reported snapshot, skewed device clock, expired session); `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
 
 Single-check merging (across stations, METAR and TAF groups, and candidate runway comparisons) uses one 7-tier severity order from lowest to highest:
 
