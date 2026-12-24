@@ -444,6 +444,17 @@ type FlightDetail struct {
 	LatestSnapshot *SnapshotDetail
 	// ChangeSinceMark lists differences between the marked snapshot and the latest snapshot.
 	ChangeSinceMark []SnapshotChangeItem
+	// Description is the free text of the pilot, or nil.
+	Description *string
+}
+
+// UpdateFlightParams changes the texts of a flight. A nil field keeps its text; an empty one brings back the
+// automatic title or removes the description.
+type UpdateFlightParams struct {
+	// Title is the new title.
+	Title *string
+	// Description is the new free text of the pilot.
+	Description *string
 }
 
 // QuickCheckDefaults holds pre-filled values for the Quick Check creation form.
@@ -482,4 +493,6 @@ type CreateQuickCheckParams struct {
 	RegistrationID *uuid.UUID
 	// Title optionally overrides the default quick-check title.
 	Title *string
+	// Description is an optional free text of the pilot.
+	Description *string
 }

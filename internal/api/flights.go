@@ -132,6 +132,7 @@ func (h Handler) CreateFlight(
 		ETDAfterMin:     request.Body.EtdAfterMin,
 		RegistrationID:  openAPIUUIDPtrToStd(request.Body.RegistrationId),
 		Title:           request.Body.Title,
+		Description:     request.Body.Description,
 	})
 	if err != nil {
 		return h.mapCreateFlightError(ctx, err), nil
@@ -171,6 +172,52 @@ func (h Handler) GetFlight(
 		}, nil
 	}
 	return GetFlight200JSONResponse(mapAPIFlightDetail(detail)), nil
+}
+
+// UpdateFlight changes the title and the description of a flight.
+// ctx: The request context.
+// request: The target flight UUID and the changed texts.
+func (h Handler) UpdateFlight(
+	ctx context.Context,
+	request UpdateFlightRequestObject,
+) (UpdateFlightResponseObject, error) {
+	sess, ok := h.requireSession(ctx)
+	if !ok {
+		return UpdateFlight401JSONResponse(statusError(http.StatusUnauthorized)), nil
+	}
+	if request.Body == nil {
+		return UpdateFlight400JSONResponse{
+			ErrorResponseJSONResponse: statusErrorResp(http.StatusBadRequest),
+		}, nil
+	}
+	if h.briefing == nil {
+		return UpdateFlightdefaultJSONResponse{
+			Body:       statusError(http.StatusServiceUnavailable),
+			StatusCode: http.StatusServiceUnavailable,
+		}, nil
+	}
+
+	detail, err := h.briefing.UpdateFlight(ctx, sess.UserID, request.Id, briefing.UpdateFlightParams{
+		Title:       request.Body.Title.Value,
+		Description: request.Body.Description.Value,
+	})
+	if err != nil {
+		if errors.Is(err, briefing.ErrFlightNotFound) {
+			return UpdateFlight404JSONResponse(statusError(http.StatusNotFound)), nil
+		}
+		var invalid *briefing.ValidationError
+		if errors.As(err, &invalid) {
+			return UpdateFlight422JSONResponse{
+				ValidationErrorResponseJSONResponse: validationError(invalid.Messages),
+			}, nil
+		}
+		h.log().ErrorContext(ctx, "failed to update flight", slog.Any(logging.KeyError, err))
+		return UpdateFlightdefaultJSONResponse{
+			Body:       statusError(http.StatusInternalServerError),
+			StatusCode: http.StatusInternalServerError,
+		}, nil
+	}
+	return UpdateFlight200JSONResponse(mapAPIFlightDetail(detail)), nil
 }
 
 // DeleteFlight deletes a flight and all of its immutable briefing snapshots.
@@ -656,6 +703,7 @@ func mapAPIFlightDetail(d briefing.FlightDetail) FlightDetail {
 	return FlightDetail{
 		Id:                f.ID,
 		Title:             f.Title,
+		Description:       d.Description,
 		RouteId:           uuidPtrToOpenAPI(f.RouteID),
 		TargetAerodrome:   f.TargetAerodrome,
 		EtdUtc:            f.ETDUTC,

@@ -1203,7 +1203,7 @@ type BriefingStationStatus string
 type BriefingStatus struct {
 	BriefingJob *BriefingJob `json:"briefing_job"`
 
-	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
 	BriefingSequence int64               `json:"briefing_sequence"`
 	FlightId         openapi_types.UUID  `json:"flight_id"`
 	LatestSnapshotId *openapi_types.UUID `json:"latest_snapshot_id"`
@@ -1216,22 +1216,26 @@ type BriefingStatus struct {
 // CeilingState Resolution state for a ceiling check finding: `measured` when a numeric cloud ceiling or vertical visibility resolved without being degraded by an unreadable ceiling group; `no_ceiling` when clear sky or no BKN/OVC/VV ceiling layer was reported; `unreadable` when a cloud or vertical visibility group was unreadable or degraded a clear measured ceiling to `purple` (`incomplete`); `unavailable` when no usable ceiling data covered the evaluation window.
 type CeilingState string
 
-// ChangedProfile personal_minima: other minima than the snapshot used, also minima first saved after a briefing on the default values. aircraft: other data or another verification state of the aircraft type or registration; never set for a flight without a registration.
+// ChangedProfile `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration.
 type ChangedProfile string
 
-// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also while a refresh runs. The list can change without a new briefing_sequence.
+// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 type ChangedProfiles = []ChangedProfile
 
 // CreateFlightRequest defines model for CreateFlightRequest.
 type CreateFlightRequest struct {
+	// Description at most 500 characters after trimming. Control characters other than line breaks and tabs are refused, and a text without a visible character counts as empty
+	Description    *string             `json:"description"`
 	EtdAfterMin    *int                `json:"etd_after_min"`
 	EtdBeforeMin   *int                `json:"etd_before_min"`
 	EtdUtc         time.Time           `json:"etd_utc"`
 	RegistrationId *openapi_types.UUID `json:"registration_id"`
 
 	// TargetAerodrome 4-character ICAO code of the target aerodrome in the active reference seed
-	TargetAerodrome string  `json:"target_aerodrome"`
-	Title           *string `json:"title"`
+	TargetAerodrome string `json:"target_aerodrome"`
+
+	// Title one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. Control and text direction characters are refused, and a text without a visible character counts as empty
+	Title *string `json:"title"`
 }
 
 // DeclaredDistances defines model for DeclaredDistances.
@@ -1315,13 +1319,14 @@ type FlightDetail struct {
 	// BriefingJob newest briefing run of the flight in any state, null when none exists or it was cleaned up
 	BriefingJob *BriefingJob `json:"briefing_job"`
 
-	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
 	BriefingSequence int64                `json:"briefing_sequence"`
 	ChangeSinceMark  []SnapshotChangeItem `json:"change_since_mark"`
 
-	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also while a refresh runs. The list can change without a new briefing_sequence.
+	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles         `json:"changed_profiles"`
 	CreatedAt       time.Time               `json:"created_at"`
+	Description     *string                 `json:"description"`
 	EtdAfterMin     *int                    `json:"etd_after_min"`
 	EtdBeforeMin    *int                    `json:"etd_before_min"`
 	EtdUtc          time.Time               `json:"etd_utc"`
@@ -1348,6 +1353,15 @@ type FlightList struct {
 	Items []FlightSummary `json:"items"`
 }
 
+// FlightPatch a missing field stays as it is
+type FlightPatch struct {
+	// Description at most 500 characters after trimming; `null` or an empty text removes it. Control characters other than line breaks and tabs are refused, and a text without a visible character counts as empty
+	Description TextPatch `json:"description,omitempty"`
+
+	// Title one line of at most 80 characters after trimming; `null` or an empty text brings back the automatic name. Control and text direction characters are refused, and a text without a visible character counts as empty
+	Title TextPatch `json:"title,omitempty"`
+}
+
 // FlightSummary defines model for FlightSummary.
 type FlightSummary struct {
 	AlternateIcao     *string             `json:"alternate_icao"`
@@ -1358,10 +1372,10 @@ type FlightSummary struct {
 	// BriefingJob newest briefing run of the flight in any state, null when none exists or it was cleaned up
 	BriefingJob *BriefingJob `json:"briefing_job"`
 
-	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name does not raise it
 	BriefingSequence int64 `json:"briefing_sequence"`
 
-	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also while a refresh runs. The list can change without a new briefing_sequence.
+	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
 	CreatedAt       time.Time       `json:"created_at"`
 
@@ -1957,6 +1971,9 @@ type UpdateAircraftTypeJSONRequestBody = AircraftTypeUpdate
 // CreateFlightJSONRequestBody defines body for CreateFlight for application/json ContentType.
 type CreateFlightJSONRequestBody = CreateFlightRequest
 
+// UpdateFlightJSONRequestBody defines body for UpdateFlight for application/json ContentType.
+type UpdateFlightJSONRequestBody = FlightPatch
+
 // MarkFlightBriefedJSONRequestBody defines body for MarkFlightBriefed for application/json ContentType.
 type MarkFlightBriefedJSONRequestBody = MarkFlightRequest
 
@@ -2108,6 +2125,9 @@ type ServerInterface interface {
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
 	// (GET /api/flights/{id})
 	GetFlight(ctx *echo.Context, id openapi_types.UUID) error
+	// UpdateFlight Change the name and the description of a flight
+	// (PATCH /api/flights/{id})
+	UpdateFlight(ctx *echo.Context, id openapi_types.UUID) error
 	// CancelBriefingJob Cancel one briefing run of a flight
 	// (POST /api/flights/{id}/briefing-jobs/{job_id}/cancel)
 	CancelBriefingJob(ctx *echo.Context, id openapi_types.UUID, jobId openapi_types.UUID) error
@@ -2523,6 +2543,22 @@ func (w *ServerInterfaceWrapper) GetFlight(ctx *echo.Context) error {
 	return err
 }
 
+// UpdateFlight converts echo context to params.
+func (w *ServerInterfaceWrapper) UpdateFlight(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.UpdateFlight(ctx, id)
+	return err
+}
+
 // CancelBriefingJob converts echo context to params.
 func (w *ServerInterfaceWrapper) CancelBriefingJob(ctx *echo.Context) error {
 	var err error
@@ -2828,6 +2864,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/api/flights", wrapper.CreateFlight, options.OperationMiddlewares["createFlight"]...)
 	router.DELETE(options.BaseURL+"/api/flights/:id", wrapper.DeleteFlight, options.OperationMiddlewares["deleteFlight"]...)
 	router.GET(options.BaseURL+"/api/flights/:id", wrapper.GetFlight, options.OperationMiddlewares["getFlight"]...)
+	router.PATCH(options.BaseURL+"/api/flights/:id", wrapper.UpdateFlight, options.OperationMiddlewares["updateFlight"]...)
 	router.POST(options.BaseURL+"/api/flights/:id/refresh", wrapper.RefreshFlight, options.OperationMiddlewares["refreshFlight"]...)
 	router.GET(options.BaseURL+"/api/flights/:id/briefing-status", wrapper.GetBriefingStatus, options.OperationMiddlewares["getBriefingStatus"]...)
 	router.POST(options.BaseURL+"/api/flights/:id/briefing-jobs/:job_id/cancel", wrapper.CancelBriefingJob, options.OperationMiddlewares["cancelBriefingJob"]...)
@@ -4695,6 +4732,104 @@ func (response GetFlightdefaultJSONResponse) VisitGetFlightResponse(w http.Respo
 	return err
 }
 
+type UpdateFlightRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *UpdateFlightJSONRequestBody
+}
+
+type UpdateFlightResponseObject interface {
+	VisitUpdateFlightResponse(w http.ResponseWriter) error
+}
+
+type UpdateFlight200JSONResponse FlightDetail
+
+func (response UpdateFlight200JSONResponse) VisitUpdateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateFlight400JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response UpdateFlight400JSONResponse) VisitUpdateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateFlight401JSONResponse Error
+
+func (response UpdateFlight401JSONResponse) VisitUpdateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateFlight404JSONResponse Error
+
+func (response UpdateFlight404JSONResponse) VisitUpdateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateFlight422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response UpdateFlight422JSONResponse) VisitUpdateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateFlightdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response UpdateFlightdefaultJSONResponse) VisitUpdateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CancelBriefingJobRequestObject struct {
 	Id    openapi_types.UUID `json:"id"`
 	JobId openapi_types.UUID `json:"job_id"`
@@ -6180,6 +6315,9 @@ type StrictServerInterface interface {
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
 	// (GET /api/flights/{id})
 	GetFlight(ctx context.Context, request GetFlightRequestObject) (GetFlightResponseObject, error)
+	// UpdateFlight Change the name and the description of a flight
+	// (PATCH /api/flights/{id})
+	UpdateFlight(ctx context.Context, request UpdateFlightRequestObject) (UpdateFlightResponseObject, error)
 	// CancelBriefingJob Cancel one briefing run of a flight
 	// (POST /api/flights/{id}/briefing-jobs/{job_id}/cancel)
 	CancelBriefingJob(ctx context.Context, request CancelBriefingJobRequestObject) (CancelBriefingJobResponseObject, error)
@@ -6897,6 +7035,54 @@ func (sh *strictHandler) GetFlight(ctx *echo.Context, id openapi_types.UUID) err
 		return err
 	} else if validResponse, ok := response.(GetFlightResponseObject); ok {
 		return validResponse.VisitGetFlightResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// UpdateFlight operation middleware
+func (sh *strictHandler) UpdateFlight(ctx *echo.Context, id openapi_types.UUID) error {
+	var request UpdateFlightRequestObject
+
+	request.Id = id
+
+	var body UpdateFlightJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.UpdateFlight(ctx.Request().Context(), request.(UpdateFlightRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateFlight")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(UpdateFlightResponseObject); ok {
+		return validResponse.VisitUpdateFlightResponse(ctx.Response())
 	} else if response != nil {
 		return fmt.Errorf("unexpected response type: %T", response)
 	}

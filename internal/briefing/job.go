@@ -132,6 +132,7 @@ func (w *JobWorker) CreateQuickCheck(
 			EtdBeforeMin:    toInt32Ptr(norm.ETDBeforeMin),
 			EtdAfterMin:     toInt32Ptr(norm.ETDAfterMin),
 			RegistrationID:  norm.RegistrationID,
+			Description:     norm.Description,
 		})
 		if createErr != nil {
 			return fmt.Errorf("failed to create flight: %w", createErr)

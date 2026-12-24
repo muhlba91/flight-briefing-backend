@@ -112,6 +112,7 @@ type AppFlight struct {
 	BriefedAt         *time.Time `json:"briefed_at"`
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
+	Description       *string    `json:"description"`
 }
 
 type AppFlightBriefingSequence struct {

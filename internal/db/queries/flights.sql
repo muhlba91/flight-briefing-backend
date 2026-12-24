@@ -1,18 +1,19 @@
 -- name: CreateQuickCheckFlight :one
 INSERT INTO app.flight (
-    id, user_id, title, target_aerodrome, etd_utc, etd_before_min, etd_after_min, registration_id
+    id, user_id, title, target_aerodrome, etd_utc, etd_before_min, etd_after_min, registration_id,
+    description
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at;
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description;
 
 -- name: GetFlightByID :one
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
 FROM app.flight
 WHERE id = $1 AND user_id = $2;
 
@@ -20,7 +21,7 @@ WHERE id = $1 AND user_id = $2;
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 FOR UPDATE;
@@ -218,7 +219,7 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at;
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description;
 
 -- name: UnmarkFlightBriefed :one
 UPDATE app.flight
@@ -229,7 +230,18 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at;
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description;
+
+-- name: UpdateFlightTexts :one
+UPDATE app.flight
+SET title = $3,
+    description = $4,
+    updated_at = now()
+WHERE id = $1 AND user_id = $2
+RETURNING
+    id, user_id, title, route_id, target_aerodrome, etd_utc,
+    etd_before_min, etd_after_min, alternate_icao, registration_id,
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description;
 
 -- name: DeleteFlightByID :execrows
 DELETE FROM app.flight

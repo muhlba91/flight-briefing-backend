@@ -1040,3 +1040,22 @@ func TestFlights_FetchDeadlinePersistsWithout500(t *testing.T) {
 	require.NotNil(t, refreshed.LatestSnapshot)
 	assert.NotEqual(t, api.Green, refreshed.LatestSnapshot.AutoDirection.Rating)
 }
+
+func TestGetFlight_FindingWithoutARole(t *testing.T) {
+	e := newJobsEnv(t, nil)
+	send := e.signIn(e.ctx, t, "role")
+	flight, snapshotID := e.create(t), uuid.Must(uuid.NewV7())
+	_, err := e.pool.Exec(e.ctx, `
+		INSERT INTO app.briefing_snapshot (id, flight_id, version_no, trigger, app_version, overall, auto_direction)
+		VALUES ($1, $2, 1, 'create', 'test', '{"rating": "green"}', '{"rating": "green"}')`, snapshotID, flight.Id)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(e.ctx, `
+		INSERT INTO app.finding (id, snapshot_id, kind, check_code, subject, rating, reason)
+		VALUES (uuidv7(), $1, 'check', 'ceiling', 'LZZ1', 'green', 'ok')`, snapshotID)
+	require.NoError(t, err)
+
+	w := send(http.MethodGet, "/api/flights/"+flight.Id.String(), "")
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"subject_role":null`)
+}
