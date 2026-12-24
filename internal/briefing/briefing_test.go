@@ -231,6 +231,18 @@ func makeStationReport(
 	return rep
 }
 
+// evaluateChecked evaluates and proves for every case of these tests that each green finding has a stale_at.
+func evaluateChecked(t *testing.T, in briefing.EvalInput) (briefing.EvalResult, error) {
+	t.Helper()
+	res, err := briefing.Evaluate(in)
+	for _, f := range res.Findings {
+		if f.Rating != nil && *f.Rating == briefing.RatingGreen {
+			assert.NotNil(t, f.StaleAt, "green finding without stale_at: %s %s", f.Subject, f.Reason)
+		}
+	}
+	return res, err
+}
+
 func findCheck(t *testing.T, findings []briefing.Finding, subject, code string) briefing.Finding {
 	t.Helper()
 	for _, f := range findings {
@@ -277,7 +289,7 @@ func TestEvaluate_AllClearGreen(t *testing.T) {
 		Hours:   weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "H24", IntervalMin: 30}},
 	}
 
-	res, err := briefing.Evaluate(briefing.EvalInput{
+	res, err := evaluateChecked(t, briefing.EvalInput{
 		NowUTC:       now,
 		FlightKind:   briefing.FlightKindQuickCheck,
 		ETD:          etd,
@@ -364,7 +376,7 @@ func TestEvaluate_RedOverridesMissingSupplementaryStation(t *testing.T) {
 		MetarFetchErr:  errors.New("upstream timeout"),
 	}
 
-	res, err := briefing.Evaluate(briefing.EvalInput{
+	res, err := evaluateChecked(t, briefing.EvalInput{
 		NowUTC:       now,
 		FlightKind:   briefing.FlightKindRoute,
 		ETD:          etd,
@@ -432,7 +444,7 @@ func TestEvaluate_UnknownOverridesAmberAcrossAerodromes(t *testing.T) {
 	stDep := weather.Station{ICAO: "LZA1", ElevationFt: 800, Reports: []string{"metar", "taf"}}
 	stDestFail := weather.Station{ICAO: "LZA2", ElevationFt: 1000, Reports: []string{"metar", "taf"}}
 
-	res, err := briefing.Evaluate(briefing.EvalInput{
+	res, err := evaluateChecked(t, briefing.EvalInput{
 		NowUTC:       now,
 		FlightKind:   briefing.FlightKindRoute,
 		ETD:          etd,
@@ -507,7 +519,7 @@ func TestEvaluate_JudgementExceedsRedAndMergedAmber(t *testing.T) {
 	t.Run("split chip judgement with surface wind amber", func(t *testing.T) {
 		t.Parallel()
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC:       now,
 			FlightKind:   briefing.FlightKindQuickCheck,
 			ETD:          etd,
@@ -554,7 +566,7 @@ func TestEvaluate_JudgementExceedsRedAndMergedAmber(t *testing.T) {
 	t.Run("purple judgement exceeds_red beats plain amber when merging", func(t *testing.T) {
 		t.Parallel()
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC:       now,
 			FlightKind:   briefing.FlightKindQuickCheck,
 			ETD:          etd,
@@ -596,7 +608,7 @@ func TestEvaluate_JudgementExceedsRedAndMergedAmber(t *testing.T) {
 	t.Run("overall purple judgement without surface wind amber", func(t *testing.T) {
 		t.Parallel()
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC:       now,
 			FlightKind:   briefing.FlightKindQuickCheck,
 			ETD:          etd,
@@ -659,7 +671,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 		refRep.MetarFetched = true
 		refRep.MetarFetchedAt = now
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC:       now,
 			FlightKind:   briefing.FlightKindQuickCheck,
 			ETD:          etd,
@@ -706,7 +718,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 		etd := utcTime(2026, time.December, 26, 10, 0)
 		stOwn := weather.Station{ICAO: "LZA1", ElevationFt: 800, Reports: []string{"metar", "taf"}}
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC:       now,
 			FlightKind:   briefing.FlightKindQuickCheck,
 			ETD:          etd,
@@ -766,7 +778,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 
 				stOwn := weather.Station{ICAO: "LZA1", ElevationFt: 800, Reports: []string{"metar", "taf"}}
 				dayStr := tc.etd.Format("02")
-				res, err := briefing.Evaluate(briefing.EvalInput{
+				res, err := evaluateChecked(t, briefing.EvalInput{
 					NowUTC:       tc.now,
 					FlightKind:   briefing.FlightKindQuickCheck,
 					ETD:          tc.etd,
@@ -823,7 +835,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 		ac.TypeUnverified = true
 
 		// calm or aligned wind caps crosswind from green to purple incomplete
-		resGreen, err := briefing.Evaluate(briefing.EvalInput{
+		resGreen, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: ac,
@@ -854,7 +866,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 		assert.True(t, foundUnverifiedRef)
 
 		// 11 kt crosswind yields amber with sub_type incomplete
-		resAmber, err := briefing.Evaluate(briefing.EvalInput{
+		resAmber, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: ac,
@@ -925,7 +937,7 @@ func TestEvaluate_CeilingElevationAdjustment(t *testing.T) {
 			stRef := weather.Station{ICAO: "LZA4", ElevationFt: tc.stationElevFt, Reports: []string{"metar", "taf"}}
 			elevDiff := tc.stationElevFt - tc.fieldElevFt
 
-			res, err := briefing.Evaluate(briefing.EvalInput{
+			res, err := evaluateChecked(t, briefing.EvalInput{
 				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -966,7 +978,7 @@ func TestEvaluate_AlternatesInSeedAndOutOfSeed(t *testing.T) {
 	t.Run("in-seed alternate daylight amber while destination green", func(t *testing.T) {
 		t.Parallel()
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etd, ETA: &etaDest, ETAAlt: &etaAlt,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1028,7 +1040,7 @@ func TestEvaluate_AlternatesInSeedAndOutOfSeed(t *testing.T) {
 
 		etdMorning := utcTime(2026, time.December, 26, 10, 0)
 		etaMorning := utcTime(2026, time.December, 26, 11, 0)
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etdMorning, ETA: &etaMorning,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1099,7 +1111,7 @@ func TestEvaluate_ThunderstormAndFreezingPrecipRules(t *testing.T) {
 
 	evalTafOnly := func(t *testing.T, taf string) briefing.EvalResult {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindRoute,
 			ETD: utcTime(2026, time.December, 26, 11, 45), ETA: &eta,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
@@ -1191,7 +1203,7 @@ func TestEvaluate_NumericBoundariesAndWindRules(t *testing.T) {
 		ac *briefing.AircraftInput,
 	) briefing.EvalResult {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: minima, Aircraft: ac,
@@ -1319,7 +1331,7 @@ func TestEvaluate_DepartureOnlyMetarRule(t *testing.T) {
 	destRep.MetarFetched = true
 	destRep.MetarFetchedAt = now
 
-	res, err := briefing.Evaluate(briefing.EvalInput{
+	res, err := evaluateChecked(t, briefing.EvalInput{
 		NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etd, ETA: &eta,
 		ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 		Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1362,7 +1374,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 		stOwn := weather.Station{ICAO: "LZA1", ElevationFt: 800, Reports: []string{"metar", "taf"}}
 
 		// 11 kt crosswind yields amber personal
-		resAmber, err := briefing.Evaluate(briefing.EvalInput{
+		resAmber, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: nil,
@@ -1384,7 +1396,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 		assert.True(t, hasNotCheckedReason(resAmber.NotChecked, briefing.ReasonNotProvided))
 
 		// 0 kt crosswind yields purple incomplete without aircraft
-		resInc, err := briefing.Evaluate(briefing.EvalInput{
+		resInc, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: nil,
@@ -1415,7 +1427,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 		etd := utcTime(2026, time.December, 26, 10, 0)
 		stRef := weather.Station{ICAO: "LZA2", ElevationFt: 1000, Reports: []string{"metar", "taf"}}
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1455,7 +1467,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 			Hours:   weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "H24", IntervalMin: 30}},
 		}
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1513,7 +1525,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 			},
 		}
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1548,7 +1560,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 		etd := utcTime(2026, time.December, 26, 10, 0)
 		stProxy := weather.Station{ICAO: "LZA9", ElevationFt: 1200, Reports: []string{"metar", "taf"}}
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1712,7 +1724,7 @@ func TestEvaluate_MissingAndMixedCeilingVisibility(t *testing.T) {
 		t.Helper()
 		taf, err := weather.ParseTaf(tafRaw, now)
 		require.NoError(t, err)
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1790,7 +1802,7 @@ func TestEvaluate_AutoPresentWeatherSensorAndSkippedLines(t *testing.T) {
 
 	t.Run("AUTO // emits not_checked and caps green hazards while //////CB stays red", func(t *testing.T) {
 		t.Parallel()
-		resClean, err := briefing.Evaluate(briefing.EvalInput{
+		resClean, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1824,7 +1836,7 @@ func TestEvaluate_AutoPresentWeatherSensorAndSkippedLines(t *testing.T) {
 		require.NotNil(t, fz.SubType)
 		assert.Equal(t, briefing.SubTypeIncomplete, *fz.SubType)
 
-		resCB, err := briefing.Evaluate(briefing.EvalInput{
+		resCB, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1858,7 +1870,7 @@ func TestEvaluate_AutoPresentWeatherSensorAndSkippedLines(t *testing.T) {
 		taf, err := weather.ParseTaf("TAF LZA1 260800Z 2609/2618 31006KT CAVOK", now)
 		require.NoError(t, err)
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1899,7 +1911,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 		now := utcTime(2026, time.December, 26, 7, 30)
 		etd := utcTime(2026, time.December, 26, 10, 0)
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1933,10 +1945,10 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 
 	t.Run("green escalation METAR does not shorten TAF stale_at", func(t *testing.T) {
 		t.Parallel()
-		now := utcTime(2026, time.December, 26, 7, 30)
+		now := utcTime(2026, time.December, 26, 7, 0)
 		etd := utcTime(2026, time.December, 26, 10, 0)
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -1946,7 +1958,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
 					makeStationReport(t, stOwn, weather.StationCategoryOwn, 0, 0, 0, now,
-						"METAR LZA1 260700Z 31006KT CAVOK 04/M02 Q1022",
+						"METAR LZA1 260615Z 31006KT CAVOK 04/M02 Q1022",
 						"TAF LZA1 260500Z 2606/2706 31006KT CAVOK",
 					),
 				},
@@ -1956,7 +1968,8 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Equal(t, briefing.RatingGreen, res.AutoDirection.Rating)
-		tafValidTo := utcTime(2026, time.December, 27, 6, 0)
+		// the escalation METAR would be stale at 07:45, the TAF at 06:00 the next day; green ends at ETD minus 2 h
+		phaseStart := utcTime(2026, time.December, 26, 8, 0)
 		for _, code := range []string{
 			rules.CheckCeiling,
 			rules.CheckVisibility,
@@ -1965,7 +1978,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 		} {
 			f := findCheck(t, res.Findings, "LZA1", code)
 			require.NotNil(t, f.StaleAt, code)
-			assert.Equal(t, tafValidTo, *f.StaleAt, code)
+			assert.Equal(t, phaseStart, *f.StaleAt, code)
 		}
 	})
 
@@ -1974,7 +1987,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 		now := utcTime(2026, time.December, 26, 7, 30)
 		etd := utcTime(2026, time.December, 26, 10, 0)
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2011,7 +2024,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 		now := utcTime(2026, time.December, 26, 9, 15)
 		etd := utcTime(2026, time.December, 26, 10, 0)
 
-		resSlash, err := briefing.Evaluate(briefing.EvalInput{
+		resSlash, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2049,7 +2062,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 		taf, err := weather.ParseTaf("TAF LZA1 260800Z 2609/2618 31006KT CAVOK", now)
 		require.NoError(t, err)
 
-		resNilWind, err := briefing.Evaluate(briefing.EvalInput{
+		resNilWind, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2096,7 +2109,7 @@ func TestEvaluate_GoverningWindValuesAndZeroMinima(t *testing.T) {
 
 	t.Run("METAR 31008KT and TAF 31012G28KT report governing surface wind and gust spread values", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2126,7 +2139,7 @@ func TestEvaluate_GoverningWindValuesAndZeroMinima(t *testing.T) {
 
 	t.Run("METAR 31005KT and TAF TEMPO 04015KT report governing wind on wind dial", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2153,7 +2166,7 @@ func TestEvaluate_GoverningWindValuesAndZeroMinima(t *testing.T) {
 
 	t.Run("METAR 31005KT and TAF TEMPO VRB07KT report governing tailwind values", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2182,7 +2195,7 @@ func TestEvaluate_GoverningWindValuesAndZeroMinima(t *testing.T) {
 		t.Parallel()
 		zeroTW := defaultMinima()
 		zeroTW.Data.TailwindGreenMaxKt = 0
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: zeroTW, Aircraft: confirmedAircraft(17),
@@ -2219,7 +2232,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 
 		// transition only overlaps window; settled segment starts at 11:00 outside core
 		etdTrans := utcTime(2026, time.December, 26, 10, 0)
-		resTrans, err := briefing.Evaluate(briefing.EvalInput{
+		resTrans, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etdTrans,
 			ETDBeforeMin: 15, ETDAfterMin: 30, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2246,7 +2259,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 
 		// settled segment overlaps core window so deteriorating crosswind reaches red
 		etdSettled := utcTime(2026, time.December, 26, 10, 30)
-		resSettled, err := briefing.Evaluate(briefing.EvalInput{
+		resSettled, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etdSettled,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2281,7 +2294,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 		rep.TafFetched = true
 		rep.TafFetchedAt = now
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2310,7 +2323,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 		ac.RegUnverified = true
 		ac.TypeUnverified = false
 
-		resNormal, err := briefing.Evaluate(briefing.EvalInput{
+		resNormal, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: ac,
@@ -2348,7 +2361,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 		assert.True(t, foundRegUnverified)
 
 		// weather outage path must also emit the unverified registration not_checked item
-		resOutage, err := briefing.Evaluate(briefing.EvalInput{
+		resOutage, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: ac,
@@ -2386,7 +2399,7 @@ func TestEvaluate_SteadyPersonalAndGustRed(t *testing.T) {
 
 	t.Run("crosswind steady above personal and gust above red returns amber exceeds_red", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2417,7 +2430,7 @@ func TestEvaluate_SteadyPersonalAndGustRed(t *testing.T) {
 
 	t.Run("tailwind steady above personal and gust above red returns amber exceeds_red", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2455,7 +2468,7 @@ func TestEvaluate_MissingPrevailingTafWind(t *testing.T) {
 
 	t.Run("prevailing FM omitting wind triggers partial wind gap", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2490,7 +2503,7 @@ func TestEvaluate_MissingPrevailingTafWind(t *testing.T) {
 
 	t.Run("prevailing BASE omitting wind yields unknown wind checks", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2523,7 +2536,7 @@ func TestEvaluate_MissingPrevailingTafWind(t *testing.T) {
 
 	t.Run("BECMG transition with missing before wind triggers partial wind gap", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2556,7 +2569,7 @@ func TestEvaluate_ZeroWidthWindowAtExactTafValidFrom(t *testing.T) {
 	etd := utcTime(2026, time.December, 26, 11, 0)
 	stOwn := weather.Station{ICAO: "LZA1", ElevationFt: 800, Reports: []string{"metar", "taf"}}
 
-	res, err := briefing.Evaluate(briefing.EvalInput{
+	res, err := evaluateChecked(t, briefing.EvalInput{
 		NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 		ETDBeforeMin: 0, ETDAfterMin: 0, TimeDisplay: "utc",
 		Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2615,11 +2628,11 @@ func TestEvaluate_MutatingRulesFlipsRatings(t *testing.T) {
 		metar := "METAR LZA1 260900Z 31006KT 9999 BKN018 04/M02 Q1022"
 		taf := "TAF LZA1 260800Z 2609/2618 31006KT 9999 BKN018"
 
-		resDefault, err := briefing.Evaluate(baseInput(rDefault, metar, taf, etd))
+		resDefault, err := evaluateChecked(t, baseInput(rDefault, metar, taf, etd))
 		require.NoError(t, err)
 		assert.Equal(t, briefing.RatingAmber, *findCheck(t, resDefault.Findings, "LZA1", rules.CheckCeiling).Rating)
 
-		resStrict, err := briefing.Evaluate(baseInput(rStrict, metar, taf, etd))
+		resStrict, err := evaluateChecked(t, baseInput(rStrict, metar, taf, etd))
 		require.NoError(t, err)
 		ceil := findCheck(t, resStrict.Findings, "LZA1", rules.CheckCeiling)
 		assert.Equal(t, briefing.RatingRed, *ceil.Rating)
@@ -2636,11 +2649,11 @@ func TestEvaluate_MutatingRulesFlipsRatings(t *testing.T) {
 		metar := "METAR LZA1 260900Z VRB08KT 9999 FEW045 04/M02 Q1022"
 		taf := "TAF LZA1 260800Z 2609/2618 VRB08KT 9999 FEW045"
 
-		resDefault, err := briefing.Evaluate(baseInput(rDefault, metar, taf, etd))
+		resDefault, err := evaluateChecked(t, baseInput(rDefault, metar, taf, etd))
 		require.NoError(t, err)
 		assert.Equal(t, briefing.RatingAmber, *findCheck(t, resDefault.Findings, "LZA1", rules.CheckTailwind).Rating)
 
-		resStrict, err := briefing.Evaluate(baseInput(rStrict, metar, taf, etd))
+		resStrict, err := evaluateChecked(t, baseInput(rStrict, metar, taf, etd))
 		require.NoError(t, err)
 		tw := findCheck(t, resStrict.Findings, "LZA1", rules.CheckTailwind)
 		assert.Equal(t, briefing.RatingRed, *tw.Rating)
@@ -2658,11 +2671,11 @@ func TestEvaluate_MutatingRulesFlipsRatings(t *testing.T) {
 		metar := "METAR LZA1 260900Z 31006KT 9999 FEW045 04/M02 Q1022"
 		taf := "TAF LZA1 260800Z 2609/2618 31006KT 9999 FEW045"
 
-		resDefault, err := briefing.Evaluate(baseInput(rDefault, metar, taf, lateETD))
+		resDefault, err := evaluateChecked(t, baseInput(rDefault, metar, taf, lateETD))
 		require.NoError(t, err)
 		assert.Equal(t, briefing.RatingGreen, *findCheck(t, resDefault.Findings, "LZA1", rules.CheckDaylight).Rating)
 
-		resStrict, err := briefing.Evaluate(baseInput(rStrict, metar, taf, lateETD))
+		resStrict, err := evaluateChecked(t, baseInput(rStrict, metar, taf, lateETD))
 		require.NoError(t, err)
 		assert.Equal(t, briefing.RatingAmber, *findCheck(t, resStrict.Findings, "LZA1", rules.CheckDaylight).Rating)
 	})
@@ -2670,7 +2683,7 @@ func TestEvaluate_MutatingRulesFlipsRatings(t *testing.T) {
 	t.Run("rules reference and computed metadata record jurisdiction and version", func(t *testing.T) {
 		t.Parallel()
 		r := loadTestRules(t)
-		res, err := briefing.Evaluate(baseInput(
+		res, err := evaluateChecked(t, baseInput(
 			r,
 			"METAR LZA1 260900Z 31006KT 9999 FEW045 04/M02 Q1022",
 			"TAF LZA1 260800Z 2609/2618 31006KT 9999 FEW045",
@@ -2721,7 +2734,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				res, err := briefing.Evaluate(briefing.EvalInput{
+				res, err := evaluateChecked(t, briefing.EvalInput{
 					NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 					ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 					Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2756,7 +2769,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 		)
 		rep.Taf.HasOutOfValidityGroup = true
 
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2799,7 +2812,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				res, err := briefing.Evaluate(briefing.EvalInput{
+				res, err := evaluateChecked(t, briefing.EvalInput{
 					NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 					ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 					Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2827,7 +2840,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 
 	t.Run("METAR without dewpoint emits purple incomplete and missing reason", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2879,7 +2892,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 			Reports: []string{"metar"},
 			Hours:   weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "H24", IntervalMin: 30}},
 		}
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2941,7 +2954,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				res, err := briefing.Evaluate(briefing.EvalInput{
+				res, err := evaluateChecked(t, briefing.EvalInput{
 					NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 					ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 					Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -2974,7 +2987,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 			Hours:   weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "H24", IntervalMin: 30}},
 		}
 		// field is 800 ft, station is 620 ft (-180 ft), VV001 (100 ft) adjusts to -80 ft
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3016,7 +3029,7 @@ func TestEvaluate_SafetyHardeningWindowsAndMetadata(t *testing.T) {
 
 	t.Run("past departure window caps green checks at purple incomplete and records stale gap", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC:              now,
 			FlightKind:          briefing.FlightKindQuickCheck,
 			ETD:                 etd,
@@ -3063,7 +3076,7 @@ func TestEvaluate_SafetyHardeningWindowsAndMetadata(t *testing.T) {
 
 	t.Run("missing pinned station emits not_checked missing item", func(t *testing.T) {
 		t.Parallel()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3136,7 +3149,7 @@ func TestEvaluate_PartialUnknownWind(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res, err := briefing.Evaluate(briefing.EvalInput{
+			res, err := evaluateChecked(t, briefing.EvalInput{
 				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3241,7 +3254,7 @@ func TestEvaluate_OutOfValidityTafGroups(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res, err := briefing.Evaluate(briefing.EvalInput{
+			res, err := evaluateChecked(t, briefing.EvalInput{
 				NowUTC: tc.now, FlightKind: briefing.FlightKindQuickCheck, ETD: tc.etd,
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3289,7 +3302,7 @@ func TestEvaluate_ConflictingAndPartialWindHardening(t *testing.T) {
 
 	evalMetar := func(t *testing.T, metarRaw string) briefing.EvalResult {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3357,7 +3370,7 @@ func TestEvaluate_MetarTrends(t *testing.T) {
 
 	evalWithWindow := func(t *testing.T, metarRaw string, wStart, wEnd, cStart, cEnd time.Time) briefing.EvalResult {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3545,7 +3558,7 @@ func TestEvaluate_DisabledAndNonOKSeedStates(t *testing.T) {
 			tc.mutate(&seed)
 
 			// uncontrolled field LZA3 using reference station LZA4 (elevation adjustment depends on seed)
-			res, err := briefing.Evaluate(briefing.EvalInput{
+			res, err := evaluateChecked(t, briefing.EvalInput{
 				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: seed, Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3619,7 +3632,7 @@ func TestEvaluate_DisabledAndNonOKSeedStates(t *testing.T) {
 			Reports: []string{"metar", "taf"},
 			Hours:   weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "H24", IntervalMin: 30}},
 		}
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: seed, Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3661,7 +3674,7 @@ func TestEvaluate_PastDepartureWindowCapsRunwayEnds(t *testing.T) {
 		Hours:   weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "H24", IntervalMin: 30}},
 	}
 
-	res, err := briefing.Evaluate(briefing.EvalInput{
+	res, err := evaluateChecked(t, briefing.EvalInput{
 		NowUTC:              now,
 		FlightKind:          briefing.FlightKindQuickCheck,
 		ETD:                 etd,
@@ -3714,7 +3727,7 @@ func TestEvaluate_VarWindOrderAndConflictingWinds(t *testing.T) {
 	evalWind := func(t *testing.T, windTokens string) briefing.EvalResult {
 		t.Helper()
 		metarRaw := "METAR LZA1 260900Z " + windTokens + " 9999 FEW045 04/M02 Q1022"
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3874,7 +3887,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 			t.Run(fmTok, func(t *testing.T) {
 				t.Parallel()
 				tafRaw := "TAF LZA1 261115Z 2612/2712 18008KT CAVOK " + fmTok + " 27040KT TSRA"
-				res, err := briefing.Evaluate(briefing.EvalInput{
+				res, err := evaluateChecked(t, briefing.EvalInput{
 					NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 					ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 					Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3913,7 +3926,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 		winEnd := etd.Add(60 * time.Minute)
 
 		tafRaw := "TAF LZA1 261115Z 2612/2712 18008KT CAVOK TEMPO 2714/2718 27040KT TSRA"
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3950,7 +3963,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 		))
 
 		// Wind-only out-of-validity TEMPO leaves hazard checks UNKNOWN without claiming no hazard
-		resWindOnly, err := briefing.Evaluate(briefing.EvalInput{
+		resWindOnly, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -3983,7 +3996,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 		tafRaw := "TAF LZA1 261115Z 2612/2618 18008KT CAVOK FM261900 27040KT TSRA FM262000 18008KT CAVOK"
 
 		etdLate := utcTime(2026, time.December, 26, 22, 30)
-		resLate, err := briefing.Evaluate(briefing.EvalInput{
+		resLate, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etdLate,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4005,7 +4018,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 		assert.Equal(t, briefing.SubTypeIncomplete, *tsLate.SubType)
 
 		etdMid := utcTime(2026, time.December, 26, 19, 30)
-		resMid, err := briefing.Evaluate(briefing.EvalInput{
+		resMid, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etdMid,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4031,7 +4044,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 		winStart := etd.Add(-15 * time.Minute)
 		winEnd := etd.Add(60 * time.Minute)
 
-		resTempo, err := briefing.Evaluate(briefing.EvalInput{
+		resTempo, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4052,7 +4065,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 		assert.Equal(t, briefing.RatingRed, *findCheck(t, resTempo.Findings, "LZA1", rules.CheckThunderstorm).Rating)
 		assert.Equal(t, briefing.RatingRed, *findCheck(t, resTempo.Findings, "LZA1", rules.CheckCrosswind).Rating)
 
-		resProb, err := briefing.Evaluate(briefing.EvalInput{
+		resProb, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4115,7 +4128,7 @@ func TestEvaluate_UnreadableTempoCeilingDoesNotReportCAVOKLabel(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res, err := briefing.Evaluate(briefing.EvalInput{
+			res, err := evaluateChecked(t, briefing.EvalInput{
 				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4188,7 +4201,7 @@ func TestEvaluate_RejectsNULAndInvalidUTF8PayloadsWithoutRawText(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			res, err := briefing.Evaluate(briefing.EvalInput{
+			res, err := evaluateChecked(t, briefing.EvalInput{
 				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4239,7 +4252,7 @@ func TestEvaluate_CeilingState(t *testing.T) {
 
 	evalWith := func(t *testing.T, evalETD time.Time, stations []briefing.StationReportInput) briefing.Finding {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: evalETD,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4371,7 +4384,7 @@ func TestParserAndRatingInvariant_MonotonicUnderConflictsAndReordering(t *testin
 
 	evalPair := func(t *testing.T, metarRaw, tafRaw string) briefing.EvalResult {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4771,7 +4784,7 @@ func TestEvaluate_OutOfValidityBecmgTransitionAndPostEnd(t *testing.T) {
 	evalTaf := func(t *testing.T, now, winStart, winEnd time.Time, tafRaw string) briefing.EvalResult {
 		t.Helper()
 		etd := winStart.Add(15 * time.Minute)
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4835,7 +4848,7 @@ func TestEvaluate_EscalationWindRankAmberRedAboveJudgementRed(t *testing.T) {
 
 	evalPair := func(t *testing.T, metarWind, tafWind string) briefing.EvalResult {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -4899,7 +4912,7 @@ func TestEvaluate_IntervalsOverlapOutOfValidityBoundaries(t *testing.T) {
 
 	evalWindow := func(t *testing.T, etd, winStart, winEnd, coreStart, coreEnd time.Time, tafRaw string) briefing.EvalResult {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -5020,7 +5033,7 @@ func TestEvaluate_BecmgEndingAtValidToStraddlingWindowRatesRed(t *testing.T) {
 	winStart := etd.Add(-15 * time.Minute)
 	winEnd := etd.Add(60 * time.Minute)
 
-	res, err := briefing.Evaluate(briefing.EvalInput{
+	res, err := evaluateChecked(t, briefing.EvalInput{
 		NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 		ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 		Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -5058,7 +5071,7 @@ func TestEvaluate_FetchTimeoutProducesCouldNotBeChecked(t *testing.T) {
 	winStart := etd.Add(-15 * time.Minute)
 	winEnd := etd.Add(60 * time.Minute)
 
-	res, err := briefing.Evaluate(briefing.EvalInput{
+	res, err := evaluateChecked(t, briefing.EvalInput{
 		NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 		ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 		Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -5173,7 +5186,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 		require.ErrorIs(t, reports[0].MetarFetchErr, context.DeadlineExceeded)
 		require.ErrorIs(t, reports[0].TafFetchErr, context.DeadlineExceeded)
 
-		evalRes, err := briefing.Evaluate(briefing.EvalInput{
+		evalRes, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -5230,7 +5243,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 		)
 		require.NoError(t, parentCtx.Err())
 
-		evalRes, err := briefing.Evaluate(briefing.EvalInput{
+		evalRes, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -5331,7 +5344,7 @@ func TestIntervalsOverlapOutOfValidity_ZeroWidth(t *testing.T) {
 					},
 				},
 			}
-			res, err := briefing.Evaluate(briefing.EvalInput{
+			res, err := evaluateChecked(t, briefing.EvalInput{
 				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 				ETDBeforeMin: 60, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
@@ -5411,7 +5424,7 @@ func TestEvaluate_MultiTafLiftToGreen_MutationKilling(t *testing.T) {
 
 	evalStations := func(t *testing.T, stations []briefing.StationReportInput) briefing.EvalResult {
 		t.Helper()
-		res, err := briefing.Evaluate(briefing.EvalInput{
+		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),

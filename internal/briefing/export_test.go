@@ -75,3 +75,15 @@ func (w *JobWorker) EnqueueJob(
 ) (sqlc.AppBriefingJob, bool, error) {
 	return w.enqueue(ctx, userID, flightID, trigger, nil, nil)
 }
+
+// ResolveDefaultETDForTest exposes resolveDefaultETD to external tests.
+// nowUTC: Injected UTC timestamp.
+// rule: Stored default ETD rule.
+func ResolveDefaultETDForTest(nowUTC time.Time, rule *string) time.Time {
+	return resolveDefaultETD(nowUTC, rule)
+}
+
+// EndGreenAtDeparturePhaseForTest exposes endGreenAtDeparturePhase to the external test package.
+func EndGreenAtDeparturePhaseForTest(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
+	endGreenAtDeparturePhase(findings, ad, in)
+}

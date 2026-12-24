@@ -142,16 +142,21 @@ func ParseTaf(raw string, anchorUTC time.Time) (*Taf, error) {
 // SelectLatestMetar parses a multi-line METAR response (for example hours=3) and returns the latest report.
 // Timestamps are compared across valid, NIL, and CNL reports together so a newer NIL/CNL report is never
 // silently dropped in favor of an older observation. Any non-empty unparseable lines are recorded on the
-// returned Metar in SkippedUnparseableLines.
+// returned Metar in SkippedUnparseableLines, lines issued more than MaxIssueLead after anchorUTC in
+// SkippedFutureLines.
 // rawLines: Newline-delimited raw METAR/SPECI reports for a single station.
-// anchorUTC: Reference UTC timestamp used to resolve day/hour rollovers.
+// anchorUTC: Current UTC time, used to resolve day/hour rollovers and to skip future reports.
 func SelectLatestMetar(rawLines string, anchorUTC time.Time) (*Metar, error) {
+	if err := validateWeatherText(rawLines); err != nil {
+		return nil, err
+	}
 	normalized := strings.ReplaceAll(rawLines, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 
 	var (
 		best        *Metar
 		unparseable []string
+		future      []string
 		lastErr     error
 	)
 
@@ -166,6 +171,10 @@ func SelectLatestMetar(rawLines string, anchorUTC time.Time) (*Metar, error) {
 			unparseable = append(unparseable, trimmed)
 			continue
 		}
+		if parsed.IssuedAtUTC.After(anchorUTC.Add(MaxIssueLead)) {
+			future = append(future, trimmed)
+			continue
+		}
 		if metarSupersedes(parsed, best) {
 			best = parsed
 		}
@@ -175,7 +184,11 @@ func SelectLatestMetar(rawLines string, anchorUTC time.Time) (*Metar, error) {
 		if len(unparseable) > 0 {
 			best.SkippedUnparseableLines = unparseable
 		}
+		best.SkippedFutureLines = future
 		return best, nil
+	}
+	if len(future) > 0 {
+		return nil, fmt.Errorf("%w: %w", ErrNoValidMetar, &FutureIssueError{Lines: future})
 	}
 	if lastErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoValidMetar, lastErr)

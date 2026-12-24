@@ -30,3 +30,14 @@ var (
 	// ErrNoValidMetar is returned when no valid METAR line is found in a multi-line payload.
 	ErrNoValidMetar = errors.New("no valid metar in payload")
 )
+
+// FutureIssueError is returned when every readable METAR line is issued after MaxIssueLead.
+type FutureIssueError struct {
+	// Lines holds the raw report lines, so that a hazard in them can still be read.
+	Lines []string
+}
+
+// Error returns the message without the report lines.
+func (e *FutureIssueError) Error() string {
+	return "report issue time is in the future"
+}

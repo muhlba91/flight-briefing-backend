@@ -789,3 +789,43 @@ func intPtr(v int) *int {
 func floatPtr(v float64) *float64 {
 	return &v
 }
+
+func TestSelectLatestMetar_FutureIssueTime(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC)
+	const older = "METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022"
+
+	t.Run("older report wins over a future one", func(t *testing.T) {
+		t.Parallel()
+		m, err := weather.SelectLatestMetar(older+"\nMETAR LZA1 260911Z 31006KT CAVOK 04/M02 Q1022", now)
+		require.NoError(t, err)
+		assert.Equal(t, time.Date(2026, time.December, 26, 8, 50, 0, 0, time.UTC), m.IssuedAtUTC)
+		assert.Len(t, m.SkippedFutureLines, 1)
+	})
+
+	t.Run("10 min ahead is allowed", func(t *testing.T) {
+		t.Parallel()
+		m, err := weather.SelectLatestMetar(older+"\nMETAR LZA1 260910Z 31006KT CAVOK 04/M02 Q1022", now)
+		require.NoError(t, err)
+		assert.Equal(t, time.Date(2026, time.December, 26, 9, 10, 0, 0, time.UTC), m.IssuedAtUTC)
+		assert.Empty(t, m.SkippedFutureLines)
+	})
+
+	t.Run("only future reports", func(t *testing.T) {
+		t.Parallel()
+		_, err := weather.SelectLatestMetar("METAR LZA1 270850Z 31006KT CAVOK 04/M02 Q1022", now)
+		require.ErrorIs(t, err, weather.ErrNoValidMetar)
+		var future *weather.FutureIssueError
+		require.ErrorAs(t, err, &future)
+		assert.Len(t, future.Lines, 1)
+	})
+
+	t.Run("invalid text beside a future report", func(t *testing.T) {
+		t.Parallel()
+		_, err := weather.SelectLatestMetar("METAR LZA1 270850Z 31006KT CAVOK 04/M02 Q1022\nMETAR \x00", now)
+		require.ErrorIs(t, err, weather.ErrInvalidWeatherText)
+		var future *weather.FutureIssueError
+		assert.NotErrorAs(t, err, &future)
+	})
+}

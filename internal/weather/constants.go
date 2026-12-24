@@ -97,6 +97,9 @@ const (
 	// MaxAWCResponseBytes is the hard response body read cap (512 KiB).
 	MaxAWCResponseBytes = 512 << 10
 
+	// MaxIssueLead is how far after the current time the issue time of a report may be, to allow for clock differences.
+	MaxIssueLead = 10 * time.Minute
+
 	defaultFailureCooldown = 5 * time.Second
 	maxRetryAfter          = 60 * time.Second
 	maxCacheEntries        = 512

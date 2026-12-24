@@ -23,7 +23,9 @@ func evaluateWindChecks(
 ) ([]Finding, []NotCheckedItem, error) {
 	icao := wctx.aerodrome.Aerodrome.ICAO
 	if !wctx.hasUsableWeather {
-		findings, nc := buildOutageWindFindings(icao, wctx.aerodrome.Runways, wctx.inputs, in.Aircraft)
+		findings, nc := buildOutageWindFindings(
+			icao, wctx.aerodrome.Runways, wctx.inputs, in.Aircraft, outageReason(wctx),
+		)
 		return findings, nc, nil
 	}
 
@@ -116,6 +118,7 @@ func buildOutageWindFindings(
 	runways []crosswind.Runway,
 	inputs []SnapshotInput,
 	aircraft *AircraftInput,
+	reason string,
 ) ([]Finding, []NotCheckedItem) {
 	ids := collectInputIDsForSubject(inputs, icao)
 	codes := []string{
@@ -124,7 +127,6 @@ func buildOutageWindFindings(
 		rules.CheckSurfaceWind,
 		rules.CheckGustSpread,
 	}
-	reason := fmt.Sprintf("Weather at %s unavailable: no own, reference, or fallback station data available", icao)
 	findings := make([]Finding, 0, len(codes)+1)
 	for _, code := range codes {
 		c := code

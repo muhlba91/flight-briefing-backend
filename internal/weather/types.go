@@ -182,6 +182,8 @@ type Metar struct {
 	UnrecognizedTokens []string `json:"unrecognized_tokens,omitempty"`
 	// SkippedUnparseableLines lists non-empty lines that failed to parse in a multi-line payload.
 	SkippedUnparseableLines []string `json:"skipped_unparseable_lines,omitempty"`
+	// SkippedFutureLines lists lines of a multi-line payload issued more than MaxIssueLead in the future.
+	SkippedFutureLines []string `json:"skipped_future_lines,omitempty"`
 }
 
 // TemperatureExtreme holds a parsed TAF TX (max) or TN (min) forecast temperature group.

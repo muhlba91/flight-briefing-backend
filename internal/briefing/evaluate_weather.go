@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,8 +57,17 @@ type aerodromeWeatherContext struct {
 	distantProxyOnly       bool
 	hasUnknownTokens       bool
 	hasUsableWeather       bool
+	futureInputs           []InputsStatusMissingItem
+	hasUncoveredTaf        bool
+	uncoveredTafs          []uncoveredTaf
 	weatherGapCapReason    string
 	metarStaleAfterMinutes int
+}
+
+// uncoveredTaf is a current TAF which misses the flight window or covers only part of it, to be listed as such.
+type uncoveredTaf struct {
+	stationICAO string
+	expectedAt  *time.Time
 }
 
 type mergedWeatherCheck struct {
@@ -212,6 +222,14 @@ func recordStationFetchOrParseFailure(
 	}
 	if parseErr != nil {
 		rec.Status = InputStatusFailed
+		var future *weather.FutureIssueError
+		if errors.As(parseErr, &future) {
+			raw := rawText
+			rec.Payload = &raw
+			wctx.inputs = append(wctx.inputs, rec)
+			recordFutureMetarLines(wctx, stationICAO, future.Lines)
+			return true
+		}
 		if errors.Is(parseErr, weather.ErrInvalidWeatherText) {
 			wctx.inputs = append(wctx.inputs, rec)
 			recordInvalidWeatherTextRejection(wctx, stationICAO, source)
@@ -277,15 +295,24 @@ func processStationMetar(
 	) {
 		return
 	}
+	// before the checks of the chosen report, so that the gap is listed also when that one is stale or NIL
+	if sr.Metar != nil {
+		recordFutureMetarLines(wctx, stICAO, sr.Metar.SkippedFutureLines)
+		if isIssuedInFuture(sr.Metar.IssuedAtUTC, nowUTC) {
+			raw := metarText(sr)
+			rec.Status = InputStatusFailed
+			rec.Payload = &raw
+			wctx.inputs = append(wctx.inputs, rec)
+			recordFutureMetarLines(wctx, stICAO, []string{raw})
+			return
+		}
+	}
 	if sr.Metar == nil || sr.Metar.IsNil || sr.Metar.IsCanceled {
 		handleMissingMetar(wctx, &rec, st, nowUTC)
 		return
 	}
 
-	raw := sr.Metar.RawText
-	if raw == "" {
-		raw = sr.MetarRaw
-	}
+	raw := metarText(sr)
 	issued := sr.Metar.IssuedAtUTC.UTC()
 	staleAt := weather.MetarStaleAt(st.Station, issued, wctx.metarStaleAfterMinutes)
 	rec.IssuedAt = &issued
@@ -398,6 +425,39 @@ func handleMissingMetar(
 	recordMissingInput(wctx, st.Station.ICAO, sourceMetar, InputStatusMissing, nil)
 }
 
+func metarText(sr StationReportInput) string {
+	if sr.Metar.RawText != "" {
+		return sr.Metar.RawText
+	}
+	return sr.MetarRaw
+}
+
+func isIssuedInFuture(issued, nowUTC time.Time) bool {
+	return issued.After(nowUTC.UTC().Add(weather.MaxIssueLead))
+}
+
+// recordFutureMetarLines lists each skipped line with its text, so that a hazard in it can be read.
+func recordFutureMetarLines(wctx *aerodromeWeatherContext, stICAO string, lines []string) {
+	for _, line := range lines {
+		recordFutureReport(wctx, stICAO, sourceMetar, fmt.Sprintf(
+			"%s METAR report line with an issue time in the future: %s", stICAO, line,
+		))
+	}
+}
+
+func recordFutureReport(wctx *aerodromeWeatherContext, stationICAO, source, item string) {
+	wctx.futureInputs = append(wctx.futureInputs, InputsStatusMissingItem{
+		Subject: stationICAO,
+		Source:  source,
+		Status:  InputStatusFailed,
+	})
+	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+		ID:     mustUUIDv7(),
+		Item:   item,
+		Reason: ReasonUnknownGroup,
+	})
+}
+
 func recordUnknownMetarTokens(wctx *aerodromeWeatherContext, stICAO string, m *weather.Metar) bool {
 	hasUnknown := false
 	if len(m.UnrecognizedTokens) > 0 {
@@ -451,6 +511,11 @@ func processStationTaf(
 	if recordStationFetchOrParseFailure(wctx, rec, stICAO, sourceTaf, sr.TafFetchErr, sr.TafParseErr, sr.TafRaw) {
 		return
 	}
+	// the validity may start in the future, the issue time may not; also for a NIL or CNL TAF
+	future := sr.Taf != nil && isIssuedInFuture(sr.Taf.IssuedAtUTC, nowUTC)
+	if future {
+		recordFutureReport(wctx, stICAO, sourceTaf, fmt.Sprintf("%s TAF issue time is in the future", stICAO))
+	}
 	if sr.Taf == nil || sr.Taf.IsNil || sr.Taf.IsCanceled {
 		handleMissingTaf(wctx, &rec, st, ad, nowUTC)
 		return
@@ -480,16 +545,13 @@ func processStationTaf(
 	rec.Status = InputStatusOK
 	wctx.inputs = append(wctx.inputs, rec)
 
-	hasUnknown := recordUnknownTafTokens(wctx, stICAO, sr.Taf)
+	hasUnknown := recordUnknownTafTokens(wctx, stICAO, sr.Taf) || future
 	inValidity := intervalsOverlap(validFrom, validTo, ad.WindowStart.UTC(), ad.WindowEnd.UTC())
-	if !inValidity {
-		expected := expectedTafPublicationTime(ad.TargetTime, st.Station.TafValidityH)
-		if expected != nil && expected.After(nowUTC) {
-			recordMissingInput(wctx, stICAO, sourceTaf, InputStatusNotYetAvailable, expected)
-		}
-		if !sr.Taf.HasOutOfValidityGroup {
-			return
-		}
+	if validFrom.After(ad.WindowStart.UTC()) || validTo.Before(ad.WindowEnd.UTC()) || !inValidity {
+		recordUncoveredTaf(wctx, st, ad, inValidity, nowUTC)
+	}
+	if !inValidity && !sr.Taf.HasOutOfValidityGroup {
+		return
 	}
 
 	evalRes, evalErr := weather.EvaluateTafAt(weather.TafEvalInput{
@@ -520,6 +582,28 @@ func processStationTaf(
 		hasUnknownToks: hasUnknown,
 		coversWindow:   inValidity && !evalRes.OutsideValidity,
 	})
+}
+
+// recordUncoveredTaf lists a TAF which does not overlap the window at once while its next issue is ahead, whatever
+// else covers the window, and keeps any other one until the coverage is known.
+func recordUncoveredTaf(
+	wctx *aerodromeWeatherContext,
+	st weather.SelectedStation,
+	ad AerodromeEvalInput,
+	inValidity bool,
+	nowUTC time.Time,
+) {
+	wctx.hasUncoveredTaf = true
+	uncovered := uncoveredTaf{stationICAO: st.Station.ICAO}
+	expected := expectedTafPublicationTime(ad.TargetTime, st.Station.TafValidityH)
+	if expected != nil && expected.After(nowUTC) {
+		if !inValidity {
+			recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, expected)
+			return
+		}
+		uncovered.expectedAt = expected
+	}
+	wctx.uncoveredTafs = append(wctx.uncoveredTafs, uncovered)
 }
 
 func recordUnknownTafTokens(wctx *aerodromeWeatherContext, stICAO string, taf *weather.Taf) bool {
@@ -581,18 +665,66 @@ func expectedTafPublicationTime(targetUTC time.Time, validityH *int) *time.Time 
 
 func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 	resolveCoveringTaf(wctx)
+	recordUncoveredTafs(wctx)
+	recordFutureInputs(wctx)
 	summarizeWeatherSources(wctx)
 	applyTafSubstituteLabel(wctx)
 
 	switch {
 	case wctx.distantProxyOnly:
 		wctx.weatherGapCapReason = "only distant proxy station available"
+	case len(wctx.futureInputs) > 0:
+		wctx.weatherGapCapReason = "weather report with an issue time in the future"
 	case wctx.hasUnknownTokens:
 		wctx.weatherGapCapReason = "unrecognized group in weather report"
 	case wctx.requiresCurrentMetar && !wctx.hasCurrentOwnOrRefMet:
 		wctx.weatherGapCapReason = "no current own or reference METAR available"
 	case !wctx.hasCoveringTaf:
 		wctx.weatherGapCapReason = "no covering own or reference TAF for flight window"
+	}
+}
+
+// recordUncoveredTafs lists the TAFs which do not cover the flight window, unless an own or reference TAF does.
+func recordUncoveredTafs(wctx *aerodromeWeatherContext) {
+	if wctx.hasCoveringTaf {
+		return
+	}
+	const windowLayout = "021504Z"
+	for _, u := range wctx.uncoveredTafs {
+		status, reason := InputStatusMissing, ReasonMissing
+		if u.expectedAt != nil {
+			status, reason = InputStatusNotYetAvailable, ReasonNotYetAvailable
+		}
+		wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
+			Subject:    u.stationICAO,
+			Source:     sourceTaf,
+			Status:     status,
+			ExpectedAt: u.expectedAt,
+		})
+		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+			ID: mustUUIDv7(),
+			Item: fmt.Sprintf(
+				"%s TAF does not cover the flight window %s to %s",
+				u.stationICAO,
+				wctx.aerodrome.WindowStart.UTC().Format(windowLayout),
+				wctx.aerodrome.WindowEnd.UTC().Format(windowLayout),
+			),
+			Reason:     reason,
+			ResolvesAt: u.expectedAt,
+		})
+	}
+}
+
+// recordFutureInputs adds a missing input for each future report, so that the summary does not call all inputs
+// current, unless its station and source are listed already.
+func recordFutureInputs(wctx *aerodromeWeatherContext) {
+	for _, future := range wctx.futureInputs {
+		listed := slices.ContainsFunc(wctx.missingItems, func(m InputsStatusMissingItem) bool {
+			return m.Subject == future.Subject && m.Source == future.Source
+		})
+		if !listed {
+			wctx.missingItems = append(wctx.missingItems, future)
+		}
 	}
 }
 
@@ -645,7 +777,8 @@ func applyTafSubstituteLabel(wctx *aerodromeWeatherContext) {
 	}
 	subText := buildSubstituteSummary(wctx)
 	for i := range wctx.missingItems {
-		if wctx.missingItems[i].Subject == wctx.aerodrome.Aerodrome.ICAO {
+		item := wctx.missingItems[i]
+		if item.Subject == wctx.aerodrome.Aerodrome.ICAO && item.Source == sourceTaf {
 			wctx.missingItems[i].Substitute = &subText
 		}
 	}
@@ -674,7 +807,7 @@ func evaluateNonWindWeatherChecks(
 ) ([]Finding, []NotCheckedItem) {
 	icao := wctx.aerodrome.Aerodrome.ICAO
 	if !wctx.hasUsableWeather {
-		return buildOutageNonWindFindings(icao, wctx.inputs), nil
+		return buildOutageNonWindFindings(icao, wctx.inputs, outageReason(wctx)), nil
 	}
 
 	ceil := evaluateCeilingCheck(wctx, in, seedInvalid, seedCapReason)
@@ -695,7 +828,15 @@ func evaluateNonWindWeatherChecks(
 	return findings, extraNotChecked
 }
 
-func buildOutageNonWindFindings(icao string, inputs []SnapshotInput) []Finding {
+func outageReason(wctx *aerodromeWeatherContext) string {
+	icao := wctx.aerodrome.Aerodrome.ICAO
+	if wctx.hasUncoveredTaf {
+		return fmt.Sprintf("Weather at %s unavailable: no TAF read covers the flight window", icao)
+	}
+	return fmt.Sprintf("Weather at %s unavailable: no own, reference, or fallback station data available", icao)
+}
+
+func buildOutageNonWindFindings(icao string, inputs []SnapshotInput, reason string) []Finding {
 	ids := collectInputIDsForSubject(inputs, icao)
 	codes := []string{
 		rules.CheckCeiling,
@@ -705,7 +846,6 @@ func buildOutageNonWindFindings(icao string, inputs []SnapshotInput) []Finding {
 		rules.CheckFreezingPrecip,
 	}
 	out := make([]Finding, 0, len(codes))
-	reason := fmt.Sprintf("Weather at %s unavailable: no own, reference, or fallback station data available", icao)
 	for _, code := range codes {
 		c := code
 		r := RatingUnknown
