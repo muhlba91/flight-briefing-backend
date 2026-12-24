@@ -605,19 +605,15 @@ func TestValidateTimeoutBudget(t *testing.T) {
 	t.Parallel()
 
 	defaultBudget := configuration.TimeoutBudget{
-		WriteTimeout:    transport.WriteTimeout,
 		FetchDeadline:   briefing.DefaultFetchDeadline,
-		DBPersistMargin: configuration.DefaultDBPersistMargin,
 		AWCTimeout:      weather.DefaultAWCTimeout,
 		AWCAttempts:     weather.DefaultMaxRetryAttempts,
 		AWCRetryBackoff: weather.DefaultRetryBackoff,
 	}
 
-	t.Run("production defaults satisfy both timeout invariants", func(t *testing.T) {
+	t.Run("production defaults satisfy the retry budget", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, 60*time.Second, transport.WriteTimeout)
 		assert.Equal(t, 40*time.Second, briefing.DefaultFetchDeadline)
-		assert.Equal(t, 10*time.Second, configuration.DefaultDBPersistMargin)
 		assert.Equal(t, 10*time.Second, weather.DefaultAWCTimeout)
 		assert.Equal(t, 2, weather.DefaultMaxRetryAttempts)
 		assert.Equal(t, 250*time.Millisecond, weather.DefaultRetryBackoff)
@@ -631,22 +627,17 @@ func TestValidateTimeoutBudget(t *testing.T) {
 		require.NoError(t, configuration.ValidateTimeoutBudget(b))
 	})
 
+	t.Run("fetch deadline beyond the write timeout passes", func(t *testing.T) {
+		t.Parallel()
+		b := defaultBudget
+		b.FetchDeadline = transport.WriteTimeout + time.Minute
+		require.NoError(t, configuration.ValidateTimeoutBudget(b))
+	})
+
 	invalidCases := []struct {
 		name   string
 		mutate func(*configuration.TimeoutBudget)
 	}{
-		{
-			name:   "write timeout equal to fetch deadline plus DB margin fails",
-			mutate: func(b *configuration.TimeoutBudget) { b.WriteTimeout = b.FetchDeadline + b.DBPersistMargin },
-		},
-		{
-			name:   "write timeout below fetch deadline plus DB margin fails",
-			mutate: func(b *configuration.TimeoutBudget) { b.WriteTimeout = 45 * time.Second },
-		},
-		{
-			name:   "fetch deadline raised to write timeout minus DB margin fails",
-			mutate: func(b *configuration.TimeoutBudget) { b.FetchDeadline = 50 * time.Second },
-		},
 		{
 			name:   "awc timeout 20s exceeds 40s fetch deadline with 2 attempts and 250ms backoff",
 			mutate: func(b *configuration.TimeoutBudget) { b.AWCTimeout = 20 * time.Second },
@@ -656,16 +647,8 @@ func TestValidateTimeoutBudget(t *testing.T) {
 			mutate: func(b *configuration.TimeoutBudget) { b.AWCTimeout = 19876 * time.Millisecond },
 		},
 		{
-			name:   "zero write timeout fails",
-			mutate: func(b *configuration.TimeoutBudget) { b.WriteTimeout = 0 },
-		},
-		{
 			name:   "zero fetch deadline fails",
 			mutate: func(b *configuration.TimeoutBudget) { b.FetchDeadline = 0 },
-		},
-		{
-			name:   "zero DB persist margin fails",
-			mutate: func(b *configuration.TimeoutBudget) { b.DBPersistMargin = 0 },
 		},
 		{
 			name:   "zero AWC attempts fails",
