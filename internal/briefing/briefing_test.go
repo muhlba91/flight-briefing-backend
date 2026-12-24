@@ -5157,12 +5157,15 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 		Hours:   weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "H24", IntervalMin: 30}},
 	}
 
+	// far above the fetch deadline, so that a slow machine cannot pass for a fetch which waited for the stub
+	const stubBlock = 10 * time.Second
+
 	t.Run("all stations time out at fetch deadline while parent ctx stays live", func(t *testing.T) {
 		t.Parallel()
 		svc := briefing.NewService(
 			nil,
 			loadTestRules(t),
-			&blockingStubFetcher{blockFor: 200 * time.Millisecond},
+			&blockingStubFetcher{blockFor: stubBlock},
 			nil,
 			"test",
 			nil,
@@ -5178,7 +5181,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 		)
 		elapsed := time.Since(start)
 
-		assert.Less(t, elapsed, 150*time.Millisecond)
+		assert.Less(t, elapsed, stubBlock)
 		require.NoError(t, parentCtx.Err())
 		require.Len(t, reports, 1)
 		require.ErrorIs(t, reports[0].MetarFetchErr, context.DeadlineExceeded)
@@ -5212,7 +5215,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 			nil,
 			loadTestRules(t),
 			&blockingStubFetcher{
-				blockFor: 200 * time.Millisecond,
+				blockFor: stubBlock,
 				responses: map[string]weather.FetchResult{
 					"metar:LZA2": {
 						StationICAO: "LZA2",
@@ -5229,6 +5232,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 		).WithFetchDeadline(50 * time.Millisecond)
 
 		parentCtx := context.Background()
+		start := time.Now()
 		reports := briefing.FetchAndParseStationsForTest(
 			parentCtx,
 			svc,
@@ -5238,6 +5242,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 			},
 			now,
 		)
+		assert.Less(t, time.Since(start), stubBlock)
 		require.NoError(t, parentCtx.Err())
 
 		evalRes, err := evaluateChecked(t, briefing.EvalInput{
