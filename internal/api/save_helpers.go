@@ -1003,7 +1003,7 @@ func validateImportedDisplaySettings(disp *profiles.DisplayPreferences) []profil
 	}
 	patch := SettingsPatch{
 		DisplayName:    disp.DisplayName,
-		EtdDefaultRule: disp.ETDDefaultRule,
+		EtdDefaultRule: (*EtdDefaultRule)(disp.ETDDefaultRule),
 	}
 	if disp.TimeDisplay != nil {
 		td := TimeDisplay(*disp.TimeDisplay)
@@ -1061,7 +1061,7 @@ func applyImportedDisplaySettings(
 		current.Theme = Theme(*disp.Theme)
 	}
 	if disp.ETDDefaultRule != nil {
-		current.EtdDefaultRule = trimOptionalString(*disp.ETDDefaultRule)
+		current.EtdDefaultRule = etdDefaultRule(*disp.ETDDefaultRule)
 	}
 	if disp.Units != nil {
 		current.Units = Units{
@@ -1083,7 +1083,7 @@ func applyImportedDisplaySettings(
 		Units:                   unitsBytes,
 		TimeDisplay:             string(current.TimeDisplay),
 		Theme:                   string(current.Theme),
-		EtdDefaultRule:          current.EtdDefaultRule,
+		EtdDefaultRule:          (*string)(current.EtdDefaultRule),
 		PreferredRegistrationID: current.PreferredRegistrationId,
 		EtdBeforeMinDefault:     toInt32Ptr(current.EtdBeforeMinDefault),
 		EtdAfterMinDefault:      toInt32Ptr(current.EtdAfterMinDefault),

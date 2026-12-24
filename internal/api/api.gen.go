@@ -252,6 +252,30 @@ func (e DistanceUnit) Valid() bool {
 	}
 }
 
+// Defines values for EtdDefaultRule.
+const (
+	NextHour EtdDefaultRule = "next_hour"
+	Plus1h   EtdDefaultRule = "plus_1h"
+	Plus2h   EtdDefaultRule = "plus_2h"
+	Plus30m  EtdDefaultRule = "plus_30m"
+)
+
+// Valid indicates whether the value is a known member of the EtdDefaultRule enum.
+func (e EtdDefaultRule) Valid() bool {
+	switch e {
+	case NextHour:
+		return true
+	case Plus1h:
+		return true
+	case Plus2h:
+		return true
+	case Plus30m:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FindingBasis.
 const (
 	Aircraft FindingBasis = "aircraft"
@@ -1147,6 +1171,9 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// EtdDefaultRule default ETD of a new flight; null or absent means `next_hour`, the next full hour
+type EtdDefaultRule string
+
 // Finding defines model for Finding.
 type Finding struct {
 	Basis      *FindingBasis        `json:"basis,omitempty"`
@@ -1604,7 +1631,7 @@ type Settings struct {
 	DisplayName             *string             `json:"display_name"`
 	EtdAfterMinDefault      *int                `json:"etd_after_min_default"`
 	EtdBeforeMinDefault     *int                `json:"etd_before_min_default"`
-	EtdDefaultRule          *string             `json:"etd_default_rule"`
+	EtdDefaultRule          *EtdDefaultRule     `json:"etd_default_rule"`
 	PreferredRegistrationId *openapi_types.UUID `json:"preferred_registration_id"`
 	Theme                   Theme               `json:"theme"`
 	TimeDisplay             TimeDisplay         `json:"time_display"`
@@ -1619,7 +1646,7 @@ type SettingsPatch struct {
 	DisplayName                *string             `json:"display_name"`
 	EtdAfterMinDefault         *int                `json:"etd_after_min_default"`
 	EtdBeforeMinDefault        *int                `json:"etd_before_min_default"`
-	EtdDefaultRule             *string             `json:"etd_default_rule"`
+	EtdDefaultRule             *EtdDefaultRule     `json:"etd_default_rule"`
 	PreferredRegistrationId    *openapi_types.UUID `json:"preferred_registration_id"`
 	Theme                      *Theme              `json:"theme,omitempty"`
 	TimeDisplay                *TimeDisplay        `json:"time_display,omitempty"`

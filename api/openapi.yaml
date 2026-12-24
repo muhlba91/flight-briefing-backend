@@ -1176,6 +1176,15 @@ components:
         - expired
         - missing
 
+    EtdDefaultRule:
+      type: string
+      description: default ETD of a new flight; null or absent means `next_hour`, the next full hour
+      enum:
+        - next_hour
+        - plus_30m
+        - plus_1h
+        - plus_2h
+
     TimeDisplay:
       type: string
       enum:
@@ -1266,7 +1275,8 @@ components:
         theme:
           $ref: "#/components/schemas/Theme"
         etd_default_rule:
-          type: string
+          allOf:
+            - $ref: "#/components/schemas/EtdDefaultRule"
           nullable: true
         preferred_registration_id:
           type: string
@@ -1294,8 +1304,8 @@ components:
         theme:
           $ref: "#/components/schemas/Theme"
         etd_default_rule:
-          type: string
-          maxLength: 128
+          allOf:
+            - $ref: "#/components/schemas/EtdDefaultRule"
           nullable: true
         preferred_registration_id:
           type: string

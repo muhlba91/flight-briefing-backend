@@ -9,6 +9,15 @@ import (
 // Severity indicates whether a plausibility finding blocks saving or only warns.
 type Severity string
 
+const (
+	// ETDRulePlus30m sets the default ETD 30 min after now.
+	ETDRulePlus30m = "plus_30m"
+	// ETDRulePlus1h sets the default ETD 1 h after now.
+	ETDRulePlus1h = "plus_1h"
+	// ETDRulePlus2h sets the default ETD 2 h after now.
+	ETDRulePlus2h = "plus_2h"
+)
+
 // Message describes a single validation or plausibility finding.
 type Message struct {
 	// Severity is either "error" or "warning".

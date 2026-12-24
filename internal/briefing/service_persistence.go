@@ -1366,11 +1366,11 @@ func resolveDefaultETD(nowUTC time.Time, rule *string) time.Time {
 	now := nowUTC.UTC()
 	if rule != nil {
 		switch strings.ToLower(strings.TrimSpace(*rule)) {
-		case "plus_30m":
+		case profiles.ETDRulePlus30m:
 			return now.Add(etdOffsetShort).Truncate(time.Minute)
-		case "plus_1h":
+		case profiles.ETDRulePlus1h:
 			return now.Add(time.Hour).Truncate(time.Minute)
-		case "plus_2h":
+		case profiles.ETDRulePlus2h:
 			return now.Add(etdOffsetLong).Truncate(time.Minute)
 		}
 	}
