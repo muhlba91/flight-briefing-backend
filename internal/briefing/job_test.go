@@ -478,12 +478,19 @@ func TestService_BriefingSequenceFollowsSnapshots(t *testing.T) {
 func (e *jobEnv) progress(t *testing.T, id uuid.UUID) briefing.JobProgress {
 	t.Helper()
 
-	var stored []byte
-	require.NoError(t, e.app.QueryRow(context.Background(),
-		`SELECT progress FROM app.briefing_job WHERE id = $1`, id).Scan(&stored))
-	var progress briefing.JobProgress
-	require.NoError(t, json.Unmarshal(stored, &progress))
+	progress, err := e.loadProgress(context.Background(), id)
+	require.NoError(t, err)
 	return progress
+}
+
+// loadProgress is for goroutines other than the one of the test, which may not end it.
+func (e *jobEnv) loadProgress(ctx context.Context, id uuid.UUID) (briefing.JobProgress, error) {
+	var stored []byte
+	var progress briefing.JobProgress
+	if err := e.app.QueryRow(ctx, `SELECT progress FROM app.briefing_job WHERE id = $1`, id).Scan(&stored); err != nil {
+		return progress, err
+	}
+	return progress, json.Unmarshal(stored, &progress)
 }
 
 // awaitHeldTarget waits until every station but the held target is reported.
@@ -1362,10 +1369,25 @@ func TestJobWorker_FailingRuns(t *testing.T) {
 
 	t.Run("exhausted attempts fail without a snapshot", func(t *testing.T) {
 		env := newJobEnv(t)
-		env.fetcher.setHook(func(context.Context) error { panic("always") })
-		worker := env.start(t, idleConfig())
+		var jobID atomic.Value
+		env.fetcher.setHook(func(ctx context.Context) error {
+			// a panic ends the progress of the attempt, so the other stations have to be reported before
+			isPending := func(s briefing.StationProgress) bool {
+				return s.ICAO != "LZZ1" && s.Status == briefing.StationStatusPending
+			}
+			for ctx.Err() == nil {
+				progress, err := env.loadProgress(ctx, jobID.Load().(uuid.UUID))
+				if err == nil && !slices.ContainsFunc(progress.Stations, isPending) {
+					break
+				}
+				time.Sleep(jobPoll)
+			}
+			panic("always")
+		})
 		flightID := env.flight(t, "LZZ1", nil)
-		job := env.enqueue(t, worker, flightID)
+		job := env.enqueue(t, env.worker(idleConfig()), flightID)
+		jobID.Store(job.ID)
+		env.start(t, idleConfig())
 
 		done := env.awaitState(t, job.ID, briefing.JobStateFailed)
 		assert.Equal(t, int32(3), done.Attempt)

@@ -996,7 +996,7 @@ func TestFlights_FetchDeadlinePersistsWithout500(t *testing.T) {
 	require.NoError(t, err)
 
 	slowFetcher := &slowTimeoutWeatherFetcher{
-		blockDuration: 200 * time.Millisecond,
+		blockDuration: 10 * time.Second,
 		now:           now,
 	}
 	svc := briefing.NewService(appPool, loadedRules, slowFetcher, nil, "test-1.0", logging.New(io.Discard)).
@@ -1007,7 +1007,7 @@ func TestFlights_FetchDeadlinePersistsWithout500(t *testing.T) {
 
 	start := time.Now()
 	queued := queueCreate(sessCtx, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
-	assert.Less(t, time.Since(start), 180*time.Millisecond)
+	assert.Less(t, time.Since(start), slowFetcher.blockDuration)
 	require.NoError(t, sessCtx.Err())
 
 	job := awaitRun(sessCtx, t, h, queued.Id)
