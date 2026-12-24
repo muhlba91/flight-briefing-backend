@@ -621,6 +621,27 @@ func requireTestDBURLs(t *testing.T) (string, string) {
 	return ownerURL, appURL
 }
 
+const deleteSnapshotByID = `DELETE FROM app.briefing_snapshot WHERE id = $1`
+
+type seedRows struct {
+	AerodromeCount, RunwayCount, StationCount, DefaultPinCount int64
+}
+
+func countCurrentSeedRows(ctx context.Context, pool *pgxpool.Pool) (seedRows, error) {
+	var c seedRows
+	err := pool.QueryRow(ctx, `
+		SELECT
+			(SELECT count(*) FROM reference.aerodrome a WHERE a.version_id = m.current_version_id),
+			(SELECT count(*) FROM reference.runway r JOIN reference.aerodrome a ON a.id = r.aerodrome_id
+				WHERE a.version_id = m.current_version_id),
+			(SELECT count(*) FROM reference.station s WHERE s.version_id = m.current_version_id),
+			(SELECT count(*) FROM reference.default_station_pin d WHERE d.version_id = m.current_version_id)
+		FROM reference.source_manifest m
+		WHERE m.source = 'seed'`,
+	).Scan(&c.AerodromeCount, &c.RunwayCount, &c.StationCount, &c.DefaultPinCount)
+	return c, err
+}
+
 func openReachablePool(ctx context.Context, t *testing.T, rawURL string) *pgxpool.Pool {
 	t.Helper()
 
@@ -699,7 +720,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 		DefaultPins: 6,
 	}, summary)
 
-	counts, err := queries.CountCurrentSeedRows(ctx)
+	counts, err := countCurrentSeedRows(ctx, appPool)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), counts.AerodromeCount)
 	assert.Equal(t, int64(8), counts.RunwayCount)
@@ -753,7 +774,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	require.NotNil(t, manifestExt.ValidTo)
 	assert.Equal(t, time.Date(2027, 2, 28, 0, 0, 0, 0, time.UTC), manifestExt.ValidTo.UTC())
 
-	countsExt, err := queries.CountCurrentSeedRows(ctx)
+	countsExt, err := countCurrentSeedRows(ctx, appPool)
 	require.NoError(t, err)
 	assert.Equal(t, counts, countsExt)
 
@@ -854,7 +875,7 @@ station_pins:
 		DefaultPins: 1,
 	}, updatedSummary)
 
-	countsUpdated, err := queries.CountCurrentSeedRows(ctx)
+	countsUpdated, err := countCurrentSeedRows(ctx, appPool)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countsUpdated.AerodromeCount)
 	assert.Equal(t, int64(1), countsUpdated.RunwayCount)
@@ -1232,13 +1253,11 @@ func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 		if setErr := tq.SetDeleteReason(txCtx, "flight_delete"); setErr != nil {
 			return setErr
 		}
-		affected, delErr := tq.DeleteBriefingSnapshotByID(txCtx, sqlc.DeleteBriefingSnapshotByIDParams{
-			ID: snapshot1.snapshotID, UserID: userID,
-		})
+		tag, delErr := tx.Exec(txCtx, deleteSnapshotByID, snapshot1.snapshotID)
 		if delErr != nil {
 			return delErr
 		}
-		assert.Equal(t, int64(1), affected)
+		assert.Equal(t, int64(1), tag.RowsAffected())
 		return nil
 	})
 	require.NoError(t, err)
@@ -1249,13 +1268,11 @@ func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 		if setErr := tq.SetDeleteReason(txCtx, "retention"); setErr != nil {
 			return setErr
 		}
-		affected, delErr := tq.DeleteBriefingSnapshotByID(txCtx, sqlc.DeleteBriefingSnapshotByIDParams{
-			ID: snapshot2.snapshotID, UserID: userID,
-		})
+		tag, delErr := tx.Exec(txCtx, deleteSnapshotByID, snapshot2.snapshotID)
 		if delErr != nil {
 			return delErr
 		}
-		assert.Equal(t, int64(1), affected)
+		assert.Equal(t, int64(1), tag.RowsAffected())
 		return nil
 	})
 	require.NoError(t, err)
@@ -1470,9 +1487,9 @@ func TestFindingNoteRatingAndFlightQueries(t *testing.T) {
 	assert.True(t, seedVersion.Enabled)
 	assert.Equal(t, "ok", seedVersion.Status)
 
-	stations, err := queries.ListCurrentSeedStations(ctx)
+	counts, err := countCurrentSeedRows(ctx, appPool)
 	require.NoError(t, err)
-	assert.Len(t, stations, 4)
+	assert.Equal(t, int64(4), counts.StationCount)
 
 	const (
 		validBeforeMin   int32 = 15
@@ -2240,9 +2257,7 @@ func TestBriefingJob_FinishCancelAndRetention(t *testing.T) {
 		if reasonErr := q.SetDeleteReason(txCtx, "retention"); reasonErr != nil {
 			return reasonErr
 		}
-		_, deleteErr := q.DeleteBriefingSnapshotByID(txCtx, sqlc.DeleteBriefingSnapshotByIDParams{
-			ID: snapshot.snapshotID, UserID: env.userID,
-		})
+		_, deleteErr := tx.Exec(txCtx, deleteSnapshotByID, snapshot.snapshotID)
 		return deleteErr
 	}))
 	var state string

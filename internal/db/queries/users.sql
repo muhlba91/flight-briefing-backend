@@ -1,13 +1,3 @@
--- name: GetUserByOIDCSub :one
-SELECT id, oidc_sub, email, created_at, last_login_at
-FROM app.app_user
-WHERE oidc_sub = $1;
-
--- name: GetUserByID :one
-SELECT id, oidc_sub, email, created_at, last_login_at
-FROM app.app_user
-WHERE id = $1;
-
 -- name: LockUserForUpdate :one
 SELECT id
 FROM app.app_user

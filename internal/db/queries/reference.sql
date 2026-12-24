@@ -127,33 +127,6 @@ FROM reference.source_manifest m
 LEFT JOIN reference.reference_version v ON v.id = m.current_version_id
 WHERE m.source = 'seed';
 
--- name: ListCurrentSeedStations :many
-SELECT
-    s.id,
-    s.version_id,
-    s.icao,
-    s.name,
-    s.country,
-    s.lat,
-    s.lon,
-    s.elevation_ft,
-    s.reports,
-    s.hours,
-    s.taf_validity_h
-FROM reference.station s
-JOIN reference.source_manifest m ON m.current_version_id = s.version_id
-WHERE m.source = 'seed'
-ORDER BY s.icao;
-
--- name: CountCurrentSeedRows :one
-SELECT
-    (SELECT count(*) FROM reference.aerodrome a WHERE a.version_id = m.current_version_id) AS aerodrome_count,
-    (SELECT count(*) FROM reference.runway r JOIN reference.aerodrome a ON a.id = r.aerodrome_id WHERE a.version_id = m.current_version_id) AS runway_count,
-    (SELECT count(*) FROM reference.station s WHERE s.version_id = m.current_version_id) AS station_count,
-    (SELECT count(*) FROM reference.default_station_pin d WHERE d.version_id = m.current_version_id) AS default_pin_count
-FROM reference.source_manifest m
-WHERE m.source = 'seed';
-
 -- name: AcquireSeedAdvisoryLockShared :exec
 SELECT pg_advisory_xact_lock_shared($1::bigint);
 

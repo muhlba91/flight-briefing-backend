@@ -282,27 +282,6 @@ func (q *Queries) CreateSnapshotReference(ctx context.Context, arg CreateSnapsho
 	return i, err
 }
 
-const deleteBriefingSnapshotByID = `-- name: DeleteBriefingSnapshotByID :execrows
-DELETE FROM app.briefing_snapshot s
-USING app.flight f
-WHERE s.flight_id = f.id
-  AND s.id = $1
-  AND f.user_id = $2
-`
-
-type DeleteBriefingSnapshotByIDParams struct {
-	ID     uuid.UUID `json:"id"`
-	UserID uuid.UUID `json:"user_id"`
-}
-
-func (q *Queries) DeleteBriefingSnapshotByID(ctx context.Context, arg DeleteBriefingSnapshotByIDParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteBriefingSnapshotByID, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const deleteSnapshotsByFlightID = `-- name: DeleteSnapshotsByFlightID :execrows
 DELETE FROM app.briefing_snapshot s
 USING app.flight f

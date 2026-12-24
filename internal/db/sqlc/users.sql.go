@@ -102,44 +102,6 @@ func (q *Queries) GetActiveSessionByTokenHash(ctx context.Context, tokenHash str
 	return i, err
 }
 
-const getUserByID = `-- name: GetUserByID :one
-SELECT id, oidc_sub, email, created_at, last_login_at
-FROM app.app_user
-WHERE id = $1
-`
-
-func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (AppAppUser, error) {
-	row := q.db.QueryRow(ctx, getUserByID, id)
-	var i AppAppUser
-	err := row.Scan(
-		&i.ID,
-		&i.OidcSub,
-		&i.Email,
-		&i.CreatedAt,
-		&i.LastLoginAt,
-	)
-	return i, err
-}
-
-const getUserByOIDCSub = `-- name: GetUserByOIDCSub :one
-SELECT id, oidc_sub, email, created_at, last_login_at
-FROM app.app_user
-WHERE oidc_sub = $1
-`
-
-func (q *Queries) GetUserByOIDCSub(ctx context.Context, oidcSub string) (AppAppUser, error) {
-	row := q.db.QueryRow(ctx, getUserByOIDCSub, oidcSub)
-	var i AppAppUser
-	err := row.Scan(
-		&i.ID,
-		&i.OidcSub,
-		&i.Email,
-		&i.CreatedAt,
-		&i.LastLoginAt,
-	)
-	return i, err
-}
-
 const lockUserForUpdate = `-- name: LockUserForUpdate :one
 SELECT id
 FROM app.app_user
