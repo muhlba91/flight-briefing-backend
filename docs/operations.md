@@ -57,7 +57,7 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `JOB_POLL_INTERVAL` | `serve` | no | `1s` | Wait before an idle worker looks for a queued job again |
 | `JOB_LEASE_TTL` | `serve` | no | `90s` | Lease of a claimed job; must exceed `JOB_RENEW_INTERVAL` + `10s` (final transaction timeout) |
 | `JOB_RENEW_INTERVAL` | `serve` | no | `20s` | Time between lease renewals of a running job |
-| `JOB_SWEEP_INTERVAL` | `serve` | no | `15s` | Time between sweeps of stale and old jobs and queue measurements, the first at start; must be shorter than `JOB_LEASE_TTL` |
+| `JOB_SWEEP_INTERVAL` | `serve` | no | `15s` | Time between sweeps of stale and old jobs and expired sessions, and queue measurements, the first at start; must be shorter than `JOB_LEASE_TTL` |
 | `JOB_MAX_ATTEMPTS` | `serve` | no | `3` | Attempts after which a job fails |
 | `JOB_MAX_AGE` | `serve` | no | `6m` | Time from enqueue after which a job expires; must exceed `JOB_MAX_ATTEMPTS` * `40s` (fetch deadline) |
 | `JOB_RETENTION` | `serve` | no | `168h` | Time a finished job is kept; the last failed or expired job of a flight stays until a later run succeeds, fails or expires |

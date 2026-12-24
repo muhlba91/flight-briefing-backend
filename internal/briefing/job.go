@@ -24,7 +24,8 @@ type JobConfig struct {
 	LeaseTTL time.Duration
 	// RenewInterval is the time between lease renewals of a running job.
 	RenewInterval time.Duration
-	// SweepInterval is the time between sweeps of stale jobs, cleanups and queue measurements.
+	// SweepInterval is the time between sweeps of stale jobs, cleanups of old jobs and expired sessions, and queue
+	// measurements.
 	SweepInterval time.Duration
 	// MaxAttempts is the number of claims after which a job fails.
 	MaxAttempts int32

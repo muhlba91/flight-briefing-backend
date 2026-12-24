@@ -77,7 +77,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(4), version)
+	assert.Equal(t, int64(5), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -1077,12 +1077,10 @@ func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 	_, err = queries.EnsureSettings(ctx, userID)
 	require.NoError(t, err)
 
-	// app role cannot delete from app_user, settings or session (blocks FK-cascade wipe into append-only history)
+	// app role cannot delete from app_user or settings (blocks FK-cascade wipe into append-only history)
 	_, err = appPool.Exec(ctx, `DELETE FROM app.app_user WHERE id = $1`, userID)
 	assertPGCode(t, err, "42501")
 	_, err = appPool.Exec(ctx, `DELETE FROM app.settings WHERE user_id = $1`, userID)
-	assertPGCode(t, err, "42501")
-	_, err = appPool.Exec(ctx, `DELETE FROM app.session WHERE user_id = $1`, userID)
 	assertPGCode(t, err, "42501")
 
 	// settings CHECK constraints reject out-of-range ETD windows
