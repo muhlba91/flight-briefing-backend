@@ -81,7 +81,10 @@ func ResolveDefaultETDForTest(nowUTC time.Time, rule *string) time.Time {
 	return resolveDefaultETD(nowUTC, rule)
 }
 
-// EndGreenAtDeparturePhaseForTest exposes endGreenAtDeparturePhase to the external test package.
+// EndGreenAtDeparturePhaseForTest exposes endGreenAtDeparturePhase to external tests.
+// findings: Findings of the aerodrome, changed in place.
+// ad: Evaluated aerodrome.
+// in: Evaluation input with the ETD and the current time.
 func EndGreenAtDeparturePhaseForTest(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
 	endGreenAtDeparturePhase(findings, ad, in)
 }

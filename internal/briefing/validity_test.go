@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,6 +168,58 @@ func assertOneInput(t *testing.T, res briefing.EvalResult, source, status string
 	assert.Equal(t, []string{status}, got)
 }
 
+func TestEvaluate_FutureLinesAreLimited(t *testing.T) {
+	t.Parallel()
+
+	now := utcTime(2026, time.December, 26, 9, 0)
+	etd := utcTime(2026, time.December, 26, 10, 0)
+	var lines strings.Builder
+	lines.WriteString("METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022")
+	for _, group := range []string{"27085", "27086", "27087", "27088", "27089"} {
+		// the odd prefix lets the limit split a two-byte character
+		lines.WriteString("\nMETAR LZA1 270850Z 31006KT CAVOK 04/M02 Q1022 RMK " + group + strings.Repeat("ä", 250))
+	}
+	metar, err := weather.SelectLatestMetar(lines.String(), now)
+	require.NoError(t, err)
+	rep := ownReport(t, now, "", "TAF LZA1 260500Z 2606/2706 31006KT CAVOK")
+	rep.MetarFetched, rep.MetarFetchedAt, rep.MetarRaw, rep.Metar = true, now, lines.String(), metar
+	res := evaluateRole(t, briefing.RoleTarget, now, etd, rep)
+
+	var listed []string
+	for _, item := range res.NotChecked {
+		if strings.Contains(item.Item, "issue time in the future") {
+			listed = append(listed, item.Item)
+		}
+	}
+	require.Len(t, listed, 4)
+	for _, item := range listed[:3] {
+		assert.Less(t, len(item), 300)
+		assert.True(t, utf8.ValidString(item))
+	}
+	assert.Equal(t, "LZA1 METAR: 2 further report lines with an issue time in the future", listed[3])
+	assert.NotEqual(t, briefing.RatingGreen, res.AutoDirection.Rating)
+	assertOneInput(t, res, "metar", briefing.InputStatusFailed)
+}
+
+func TestEvaluate_OneFurtherFutureLine(t *testing.T) {
+	t.Parallel()
+
+	now := utcTime(2026, time.December, 26, 9, 0)
+	const lines = "METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022\n" +
+		"METAR LZA1 270830Z 31006KT CAVOK 04/M02 Q1022\n" +
+		"METAR LZA1 270835Z 31006KT CAVOK 04/M02 Q1022\n" +
+		"METAR LZA1 270840Z 31006KT CAVOK 04/M02 Q1022\n" +
+		"METAR LZA1 270845Z 31006KT CAVOK 04/M02 Q1022"
+	metar, err := weather.SelectLatestMetar(lines, now)
+	require.NoError(t, err)
+	rep := ownReport(t, now, "", "TAF LZA1 260500Z 2606/2706 31006KT CAVOK")
+	rep.MetarFetched, rep.MetarFetchedAt, rep.MetarRaw, rep.Metar = true, now, lines, metar
+	res := evaluateRole(t, briefing.RoleTarget, now, now.Add(time.Hour), rep)
+
+	assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
+		"LZA1 METAR: 1 further report line with an issue time in the future"))
+}
+
 func TestEvaluate_FutureReports(t *testing.T) {
 	t.Parallel()
 
@@ -204,8 +257,8 @@ func TestEvaluate_FutureReports(t *testing.T) {
 		res := evaluateRole(t, briefing.RoleTarget, now, etd, withLines(t,
 			"METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022"+futureLine+
 				"\nMETAR LZA1 270900Z 31006KT 9999 TSRA FEW045CB 04/M02 Q1022"))
-		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup, metarGap))
-		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup,
+		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, metarGap))
+		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
 			"LZA1 METAR report line with an issue time in the future: "+
 				"METAR LZA1 270900Z 31006KT 9999 TSRA FEW045CB 04/M02 Q1022"))
 		assertOneInput(t, res, "metar", briefing.InputStatusFailed)
@@ -220,7 +273,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 			res := evaluateRole(t, briefing.RoleTarget, now, etd,
 				withLines(t, "METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022\n"+line))
 			assertNoGreenWeather(t, res)
-			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup,
+			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
 				"LZA1 METAR report line with an issue time in the future: "+line))
 			assertOneInput(t, res, "metar", briefing.InputStatusFailed)
 		})
@@ -237,7 +290,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 			res := evaluateRole(t, briefing.RoleTarget, now, etd,
 				ownReport(t, now, "METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022", taf), ref)
 			assertNoGreenWeather(t, res)
-			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup,
+			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
 				"LZA1 TAF issue time is in the future"))
 			assert.NotContains(t, res.InputsStatus.Summary, "All active weather inputs current")
 		})
@@ -249,7 +302,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 			ownReport(t, now, "METAR LZA1 260911Z 31006KT CAVOK 04/M02 Q1022", cleanTaf))
 		assertNoGreenWeather(t, res)
 		assertOneInput(t, res, "metar", briefing.InputStatusFailed)
-		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup,
+		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
 			"LZA1 METAR report line with an issue time in the future: METAR LZA1 260911Z 31006KT CAVOK 04/M02 Q1022"))
 	})
 
@@ -284,7 +337,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 		res := evaluateRole(t, briefing.RoleTarget, now, etd,
 			withLines(t, "METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022"+futureLine))
 		assertNoGreenWeather(t, res)
-		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup, metarGap))
+		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, metarGap))
 		assertOneInput(t, res, "metar", briefing.InputStatusFailed)
 		assert.NotContains(t, res.InputsStatus.Summary, "All active weather inputs current")
 		assert.Contains(t,
@@ -297,7 +350,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 			withLines(t, "METAR LZA1 260600Z 31006KT CAVOK 04/M02 Q1022"+futureLine))
 		assertNoGreenWeather(t, res)
 		assertOneInput(t, res, "metar", briefing.InputStatusStale)
-		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup, metarGap))
+		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, metarGap))
 	})
 
 	t.Run("only future METARs with a covering TAF", func(t *testing.T) {
@@ -307,7 +360,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 		_, rep.MetarParseErr = weather.SelectLatestMetar(rep.MetarRaw, now)
 		res := evaluateRole(t, briefing.RoleTarget, now, now.Add(5*time.Hour), rep)
 		assertNoGreenWeather(t, res)
-		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup, metarGap))
+		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, metarGap))
 		assertOneInput(t, res, "metar", briefing.InputStatusFailed)
 	})
 
@@ -317,7 +370,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 			ownReport(t, now, "", "TAF LZA1 270500Z 2606/2706 31006KT 9999 TSRA FEW045"))
 		assertNoGreenWeather(t, res)
 		assert.Equal(t, briefing.RatingRed, *findCheck(t, res.Findings, "LZA1", rules.CheckThunderstorm).Rating)
-		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonUnknownGroup,
+		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
 			"LZA1 TAF issue time is in the future"))
 	})
 
@@ -410,7 +463,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 		for _, code := range []string{rules.CheckCeiling, rules.CheckCrosswind} {
 			f := findCheck(t, res.Findings, "LZA1", code)
 			require.Equal(t, briefing.RatingUnknown, *f.Rating)
-			assert.Equal(t, "Weather at LZA1 unavailable: no TAF read covers the flight window", f.Reason)
+			assert.Equal(t, "Weather at LZA1 unavailable: no TAF which was read covers the flight window", f.Reason)
 		}
 	})
 

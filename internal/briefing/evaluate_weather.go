@@ -22,6 +22,12 @@ const (
 	metarModePrimary
 )
 
+const (
+	// maxListedFutureLines and maxFutureLineBytes limit the report lines from the future which are listed per station.
+	maxListedFutureLines = 3
+	maxFutureLineBytes   = 200
+)
+
 type preparedMetar struct {
 	inputID        uuid.UUID
 	selected       weather.SelectedStation
@@ -436,11 +442,25 @@ func isIssuedInFuture(issued, nowUTC time.Time) bool {
 	return issued.After(nowUTC.UTC().Add(weather.MaxIssueLead))
 }
 
-// recordFutureMetarLines lists each skipped line with its text, so that a hazard in it can be read.
+// recordFutureMetarLines lists skipped lines with their text, so that a hazard in them can be read. Number and length
+// are limited, because the lines come from outside and stay in the snapshot.
 func recordFutureMetarLines(wctx *aerodromeWeatherContext, stICAO string, lines []string) {
-	for _, line := range lines {
+	for _, line := range lines[:min(len(lines), maxListedFutureLines)] {
+		if len(line) > maxFutureLineBytes {
+			// the cut may split a character, which the database rejects
+			line = strings.ToValidUTF8(line[:maxFutureLineBytes], "") + "..."
+		}
 		recordFutureReport(wctx, stICAO, sourceMetar, fmt.Sprintf(
 			"%s METAR report line with an issue time in the future: %s", stICAO, line,
+		))
+	}
+	if further := len(lines) - maxListedFutureLines; further > 0 {
+		noun := "lines"
+		if further == 1 {
+			noun = "line"
+		}
+		recordFutureReport(wctx, stICAO, sourceMetar, fmt.Sprintf(
+			"%s METAR: %d further report %s with an issue time in the future", stICAO, further, noun,
 		))
 	}
 }
@@ -454,7 +474,7 @@ func recordFutureReport(wctx *aerodromeWeatherContext, stationICAO, source, item
 	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
 		ID:     mustUUIDv7(),
 		Item:   item,
-		Reason: ReasonUnknownGroup,
+		Reason: ReasonMissing,
 	})
 }
 
@@ -584,8 +604,8 @@ func processStationTaf(
 	})
 }
 
-// recordUncoveredTaf lists a TAF which does not overlap the window at once while its next issue is ahead, whatever
-// else covers the window, and keeps any other one until the coverage is known.
+// recordUncoveredTaf records a TAF which does not cover the whole window. Without any overlap and with its next issue
+// ahead, it is listed right away; else it waits until the coverage by the other TAFs is known.
 func recordUncoveredTaf(
 	wctx *aerodromeWeatherContext,
 	st weather.SelectedStation,
@@ -831,7 +851,7 @@ func evaluateNonWindWeatherChecks(
 func outageReason(wctx *aerodromeWeatherContext) string {
 	icao := wctx.aerodrome.Aerodrome.ICAO
 	if wctx.hasUncoveredTaf {
-		return fmt.Sprintf("Weather at %s unavailable: no TAF read covers the flight window", icao)
+		return fmt.Sprintf("Weather at %s unavailable: no TAF which was read covers the flight window", icao)
 	}
 	return fmt.Sprintf("Weather at %s unavailable: no own, reference, or fallback station data available", icao)
 }

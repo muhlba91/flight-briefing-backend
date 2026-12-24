@@ -824,8 +824,9 @@ paths:
   /api/flights/{id}/refresh:
     post:
       operationId: refreshFlight
-      summary: Queue a briefing run which re-fetches weather and creates a new snapshot
+      summary: Queue a briefing run which creates a new snapshot
       description: >-
+        Weather comes from the same cache as for a new flight, so a report can be the one already shown.
         While a run of the flight is queued or running, that run is returned with `already_running: true`,
         and neither the cooldown nor the queue limits apply.
       parameters:
@@ -1178,7 +1179,7 @@ components:
 
     EtdDefaultRule:
       type: string
-      description: default ETD of a new flight; null or absent means `next_hour`, the next full hour
+      description: default ETD of a new flight; a setting without a value means `next_hour`, the next full hour
       enum:
         - next_hour
         - plus_30m
@@ -2858,7 +2859,7 @@ components:
           description: >-
             When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a
             departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the
-            latest.
+            latest; when this limit applies, the value is exactly that time.
         input_ids:
           type: array
           items:
