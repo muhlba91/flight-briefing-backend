@@ -158,8 +158,8 @@ func evaluateAerodrome(
 	return wctx.inputs, findings, notChecked, wctx.missingItems, nil
 }
 
-// endGreenAtDeparturePhase ends the green findings of a departure or target aerodrome, evaluated before the departure
-// phase, at its start, from which on a current METAR is required (ADR 12).
+// endGreenAtDeparturePhase makes the green findings of a departure or target aerodrome stale when the departure phase
+// starts, if they were evaluated before it: from then on a current METAR is required (ADR 12).
 func endGreenAtDeparturePhase(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
 	phaseStart := in.ETD.UTC().Add(-departurePhaseMaxLead)
 	if (ad.Role != RoleTarget && ad.Role != RoleDeparture) || phaseStart.Before(in.NowUTC.UTC()) {

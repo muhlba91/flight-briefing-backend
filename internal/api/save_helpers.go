@@ -1061,7 +1061,7 @@ func applyImportedDisplaySettings(
 		current.Theme = Theme(*disp.Theme)
 	}
 	if disp.ETDDefaultRule != nil {
-		current.EtdDefaultRule = etdDefaultRule(*disp.ETDDefaultRule)
+		current.EtdDefaultRule = new(EtdDefaultRule(*disp.ETDDefaultRule))
 	}
 	if disp.Units != nil {
 		current.Units = Units{

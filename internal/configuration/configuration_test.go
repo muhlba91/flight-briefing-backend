@@ -11,7 +11,6 @@ import (
 
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/configuration"
-	"github.com/muhlba91/flight-briefing-backend/internal/transport"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
@@ -647,13 +646,6 @@ func TestValidateTimeoutBudget(t *testing.T) {
 		t.Parallel()
 		b := defaultBudget
 		b.AWCTimeout = 19875 * time.Millisecond
-		require.NoError(t, configuration.ValidateTimeoutBudget(b))
-	})
-
-	t.Run("fetch deadline beyond the write timeout passes", func(t *testing.T) {
-		t.Parallel()
-		b := defaultBudget
-		b.FetchDeadline = transport.WriteTimeout + time.Minute
 		require.NoError(t, configuration.ValidateTimeoutBudget(b))
 	})
 

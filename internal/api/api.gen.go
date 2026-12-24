@@ -1171,7 +1171,7 @@ type Error struct {
 	Message string `json:"message"`
 }
 
-// EtdDefaultRule default ETD of a new flight; null or absent means `next_hour`, the next full hour
+// EtdDefaultRule default ETD of a new flight; a setting without a value means `next_hour`, the next full hour
 type EtdDefaultRule string
 
 // Finding defines model for Finding.
@@ -1186,7 +1186,7 @@ type Finding struct {
 	Rating     *Rating              `json:"rating,omitempty"`
 	Reason     string               `json:"reason"`
 
-	// StaleAt When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the latest.
+	// StaleAt When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the latest; when this limit applies, the value is exactly that time.
 	StaleAt *time.Time     `json:"stale_at"`
 	SubType *RatingSubType `json:"sub_type,omitempty"`
 	Subject string         `json:"subject"`
@@ -2013,7 +2013,7 @@ type ServerInterface interface {
 	// MarkFlightBriefed Mark a flight as briefed against the latest or specified snapshot
 	// (POST /api/flights/{id}/mark)
 	MarkFlightBriefed(ctx *echo.Context, id openapi_types.UUID) error
-	// RefreshFlight Queue a briefing run which re-fetches weather and creates a new snapshot
+	// RefreshFlight Queue a briefing run which creates a new snapshot
 	// (POST /api/flights/{id}/refresh)
 	RefreshFlight(ctx *echo.Context, id openapi_types.UUID) error
 	// GetHealth Report that the API answers
@@ -6085,7 +6085,7 @@ type StrictServerInterface interface {
 	// MarkFlightBriefed Mark a flight as briefed against the latest or specified snapshot
 	// (POST /api/flights/{id}/mark)
 	MarkFlightBriefed(ctx context.Context, request MarkFlightBriefedRequestObject) (MarkFlightBriefedResponseObject, error)
-	// RefreshFlight Queue a briefing run which re-fetches weather and creates a new snapshot
+	// RefreshFlight Queue a briefing run which creates a new snapshot
 	// (POST /api/flights/{id}/refresh)
 	RefreshFlight(ctx context.Context, request RefreshFlightRequestObject) (RefreshFlightResponseObject, error)
 	// GetHealth Report that the API answers

@@ -55,7 +55,7 @@ const (
 	defaultJobMaxQueued        = 50
 )
 
-// TimeoutBudget holds the startup timeout parameters validated for end-to-end consistency.
+// TimeoutBudget holds the weather fetch deadline and the AWC retry budget checked at startup.
 type TimeoutBudget struct {
 	// FetchDeadline is the total weather fetch deadline for a briefing evaluation.
 	FetchDeadline time.Duration
@@ -280,20 +280,20 @@ func validateCacheConfig(cfg Config) error {
 		return fmt.Errorf("%w: awc_metar_cache_margin must not be negative", errInvalidConfig)
 	}
 	settings := []struct {
-		name  string
-		value time.Duration
-		min   time.Duration
+		name    string
+		value   time.Duration
+		atLeast time.Duration
 	}{
-		{name: "awc_cache_recheck", value: cfg.AWCCacheRecheck, min: 1},
-		{name: "awc_metar_default_interval", value: cfg.AWCMetarDefaultInterval, min: 1},
-		{name: "awc_metar_cache_max", value: cfg.AWCMetarCacheMax, min: cfg.AWCCacheRecheck},
-		{name: "awc_taf_cache_ttl", value: cfg.AWCTafCacheTTL, min: cfg.AWCCacheRecheck},
+		{name: "awc_cache_recheck", value: cfg.AWCCacheRecheck},
+		{name: "awc_metar_default_interval", value: cfg.AWCMetarDefaultInterval},
+		{name: "awc_metar_cache_max", value: cfg.AWCMetarCacheMax, atLeast: cfg.AWCCacheRecheck},
+		{name: "awc_taf_cache_ttl", value: cfg.AWCTafCacheTTL, atLeast: cfg.AWCCacheRecheck},
 	}
 	for _, setting := range settings {
 		if setting.value <= 0 {
 			return fmt.Errorf("%w: %s must be positive", errInvalidConfig, setting.name)
 		}
-		if setting.value < setting.min {
+		if setting.value < setting.atLeast {
 			return fmt.Errorf("%w: %s (%s) must be at least awc_cache_recheck (%s)",
 				errInvalidConfig, setting.name, setting.value, cfg.AWCCacheRecheck)
 		}

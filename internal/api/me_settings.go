@@ -259,7 +259,7 @@ func applyScalarSettingsPatch(current Settings, patch SettingsPatch) Settings {
 		current.Theme = *patch.Theme
 	}
 	if patch.EtdDefaultRule != nil {
-		current.EtdDefaultRule = etdDefaultRule(string(*patch.EtdDefaultRule))
+		current.EtdDefaultRule = patch.EtdDefaultRule
 	}
 	current.EtdBeforeMinDefault = patchOptionalInt(
 		current.EtdBeforeMinDefault,
@@ -280,16 +280,6 @@ func trimOptionalString(v string) *string {
 		return nil
 	}
 	return &trimmed
-}
-
-// etdDefaultRule returns the contract value of a rule; nil for none and for a stored value the contract does not know,
-// both of which mean the next full hour.
-func etdDefaultRule(v string) *EtdDefaultRule {
-	rule := EtdDefaultRule(strings.ToLower(strings.TrimSpace(v)))
-	if !rule.Valid() {
-		return nil
-	}
-	return &rule
 }
 
 func patchOptionalInt(current *int, value *int, clearFlag *bool) *int {
@@ -458,7 +448,7 @@ func mapSettings(row sqlc.AppSetting) (Settings, error) {
 	}
 	var rule *EtdDefaultRule
 	if row.EtdDefaultRule != nil {
-		rule = etdDefaultRule(*row.EtdDefaultRule)
+		rule = new(EtdDefaultRule(*row.EtdDefaultRule))
 	}
 	return Settings{
 		DisplayName:             row.DisplayName,

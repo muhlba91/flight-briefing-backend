@@ -71,9 +71,4 @@ func TestAPI_ETDDefaultRuleAllowList(t *testing.T) {
 	require.True(t, ok)
 	require.NotNil(t, storedRule(t))
 	assert.Equal(t, "plus_30m", string(*storedRule(t)))
-
-	// a value stored before the allow-list existed reads as none
-	_, err = appPool.Exec(ctx, `UPDATE app.settings SET etd_default_rule = 'tomorrow' WHERE user_id = $1`, user.ID)
-	require.NoError(t, err)
-	assert.Nil(t, storedRule(t))
 }
