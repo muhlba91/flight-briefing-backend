@@ -11,11 +11,50 @@ RETURNING
     cancel_reason, snapshot_id, enqueued_at, started_at, finished_at, expires_at, retain_until;
 
 -- name: GetActiveBriefingJobByFlightID :one
+-- the lock keeps the job active until the caller's transaction ends
 SELECT
     id, flight_id, user_id, trigger, state, attempt, claimed_by, lease_until, progress, error_code,
     cancel_reason, snapshot_id, enqueued_at, started_at, finished_at, expires_at, retain_until
 FROM app.briefing_job
-WHERE flight_id = $1 AND user_id = $2 AND state IN ('queued', 'running');
+WHERE flight_id = $1 AND user_id = $2 AND state IN ('queued', 'running')
+FOR SHARE;
+
+-- name: HasBriefingJob :one
+SELECT EXISTS (
+    SELECT 1 FROM app.briefing_job
+    WHERE id = sqlc.arg('id') AND flight_id = sqlc.arg('flight_id') AND user_id = sqlc.arg('user_id')
+);
+
+-- name: GetRefreshCooldownRemaining :one
+SELECT GREATEST(
+    sqlc.arg('cooldown_seconds')::double precision - EXTRACT(EPOCH FROM statement_timestamp() - finished_at), 0
+)::double precision AS remaining_seconds
+FROM app.briefing_job
+WHERE id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = sqlc.arg('flight_id') AND j.user_id = sqlc.arg('user_id')
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
+  AND state = 'succeeded';
+
+-- name: CountQueuedBriefingJobs :one
+-- the total spans all users, it limits the queue of the service
+SELECT
+    count(*) FILTER (WHERE user_id = sqlc.arg('user_id')) AS user_count,
+    count(*) AS total_count
+FROM app.briefing_job
+WHERE state = 'queued';
+
+-- name: SetBriefingJobProgress :execrows
+UPDATE app.briefing_job
+SET progress = sqlc.arg('progress')
+WHERE id = sqlc.arg('id')
+  AND state = 'running'
+  AND claimed_by = sqlc.arg('claimed_by')::text
+  AND attempt = sqlc.arg('attempt')
+  AND expires_at > statement_timestamp();
 
 -- name: ExpireOverdueBriefingJob :execrows
 UPDATE app.briefing_job
@@ -98,16 +137,23 @@ WHERE id = sqlc.arg('id')
   AND claimed_by = sqlc.arg('claimed_by')::text
   AND attempt = sqlc.arg('attempt');
 
--- name: RequeueBriefingJob :execrows
+-- name: RequeueBriefingJob :one
+-- an overdue job expires instead, because no worker would claim it again
 UPDATE app.briefing_job
-SET state = 'queued',
+SET state = CASE WHEN expires_at <= statement_timestamp() THEN 'expired' ELSE 'queued' END,
     claimed_by = NULL,
     lease_until = NULL,
-    progress = '{}'::jsonb
+    progress = CASE WHEN expires_at <= statement_timestamp() THEN progress ELSE '{}'::jsonb END,
+    finished_at = CASE WHEN expires_at <= statement_timestamp() THEN statement_timestamp() END,
+    retain_until = CASE
+        WHEN expires_at <= statement_timestamp()
+        THEN statement_timestamp() + make_interval(secs => sqlc.arg('retention_seconds')::double precision)
+    END
 WHERE id = sqlc.arg('id')
   AND state = 'running'
   AND claimed_by = sqlc.arg('claimed_by')::text
-  AND attempt = sqlc.arg('attempt');
+  AND attempt = sqlc.arg('attempt')
+RETURNING state;
 
 -- name: ReleaseBriefingJobsByWorker :many
 UPDATE app.briefing_job
@@ -118,7 +164,10 @@ SET state = CASE
     END,
     claimed_by = NULL,
     lease_until = NULL,
-    progress = '{}'::jsonb,
+    progress = CASE
+        WHEN expires_at > statement_timestamp() AND attempt < sqlc.arg('max_attempts')::integer THEN '{}'::jsonb
+        ELSE progress
+    END,
     error_code = CASE
         WHEN expires_at > statement_timestamp() AND attempt >= sqlc.arg('max_attempts')::integer
         THEN sqlc.arg('error_code')::text
@@ -137,9 +186,10 @@ RETURNING
     cancel_reason, snapshot_id, enqueued_at, started_at, finished_at, expires_at, retain_until;
 
 -- name: CancelBriefingJobByUser :one
+-- an overdue job expires instead, so that a cancel cannot hide a failed refresh
 UPDATE app.briefing_job
-SET state = 'canceled',
-    cancel_reason = 'user',
+SET state = CASE WHEN expires_at <= statement_timestamp() THEN 'expired' ELSE 'canceled' END,
+    cancel_reason = CASE WHEN expires_at > statement_timestamp() THEN 'user' END,
     claimed_by = NULL,
     lease_until = NULL,
     finished_at = statement_timestamp(),
@@ -187,12 +237,31 @@ RETURNING
     j.finished_at, j.expires_at, j.retain_until;
 
 -- name: DeleteRetiredBriefingJobs :execrows
+-- keeps the failed or expired job behind last_run_failed until a later job of the flight ends with a result, and
+-- a succeeded job until the failed or expired ones before it are gone, so that none of them counts as the last run
 DELETE FROM app.briefing_job
 WHERE id IN (
-    SELECT id
-    FROM app.briefing_job
-    WHERE retain_until <= statement_timestamp()
-    ORDER BY retain_until
+    SELECT job.id
+    FROM app.briefing_job job
+    WHERE job.retain_until <= statement_timestamp()
+      AND (
+          job.state = 'canceled'
+          OR (job.state = 'succeeded' AND NOT EXISTS (
+              SELECT 1
+              FROM app.briefing_job earlier
+              WHERE earlier.flight_id = job.flight_id
+                AND earlier.state IN ('failed', 'expired')
+                AND (earlier.enqueued_at, earlier.id) < (job.enqueued_at, job.id)
+          ))
+          OR (job.state IN ('failed', 'expired') AND EXISTS (
+              SELECT 1
+              FROM app.briefing_job later
+              WHERE later.flight_id = job.flight_id
+                AND later.state IN ('succeeded', 'failed', 'expired')
+                AND (later.enqueued_at, later.id) > (job.enqueued_at, job.id)
+          ))
+      )
+    ORDER BY job.retain_until
     LIMIT sqlc.arg('batch_size')::integer
     FOR UPDATE SKIP LOCKED
 );

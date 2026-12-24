@@ -29,30 +29,32 @@ const (
 	// CommandSeed loads a reference seed YAML file and exits.
 	CommandSeed = "seed"
 
-	// DefaultDBPersistMargin is the minimum time reserved between weather fetch deadline and HTTP write timeout
-	// for persisting the snapshot and writing the HTTP response.
+	// DefaultDBPersistMargin is the minimum headroom of the HTTP write timeout over the weather fetch deadline.
 	DefaultDBPersistMargin = 10 * time.Second
 
-	defaultLogLevel          = "info"
-	defaultAPIAddress        = ":8080"
-	defaultInternalAddress   = ":9090"
-	defaultSessionSlidingTTL = 720 * time.Hour
-	defaultSessionMaxTTL     = 2160 * time.Hour
-	defaultAuthRateLimit     = 20
-	defaultAWCBaseURL        = "https://aviationweather.gov"
-	defaultAWCTimeout        = 10 * time.Second
-	defaultAWCMetarCacheTTL  = 5 * time.Minute
-	defaultAWCTafCacheTTL    = 10 * time.Minute
-	defaultAWCRefreshCool    = 15 * time.Second
-	defaultAWCMaxConcurrency = 8
-	defaultJobWorkers        = 2
-	defaultJobPollInterval   = time.Second
-	defaultJobLeaseTTL       = 90 * time.Second
-	defaultJobRenewInterval  = 20 * time.Second
-	defaultJobSweepInterval  = 15 * time.Second
-	defaultJobMaxAttempts    = 3
-	defaultJobMaxAge         = 6 * time.Minute
-	defaultJobRetention      = 168 * time.Hour
+	defaultLogLevel            = "info"
+	defaultAPIAddress          = ":8080"
+	defaultInternalAddress     = ":9090"
+	defaultSessionSlidingTTL   = 720 * time.Hour
+	defaultSessionMaxTTL       = 2160 * time.Hour
+	defaultAuthRateLimit       = 20
+	defaultAWCBaseURL          = "https://aviationweather.gov"
+	defaultAWCTimeout          = 10 * time.Second
+	defaultAWCMetarCacheTTL    = 5 * time.Minute
+	defaultAWCTafCacheTTL      = 10 * time.Minute
+	defaultAWCRefreshCool      = 15 * time.Second
+	defaultAWCMaxConcurrency   = 8
+	defaultJobWorkers          = 2
+	defaultJobPollInterval     = time.Second
+	defaultJobLeaseTTL         = 90 * time.Second
+	defaultJobRenewInterval    = 20 * time.Second
+	defaultJobSweepInterval    = 15 * time.Second
+	defaultJobMaxAttempts      = 3
+	defaultJobMaxAge           = 6 * time.Minute
+	defaultJobRetention        = 168 * time.Hour
+	defaultJobRefreshCooldown  = 15 * time.Second
+	defaultJobMaxQueuedPerUser = 5
+	defaultJobMaxQueued        = 50
 )
 
 // TimeoutBudget holds the startup timeout parameters validated for end-to-end consistency.
@@ -61,7 +63,7 @@ type TimeoutBudget struct {
 	WriteTimeout time.Duration
 	// FetchDeadline is the total weather fetch deadline for a briefing evaluation.
 	FetchDeadline time.Duration
-	// DBPersistMargin is the minimum time reserved after weather fetch for DB persistence and response writing.
+	// DBPersistMargin is the minimum headroom of the write timeout over the fetch deadline.
 	DBPersistMargin time.Duration
 	// AWCTimeout is the per-request HTTP timeout for NOAA AWC fetches.
 	AWCTimeout time.Duration
@@ -143,6 +145,12 @@ type Config struct {
 	JobMaxAge time.Duration `default:"${job_max_age}" env:"JOB_MAX_AGE" help:"Time after which a job expires."`
 	// JobRetention is how long a finished job is kept, defaults to 168h.
 	JobRetention time.Duration `default:"${job_retention}" env:"JOB_RETENTION" help:"Time a finished job is kept."`
+	// JobRefreshCooldown is the time after a successful job of a flight before the next refresh, defaults to 15s.
+	JobRefreshCooldown time.Duration `default:"${job_refresh_cooldown}" env:"JOB_REFRESH_COOLDOWN" help:"Time after a successful job before the flight can be refreshed."`
+	// JobMaxQueuedPerUser is the number of queued jobs one user may have, defaults to 5.
+	JobMaxQueuedPerUser int `default:"${job_max_queued_per_user}" env:"JOB_MAX_QUEUED_PER_USER" help:"Queued jobs one user may have."`
+	// JobMaxQueued is the number of queued jobs of all users, defaults to 50.
+	JobMaxQueued int `default:"${job_max_queued}" env:"JOB_MAX_QUEUED" help:"Queued jobs of all users."`
 }
 
 // CLI holds the selected subcommand and its parsed configuration.
@@ -177,26 +185,29 @@ func Parse(args []string) (*CLI, error) {
 		kong.Name("flight-briefing-backend"),
 		kong.Resolvers(emptyEnvFallbackResolver()),
 		kong.Vars{
-			"log_level":            defaultLogLevel,
-			"api_address":          defaultAPIAddress,
-			"internal_address":     defaultInternalAddress,
-			"session_sliding_ttl":  defaultSessionSlidingTTL.String(),
-			"session_max_ttl":      defaultSessionMaxTTL.String(),
-			"auth_rate_limit":      strconv.Itoa(defaultAuthRateLimit),
-			"awc_base_url":         defaultAWCBaseURL,
-			"awc_timeout":          defaultAWCTimeout.String(),
-			"awc_metar_cache_ttl":  defaultAWCMetarCacheTTL.String(),
-			"awc_taf_cache_ttl":    defaultAWCTafCacheTTL.String(),
-			"awc_refresh_cooldown": defaultAWCRefreshCool.String(),
-			"awc_max_concurrency":  strconv.Itoa(defaultAWCMaxConcurrency),
-			"job_workers":          strconv.Itoa(defaultJobWorkers),
-			"job_poll_interval":    defaultJobPollInterval.String(),
-			"job_lease_ttl":        defaultJobLeaseTTL.String(),
-			"job_renew_interval":   defaultJobRenewInterval.String(),
-			"job_sweep_interval":   defaultJobSweepInterval.String(),
-			"job_max_attempts":     strconv.Itoa(defaultJobMaxAttempts),
-			"job_max_age":          defaultJobMaxAge.String(),
-			"job_retention":        defaultJobRetention.String(),
+			"log_level":               defaultLogLevel,
+			"api_address":             defaultAPIAddress,
+			"internal_address":        defaultInternalAddress,
+			"session_sliding_ttl":     defaultSessionSlidingTTL.String(),
+			"session_max_ttl":         defaultSessionMaxTTL.String(),
+			"auth_rate_limit":         strconv.Itoa(defaultAuthRateLimit),
+			"awc_base_url":            defaultAWCBaseURL,
+			"awc_timeout":             defaultAWCTimeout.String(),
+			"awc_metar_cache_ttl":     defaultAWCMetarCacheTTL.String(),
+			"awc_taf_cache_ttl":       defaultAWCTafCacheTTL.String(),
+			"awc_refresh_cooldown":    defaultAWCRefreshCool.String(),
+			"awc_max_concurrency":     strconv.Itoa(defaultAWCMaxConcurrency),
+			"job_workers":             strconv.Itoa(defaultJobWorkers),
+			"job_poll_interval":       defaultJobPollInterval.String(),
+			"job_lease_ttl":           defaultJobLeaseTTL.String(),
+			"job_renew_interval":      defaultJobRenewInterval.String(),
+			"job_sweep_interval":      defaultJobSweepInterval.String(),
+			"job_max_attempts":        strconv.Itoa(defaultJobMaxAttempts),
+			"job_max_age":             defaultJobMaxAge.String(),
+			"job_retention":           defaultJobRetention.String(),
+			"job_refresh_cooldown":    defaultJobRefreshCooldown.String(),
+			"job_max_queued_per_user": strconv.Itoa(defaultJobMaxQueuedPerUser),
+			"job_max_queued":          strconv.Itoa(defaultJobMaxQueued),
 		},
 	)
 	if err != nil {
@@ -285,6 +296,9 @@ func validateJobConfig(cfg Config) error {
 		{name: "job_max_attempts", value: int64(cfg.JobMaxAttempts)},
 		{name: "job_max_age", value: int64(cfg.JobMaxAge)},
 		{name: "job_retention", value: int64(cfg.JobRetention)},
+		{name: "job_refresh_cooldown", value: int64(cfg.JobRefreshCooldown)},
+		{name: "job_max_queued_per_user", value: int64(cfg.JobMaxQueuedPerUser)},
+		{name: "job_max_queued", value: int64(cfg.JobMaxQueued)},
 	}
 	for _, setting := range positive {
 		if setting.value <= 0 {

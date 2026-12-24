@@ -4,8 +4,10 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
@@ -47,4 +49,29 @@ func SetJobTxLimitForTest(w *JobWorker, limit time.Duration) {
 // fn: Statements of the transaction.
 func JobTxForTest(ctx context.Context, w *JobWorker, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	return w.withTx(ctx, fn)
+}
+
+// ErrInputsChangedForTest is the error of a run whose flight or seed changed.
+var ErrInputsChangedForTest = errInputsChanged
+
+// PrepareRunForTest loads the inputs and weather of a claimed job.
+// ctx: Parent context.
+// w: Job worker under test.
+// job: Claimed job.
+func PrepareRunForTest(ctx context.Context, w *JobWorker, job sqlc.AppBriefingJob) error {
+	_, err := w.prepareRun(ctx, w.service, job)
+	return err
+}
+
+// EnqueueJob queues a job without a cooldown or queue limit.
+// ctx: Request context.
+// userID: Authenticated user UUID.
+// flightID: Target flight UUID.
+// trigger: Snapshot trigger of the job.
+func (w *JobWorker) EnqueueJob(
+	ctx context.Context,
+	userID, flightID uuid.UUID,
+	trigger string,
+) (sqlc.AppBriefingJob, bool, error) {
+	return w.enqueue(ctx, userID, flightID, trigger, nil, nil)
 }

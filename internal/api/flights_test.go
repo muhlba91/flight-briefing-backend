@@ -144,6 +144,16 @@ func TestFlights_UnauthenticatedAndUnavailable(t *testing.T) {
 	_, ok = refResp.(api.RefreshFlight401JSONResponse)
 	assert.True(t, ok)
 
+	statusResp, err := h.GetBriefingStatus(ctx, api.GetBriefingStatusRequestObject{Id: id})
+	require.NoError(t, err)
+	_, ok = statusResp.(api.GetBriefingStatus401JSONResponse)
+	assert.True(t, ok)
+
+	cancelResp, err := h.CancelBriefingJob(ctx, api.CancelBriefingJobRequestObject{Id: id, JobId: id})
+	require.NoError(t, err)
+	_, ok = cancelResp.(api.CancelBriefingJob401JSONResponse)
+	assert.True(t, ok)
+
 	markResp, err := h.MarkFlightBriefed(ctx, api.MarkFlightBriefedRequestObject{Id: id})
 	require.NoError(t, err)
 	_, ok = markResp.(api.MarkFlightBriefed401JSONResponse)
@@ -166,6 +176,18 @@ func TestFlights_UnauthenticatedAndUnavailable(t *testing.T) {
 	require.NoError(t, err)
 	_, ok = badCreate.(api.CreateFlight400JSONResponse)
 	assert.True(t, ok)
+
+	unavailStatus, err := h.GetBriefingStatus(sessCtx, api.GetBriefingStatusRequestObject{Id: id})
+	require.NoError(t, err)
+	status503, ok := unavailStatus.(api.GetBriefingStatusdefaultJSONResponse)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusServiceUnavailable, status503.StatusCode)
+
+	unavailCancel, err := h.CancelBriefingJob(sessCtx, api.CancelBriefingJobRequestObject{Id: id, JobId: id})
+	require.NoError(t, err)
+	cancel503, ok := unavailCancel.(api.CancelBriefingJobdefaultJSONResponse)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusServiceUnavailable, cancel503.StatusCode)
 
 	unavailDef, err := h.GetQuickCheckDefaults(sessCtx, api.GetQuickCheckDefaultsRequestObject{})
 	require.NoError(t, err)
@@ -208,9 +230,8 @@ func TestFlights_EndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	svc := briefing.NewService(appPool, loadedRules, fetcher, nil, "test-1.0", logging.New(io.Discard)).
 		WithClock(func() time.Time { return now })
-	h := api.NewHandler(appPool, logging.New(io.Discard)).
-		WithClock(func() time.Time { return now }).
-		WithBriefingService(svc)
+	h := withJobs(t, api.NewHandler(appPool, logging.New(io.Discard)).
+		WithClock(func() time.Time { return now }), svc)
 
 	// create aircraft type and two registrations (one active, one inactive), then confirm active
 	typeResp, err := h.CreateAircraftType(ctxA, api.CreateAircraftTypeRequestObject{
@@ -306,16 +327,11 @@ func TestFlights_EndToEnd(t *testing.T) {
 	assert.True(t, ok)
 
 	// 3. create quick check with active registration
-	createResp, err := h.CreateFlight(ctxA, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{
-			TargetAerodrome: "LZZ1",
-			EtdUtc:          etd,
-			RegistrationId:  &regActive.Id,
-		},
+	created := createFlight(ctxA, t, h, api.CreateFlightRequest{
+		TargetAerodrome: "LZZ1",
+		EtdUtc:          etd,
+		RegistrationId:  &regActive.Id,
 	})
-	require.NoError(t, err)
-	created, ok := createResp.(api.CreateFlight201JSONResponse)
-	require.True(t, ok)
 	require.NotNil(t, created.LatestSnapshot)
 	assert.Equal(t, api.Green, created.LatestSnapshot.AutoDirection.Rating)
 
@@ -364,6 +380,23 @@ func TestFlights_EndToEnd(t *testing.T) {
 	require.NotNil(t, marked.BriefedSnapshotId)
 	assert.Equal(t, created.LatestSnapshot.Id, *marked.BriefedSnapshotId)
 
+	otherFlight := createFlight(ctxA, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
+	foreignFlight := createFlight(ctxB, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
+	for name, snapshotID := range map[string]uuid.UUID{
+		"another flight": otherFlight.LatestSnapshot.Id,
+		"another user":   foreignFlight.LatestSnapshot.Id,
+		"unknown":        uuid.Must(uuid.NewV7()),
+	} {
+		wrongMark, markErr := h.MarkFlightBriefed(ctxA, api.MarkFlightBriefedRequestObject{
+			Id: created.Id, Body: &api.MarkFlightBriefedJSONRequestBody{SnapshotId: &snapshotID},
+		})
+		require.NoError(t, markErr)
+		assert.IsType(t, api.MarkFlightBriefed404JSONResponse{}, wrongMark, name)
+	}
+	deleted, err := h.DeleteFlight(ctxA, api.DeleteFlightRequestObject{Id: otherFlight.Id})
+	require.NoError(t, err)
+	require.IsType(t, api.DeleteFlight204Response{}, deleted)
+
 	fetcher.mu.Lock()
 	fetcher.reports["metar:LZZ1"] = weather.FetchResult{
 		StationICAO: "LZZ1",
@@ -374,10 +407,7 @@ func TestFlights_EndToEnd(t *testing.T) {
 	}
 	fetcher.mu.Unlock()
 
-	refResp, err := h.RefreshFlight(ctxA, api.RefreshFlightRequestObject{Id: created.Id})
-	require.NoError(t, err)
-	refreshed, ok := refResp.(api.RefreshFlight200JSONResponse)
-	require.True(t, ok)
+	refreshed := refreshFlight(ctxA, t, h, created.Id)
 	require.NotNil(t, refreshed.LatestSnapshot)
 	assert.NotEqual(t, created.LatestSnapshot.Id, refreshed.LatestSnapshot.Id)
 	assert.Equal(t, api.Amber, refreshed.LatestSnapshot.AutoDirection.Rating)
@@ -394,16 +424,11 @@ func TestFlights_EndToEnd(t *testing.T) {
 	assert.Equal(t, expectedGreenStale, listOK2.Items[0].EarliestGreenStaleAt.UTC())
 
 	// 6. soft-delete a flight-referenced registration and verify POST /api/flights returns 404
-	flight2Resp, err := h.CreateFlight(ctxA, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{
-			TargetAerodrome: "LZZ1",
-			EtdUtc:          etd,
-			RegistrationId:  &regActive.Id,
-		},
+	flight2 := createFlight(ctxA, t, h, api.CreateFlightRequest{
+		TargetAerodrome: "LZZ1",
+		EtdUtc:          etd,
+		RegistrationId:  &regActive.Id,
 	})
-	require.NoError(t, err)
-	flight2, ok := flight2Resp.(api.CreateFlight201JSONResponse)
-	require.True(t, ok)
 
 	delRegResp, err := h.DeleteRegistration(ctxA, api.DeleteRegistrationRequestObject{Id: regActive.Id})
 	require.NoError(t, err)
@@ -464,6 +489,17 @@ func assertCrossUserFlightIsolation(
 	_, ok = foreignDel.(api.DeleteFlight404JSONResponse)
 	assert.True(t, ok)
 
+	foreignStatus, err := h.GetBriefingStatus(foreignCtx, api.GetBriefingStatusRequestObject{Id: flightID})
+	require.NoError(t, err)
+	_, ok = foreignStatus.(api.GetBriefingStatus404JSONResponse)
+	assert.True(t, ok)
+
+	foreignCancel, err := h.CancelBriefingJob(foreignCtx,
+		api.CancelBriefingJobRequestObject{Id: flightID, JobId: uuid.Must(uuid.NewV7())})
+	require.NoError(t, err)
+	_, ok = foreignCancel.(api.CancelBriefingJob404JSONResponse)
+	assert.True(t, ok)
+
 	foreignRefresh, err := h.RefreshFlight(foreignCtx, api.RefreshFlightRequestObject{Id: flightID})
 	require.NoError(t, err)
 	_, ok = foreignRefresh.(api.RefreshFlight404JSONResponse)
@@ -520,9 +556,8 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 	clockNow := now
 	svc := briefing.NewService(appPool, loadedRules, fetcher, nil, "test-1.0", logging.New(io.Discard)).
 		WithClock(func() time.Time { return clockNow })
-	h := api.NewHandler(appPool, logging.New(io.Discard)).
-		WithClock(func() time.Time { return clockNow }).
-		WithBriefingService(svc)
+	h := withJobs(t, api.NewHandler(appPool, logging.New(io.Discard)).
+		WithClock(func() time.Time { return clockNow }), svc)
 
 	// 1. past departure window create returns 422 on etd_utc
 	pastETD := now.Add(-2 * time.Hour)
@@ -566,7 +601,7 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 	require.NotNil(t, nul422.Messages[0].Field)
 	assert.Equal(t, "title", *nul422.Messages[0].Field)
 
-	// 4. concurrent uncited seed hash mutation before snapshot persistence returns 409 Conflict
+	// 4. concurrent uncited seed hash mutation before snapshot persistence writes no snapshot
 	fixtureBytes, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "seed-fixture.yaml"))
 	require.NoError(t, err)
 	mutatedSeed := strings.Replace(string(fixtureBytes), "name: Alpha Airfield", "name: Alpha Modified", 1)
@@ -576,30 +611,23 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 		_, seedErr := db.LoadSeedBytes(ctx, ownerPool, []byte(mutatedSeed), db.SeedOptions{})
 		require.NoError(t, seedErr)
 	})
-	seedConflictResp, err := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd},
-	})
-	require.NoError(t, err)
-	_, ok = seedConflictResp.(api.CreateFlight409JSONResponse)
-	assert.True(t, ok)
+	conflicted := queueCreate(sessCtx, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
+	assertRejectedRun(sessCtx, t, h, conflicted.Id, nil)
 
 	listAfterConflict, err := h.ListFlights(sessCtx, api.ListFlightsRequestObject{})
 	require.NoError(t, err)
 	listConflictOK, ok := listAfterConflict.(api.ListFlights200JSONResponse)
 	require.True(t, ok)
-	assert.Empty(t, listConflictOK.Items)
+	require.Len(t, listConflictOK.Items, 1)
+	assert.Nil(t, listConflictOK.Items[0].LatestSnapshotId)
+	assert.Nil(t, listConflictOK.Items[0].Overall)
 
 	// 5. create flight cleanly now that the seed edition is stable
-	createResp, err := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd},
-	})
-	require.NoError(t, err)
-	created, ok := createResp.(api.CreateFlight201JSONResponse)
-	require.True(t, ok)
+	created := createFlight(sessCtx, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
 	require.NotNil(t, created.LatestSnapshot)
 	snap1ID := created.LatestSnapshot.Id
 
-	// 6. concurrent shortened valid_to on cited edition returns 409 Conflict on create and refresh
+	// 6. concurrent shortened valid_to on cited edition writes no snapshot on create and refresh
 	shortenedSeed := strings.Replace(mutatedSeed, `edition_valid_to: "2027-01-20"`, `edition_valid_to: "2027-01-10"`, 1)
 	require.NotEqual(t, mutatedSeed, shortenedSeed)
 
@@ -607,12 +635,8 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 		_, seedErr := db.LoadSeedBytes(ctx, ownerPool, []byte(shortenedSeed), db.SeedOptions{})
 		require.NoError(t, seedErr)
 	})
-	shortCreateResp, err := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd},
-	})
-	require.NoError(t, err)
-	_, ok = shortCreateResp.(api.CreateFlight409JSONResponse)
-	assert.True(t, ok)
+	shortCreate := queueCreate(sessCtx, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
+	assertRejectedRun(sessCtx, t, h, shortCreate.Id, nil)
 
 	shortenedAgain := strings.Replace(
 		shortenedSeed,
@@ -624,35 +648,27 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 		_, seedErr := db.LoadSeedBytes(ctx, ownerPool, []byte(shortenedAgain), db.SeedOptions{})
 		require.NoError(t, seedErr)
 	})
-	shortRefreshResp, err := h.RefreshFlight(sessCtx, api.RefreshFlightRequestObject{Id: created.Id})
-	require.NoError(t, err)
-	_, ok = shortRefreshResp.(api.RefreshFlight409JSONResponse)
-	assert.True(t, ok)
+	queueRefresh(sessCtx, t, h, created.Id)
+	assertRejectedRun(sessCtx, t, h, created.Id, &snap1ID)
 
-	// 7. concurrent new seed edition returns 409 Conflict on create and refresh
+	// 7. concurrent new seed edition writes no snapshot on create and refresh
 	newEdSeed := strings.Replace(shortenedAgain, `airac_edition: "261225-dev"`, `airac_edition: "261225-dev-r2"`, 1)
 	fetcher.setOnFetch(func() {
 		_, seedErr := db.LoadSeedBytes(ctx, ownerPool, []byte(newEdSeed), db.SeedOptions{})
 		require.NoError(t, seedErr)
 	})
-	newEdCreateResp, err := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd},
-	})
-	require.NoError(t, err)
-	_, ok = newEdCreateResp.(api.CreateFlight409JSONResponse)
-	assert.True(t, ok)
+	newEdCreate := queueCreate(sessCtx, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
+	assertRejectedRun(sessCtx, t, h, newEdCreate.Id, nil)
 
 	newEdSeed3 := strings.Replace(newEdSeed, `airac_edition: "261225-dev-r2"`, `airac_edition: "261225-dev-r3"`, 1)
 	fetcher.setOnFetch(func() {
 		_, seedErr := db.LoadSeedBytes(ctx, ownerPool, []byte(newEdSeed3), db.SeedOptions{})
 		require.NoError(t, seedErr)
 	})
-	newEdRefreshResp, err := h.RefreshFlight(sessCtx, api.RefreshFlightRequestObject{Id: created.Id})
-	require.NoError(t, err)
-	_, ok = newEdRefreshResp.(api.RefreshFlight409JSONResponse)
-	assert.True(t, ok)
+	queueRefresh(sessCtx, t, h, created.Id)
+	assertRejectedRun(sessCtx, t, h, created.Id, &snap1ID)
 
-	// 8. concurrent flight parameter drift during POST /refresh returns 409 Conflict
+	// 8. concurrent flight parameter drift during a refresh run writes no snapshot
 	etdConcurrentRefresh := etd.Add(90 * time.Minute)
 	fetcher.setOnFetch(func() {
 		_, updErr := appPool.Exec(
@@ -663,10 +679,8 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 		)
 		require.NoError(t, updErr)
 	})
-	refreshConflictResp, err := h.RefreshFlight(sessCtx, api.RefreshFlightRequestObject{Id: created.Id})
-	require.NoError(t, err)
-	_, ok = refreshConflictResp.(api.RefreshFlight409JSONResponse)
-	assert.True(t, ok)
+	queueRefresh(sessCtx, t, h, created.Id)
+	assertRejectedRun(sessCtx, t, h, created.Id, &snap1ID)
 
 	afterRefreshGet, err := h.GetFlight(sessCtx, api.GetFlightRequestObject{Id: created.Id})
 	require.NoError(t, err)
@@ -678,10 +692,7 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 
 	// 9. past departure window refresh succeeds and caps green findings at purple incomplete
 	clockNow = etdConcurrentRefresh.Add(2 * time.Hour)
-	pastRefreshResp, err := h.RefreshFlight(sessCtx, api.RefreshFlightRequestObject{Id: created.Id})
-	require.NoError(t, err)
-	pastRefreshed, ok := pastRefreshResp.(api.RefreshFlight200JSONResponse)
-	require.True(t, ok)
+	pastRefreshed := refreshFlight(sessCtx, t, h, created.Id)
 	require.NotNil(t, pastRefreshed.LatestSnapshot)
 	assert.Equal(t, api.Purple, pastRefreshed.LatestSnapshot.AutoDirection.Rating)
 	require.NotNil(t, pastRefreshed.LatestSnapshot.AutoDirection.SubType)
@@ -707,12 +718,7 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	pinResp, err := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd},
-	})
-	require.NoError(t, err)
-	pinCreated, ok := pinResp.(api.CreateFlight201JSONResponse)
-	require.True(t, ok)
+	pinCreated := createFlight(sessCtx, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
 	require.NotNil(t, pinCreated.LatestSnapshot)
 	assert.NotEmpty(t, pinCreated.LatestSnapshot.Inputs)
 	foundMissingPin := false
@@ -753,9 +759,8 @@ func TestFlights_DegradedSeedStatesAllowCreateAndRefresh(t *testing.T) {
 	require.NoError(t, err)
 	svc := briefing.NewService(appPool, loadedRules, fetcher, nil, "test-1.0", logging.New(io.Discard)).
 		WithClock(func() time.Time { return now })
-	h := api.NewHandler(appPool, logging.New(io.Discard)).
-		WithClock(func() time.Time { return now }).
-		WithBriefingService(svc)
+	h := withJobs(t, api.NewHandler(appPool, logging.New(io.Discard)).
+		WithClock(func() time.Time { return now }), svc)
 
 	// create and confirm aircraft so crosswind would otherwise rate green
 	typeResp, err := h.CreateAircraftType(sessCtx, api.CreateAircraftTypeRequestObject{
@@ -843,45 +848,34 @@ func TestFlights_DegradedSeedStatesAllowCreateAndRefresh(t *testing.T) {
 			)
 			require.NoError(t, updErr)
 
-			createResp, createErr := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-				Body: &api.CreateFlightRequest{
-					TargetAerodrome: "LZZ1",
-					EtdUtc:          etd,
-					RegistrationId:  &regCreated.Id,
-				},
+			created := createFlight(sessCtx, t, h, api.CreateFlightRequest{
+				TargetAerodrome: "LZZ1",
+				EtdUtc:          etd,
+				RegistrationId:  &regCreated.Id,
 			})
-			require.NoError(t, createErr)
-			created, isCreated := createResp.(api.CreateFlight201JSONResponse)
-			require.True(t, isCreated, "expected 201 for state %s, got %T", tc.name, createResp)
 			assertDegradedSnapshot(t, created.LatestSnapshot, tc.wantSubstr)
 
-			refResp, refErr := h.RefreshFlight(sessCtx, api.RefreshFlightRequestObject{Id: created.Id})
-			require.NoError(t, refErr)
-			refreshed, isRefreshed := refResp.(api.RefreshFlight200JSONResponse)
-			require.True(t, isRefreshed, "expected 200 refresh for state %s, got %T", tc.name, refResp)
+			refreshed := refreshFlight(sessCtx, t, h, created.Id)
 			assertDegradedSnapshot(t, refreshed.LatestSnapshot, tc.wantSubstr)
 		})
 	}
 
-	// restore enabled=true, status=ok and verify genuine concurrent mutations still return 409
+	// restore enabled=true, status=ok and verify genuine concurrent mutations still write no snapshot
 	_, err = ownerPool.Exec(
 		ctx,
 		`UPDATE reference.source_manifest SET enabled = true, status = 'ok' WHERE source = 'seed'`,
 	)
 	require.NoError(t, err)
 
-	baseCreateResp, err := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{
-			TargetAerodrome: "LZZ1",
-			EtdUtc:          etd,
-			RegistrationId:  &regCreated.Id,
-		},
+	baseFlight := createFlight(sessCtx, t, h, api.CreateFlightRequest{
+		TargetAerodrome: "LZZ1",
+		EtdUtc:          etd,
+		RegistrationId:  &regCreated.Id,
 	})
-	require.NoError(t, err)
-	baseFlight, ok := baseCreateResp.(api.CreateFlight201JSONResponse)
-	require.True(t, ok)
+	require.NotNil(t, baseFlight.LatestSnapshot)
+	baseSnapshotID := baseFlight.LatestSnapshot.Id
 
-	// concurrent enabled flip mid-request returns 409 on create
+	// concurrent enabled flip mid-run writes no snapshot on create
 	fetcher.setOnFetch(func() {
 		_, updErr := ownerPool.Exec(
 			ctx,
@@ -889,18 +883,14 @@ func TestFlights_DegradedSeedStatesAllowCreateAndRefresh(t *testing.T) {
 		)
 		require.NoError(t, updErr)
 	})
-	flipCreateResp, err := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{
-			TargetAerodrome: "LZZ1",
-			EtdUtc:          etd,
-			RegistrationId:  &regCreated.Id,
-		},
+	flipCreate := queueCreate(sessCtx, t, h, api.CreateFlightRequest{
+		TargetAerodrome: "LZZ1",
+		EtdUtc:          etd,
+		RegistrationId:  &regCreated.Id,
 	})
-	require.NoError(t, err)
-	_, ok = flipCreateResp.(api.CreateFlight409JSONResponse)
-	assert.True(t, ok)
+	assertRejectedRun(sessCtx, t, h, flipCreate.Id, nil)
 
-	// restore enabled=true, then flip status mid-refresh -> 409
+	// restore enabled=true, then flip status mid-refresh: no snapshot
 	_, err = ownerPool.Exec(
 		ctx,
 		`UPDATE reference.source_manifest SET enabled = true, status = 'ok' WHERE source = 'seed'`,
@@ -914,12 +904,10 @@ func TestFlights_DegradedSeedStatesAllowCreateAndRefresh(t *testing.T) {
 		)
 		require.NoError(t, updErr)
 	})
-	flipRefreshResp, err := h.RefreshFlight(sessCtx, api.RefreshFlightRequestObject{Id: baseFlight.Id})
-	require.NoError(t, err)
-	_, ok = flipRefreshResp.(api.RefreshFlight409JSONResponse)
-	assert.True(t, ok)
+	queueRefresh(sessCtx, t, h, baseFlight.Id)
+	assertRejectedRun(sessCtx, t, h, baseFlight.Id, &baseSnapshotID)
 
-	// restore ok, then mutate seed valid_to mid-refresh -> 409
+	// restore ok, then mutate seed valid_to mid-refresh: no snapshot
 	_, err = ownerPool.Exec(
 		ctx,
 		`UPDATE reference.source_manifest SET enabled = true, status = 'ok' WHERE source = 'seed'`,
@@ -940,10 +928,8 @@ func TestFlights_DegradedSeedStatesAllowCreateAndRefresh(t *testing.T) {
 		_, seedErr := db.LoadSeedBytes(ctx, ownerPool, []byte(shortenedSeed), db.SeedOptions{})
 		require.NoError(t, seedErr)
 	})
-	validToRefreshResp, err := h.RefreshFlight(sessCtx, api.RefreshFlightRequestObject{Id: baseFlight.Id})
-	require.NoError(t, err)
-	_, ok = validToRefreshResp.(api.RefreshFlight409JSONResponse)
-	assert.True(t, ok)
+	queueRefresh(sessCtx, t, h, baseFlight.Id)
+	assertRejectedRun(sessCtx, t, h, baseFlight.Id, &baseSnapshotID)
 }
 
 type slowTimeoutWeatherFetcher struct {
@@ -1007,24 +993,20 @@ func TestFlights_FetchDeadlinePersistsWithout500(t *testing.T) {
 	svc := briefing.NewService(appPool, loadedRules, slowFetcher, nil, "test-1.0", logging.New(io.Discard)).
 		WithClock(func() time.Time { return now }).
 		WithFetchDeadline(50 * time.Millisecond)
-	h := api.NewHandler(appPool, logging.New(io.Discard)).
-		WithClock(func() time.Time { return now }).
-		WithBriefingService(svc)
+	h := withJobs(t, api.NewHandler(appPool, logging.New(io.Discard)).
+		WithClock(func() time.Time { return now }), svc)
 
 	start := time.Now()
-	createResp, err := h.CreateFlight(sessCtx, api.CreateFlightRequestObject{
-		Body: &api.CreateFlightRequest{
-			TargetAerodrome: "LZZ1",
-			EtdUtc:          etd,
-		},
-	})
-	elapsed := time.Since(start)
-	require.NoError(t, err)
-	assert.Less(t, elapsed, 180*time.Millisecond)
+	queued := queueCreate(sessCtx, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
+	assert.Less(t, time.Since(start), 180*time.Millisecond)
 	require.NoError(t, sessCtx.Err())
 
-	created, ok := createResp.(api.CreateFlight201JSONResponse)
-	require.True(t, ok, "expected 201 response instead of 500 when weather fetch hits deadline")
+	job := awaitRun(sessCtx, t, h, queued.Id)
+	require.Equal(t, api.BriefingJobStateSucceeded, job.State, "the run writes a snapshot at the fetch deadline")
+	require.NotNil(t, job.StartedAt)
+	require.NotNil(t, job.FinishedAt)
+	assert.Less(t, job.FinishedAt.Sub(*job.StartedAt), slowFetcher.blockDuration)
+	created := getFlight(sessCtx, t, h, queued.Id)
 	require.NotNil(t, created.LatestSnapshot)
 	assert.NotEqual(t, api.Green, created.LatestSnapshot.AutoDirection.Rating)
 	assert.Contains(
@@ -1042,11 +1024,8 @@ func TestFlights_FetchDeadlinePersistsWithout500(t *testing.T) {
 	}
 	assert.True(t, foundCouldNotCheck, "expected not_checked entry stating source could not be checked")
 
-	// refresh also completes persistence after fetch deadline without returning 500
-	refreshResp, err := h.RefreshFlight(sessCtx, api.RefreshFlightRequestObject{Id: created.Id})
-	require.NoError(t, err)
-	refreshed, ok := refreshResp.(api.RefreshFlight200JSONResponse)
-	require.True(t, ok, "expected 200 response on refresh when weather fetch hits deadline")
+	// refresh also completes persistence after the fetch deadline
+	refreshed := refreshFlight(sessCtx, t, h, created.Id)
 	require.NotNil(t, refreshed.LatestSnapshot)
 	assert.NotEqual(t, api.Green, refreshed.LatestSnapshot.AutoDirection.Rating)
 }

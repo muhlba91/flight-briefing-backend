@@ -2,6 +2,7 @@ package briefing
 
 import (
 	"errors"
+	"time"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
 )
@@ -11,8 +12,14 @@ var (
 	ErrAerodromeNotFound = errors.New("aerodrome not found in active reference seed")
 	// ErrFlightNotFound indicates the requested flight does not exist for the authenticated user.
 	ErrFlightNotFound = errors.New("flight not found")
-	// ErrJobNotFound indicates no queued or running briefing job matches the job, flight and user.
-	ErrJobNotFound = errors.New("active briefing job not found")
+	// ErrJobNotFound indicates no briefing job, or for a cancel no active one, matches the job, flight and user.
+	ErrJobNotFound = errors.New("briefing job not found")
+	// ErrRefreshCooldown indicates the last briefing job of the flight succeeded too recently.
+	ErrRefreshCooldown = errors.New("briefing refresh cooldown is running")
+	// ErrQueueFull indicates a limit of queued briefing jobs is reached.
+	ErrQueueFull = errors.New("briefing job queue is full")
+	// ErrNoSnapshot indicates the flight has no briefing snapshot yet.
+	ErrNoSnapshot = errors.New("flight has no briefing snapshot")
 	// ErrSnapshotNotFound indicates the requested briefing snapshot does not exist for the flight and user.
 	ErrSnapshotNotFound = errors.New("briefing snapshot not found")
 	// ErrRegistrationNotFound indicates the referenced aircraft registration does not exist or was deleted.
@@ -30,6 +37,20 @@ var (
 	errInputsChanged = errors.New("briefing inputs changed during the run")
 	errRunPanicked   = errors.New("briefing job run panicked")
 )
+
+// RetryLaterError wraps ErrRefreshCooldown or ErrQueueFull with the wait before a retry can succeed.
+type RetryLaterError struct {
+	// Err is the reason of the rejection.
+	Err error
+	// After is the wait before a retry.
+	After time.Duration
+}
+
+// Error returns the reason of the rejection.
+func (e *RetryLaterError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the reason of the rejection.
+func (e *RetryLaterError) Unwrap() error { return e.Err }
 
 // ValidationError carries structured validation messages returned on HTTP 422 responses.
 type ValidationError struct {

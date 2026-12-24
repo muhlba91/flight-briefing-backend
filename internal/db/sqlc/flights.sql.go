@@ -85,6 +85,91 @@ func (q *Queries) DeleteFlightByID(ctx context.Context, arg DeleteFlightByIDPara
 	return result.RowsAffected(), nil
 }
 
+const getBriefingStatus = `-- name: GetBriefingStatus :one
+SELECT
+    f.id AS flight_id,
+    COALESCE(seq.seq, 0)::bigint AS sequence,
+    latest.id AS latest_snapshot_id,
+    job.id AS job_id,
+    job.trigger AS job_trigger,
+    job.state AS job_state,
+    job.error_code AS job_error_code,
+    job.progress AS job_progress,
+    job.enqueued_at AS job_enqueued_at,
+    job.started_at AS job_started_at,
+    job.finished_at AS job_finished_at,
+    job.expires_at AS job_expires_at,
+    COALESCE((
+        SELECT j.state IN ('failed', 'expired')
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+          AND j.state IN ('succeeded', 'failed', 'expired')
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    ), false)::boolean AS last_run_failed
+FROM app.flight f
+LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
+LEFT JOIN app.briefing_snapshot latest
+    ON latest.flight_id = f.id
+   AND latest.version_no = (
+       SELECT MAX(bs.version_no)
+       FROM app.briefing_snapshot bs
+       WHERE bs.flight_id = f.id
+   )
+LEFT JOIN app.briefing_job job
+    ON job.id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
+WHERE f.id = $1 AND f.user_id = $2
+`
+
+type GetBriefingStatusParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type GetBriefingStatusRow struct {
+	FlightID         uuid.UUID  `json:"flight_id"`
+	Sequence         int64      `json:"sequence"`
+	LatestSnapshotID *uuid.UUID `json:"latest_snapshot_id"`
+	JobID            *uuid.UUID `json:"job_id"`
+	JobTrigger       *string    `json:"job_trigger"`
+	JobState         *string    `json:"job_state"`
+	JobErrorCode     *string    `json:"job_error_code"`
+	JobProgress      []byte     `json:"job_progress"`
+	JobEnqueuedAt    *time.Time `json:"job_enqueued_at"`
+	JobStartedAt     *time.Time `json:"job_started_at"`
+	JobFinishedAt    *time.Time `json:"job_finished_at"`
+	JobExpiresAt     *time.Time `json:"job_expires_at"`
+	LastRunFailed    bool       `json:"last_run_failed"`
+}
+
+// one statement, so that the sequence always matches the content
+func (q *Queries) GetBriefingStatus(ctx context.Context, arg GetBriefingStatusParams) (GetBriefingStatusRow, error) {
+	row := q.db.QueryRow(ctx, getBriefingStatus, arg.ID, arg.UserID)
+	var i GetBriefingStatusRow
+	err := row.Scan(
+		&i.FlightID,
+		&i.Sequence,
+		&i.LatestSnapshotID,
+		&i.JobID,
+		&i.JobTrigger,
+		&i.JobState,
+		&i.JobErrorCode,
+		&i.JobProgress,
+		&i.JobEnqueuedAt,
+		&i.JobStartedAt,
+		&i.JobFinishedAt,
+		&i.JobExpiresAt,
+		&i.LastRunFailed,
+	)
+	return i, err
+}
+
 const getFlightByID = `-- name: GetFlightByID :one
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
@@ -187,6 +272,24 @@ SELECT
     latest.auto_direction AS latest_snapshot_auto_direction,
     latest.oldest_input_at AS latest_snapshot_oldest_input_at,
     earliest_green.stale_at AS earliest_green_stale_at,
+    COALESCE(seq.seq, 0)::bigint AS sequence,
+    job.id AS job_id,
+    job.trigger AS job_trigger,
+    job.state AS job_state,
+    job.error_code AS job_error_code,
+    job.progress AS job_progress,
+    job.enqueued_at AS job_enqueued_at,
+    job.started_at AS job_started_at,
+    job.finished_at AS job_finished_at,
+    job.expires_at AS job_expires_at,
+    COALESCE((
+        SELECT j.state IN ('failed', 'expired')
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+          AND j.state IN ('succeeded', 'failed', 'expired')
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    ), false)::boolean AS last_run_failed,
     COALESCE((
         SELECT bool_or(fn.exceeds_red)
         FROM app.finding fn
@@ -210,6 +313,15 @@ LEFT JOIN LATERAL (
     ORDER BY fn.stale_at ASC
     LIMIT 1
 ) earliest_green ON true
+LEFT JOIN app.briefing_job job
+    ON job.id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
+LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
 WHERE f.user_id = $1
 ORDER BY f.etd_utc DESC, f.created_at DESC, f.id DESC
 LIMIT $2
@@ -244,6 +356,17 @@ type ListFlightsByUserRow struct {
 	LatestSnapshotAutoDirection []byte     `json:"latest_snapshot_auto_direction"`
 	LatestSnapshotOldestInputAt *time.Time `json:"latest_snapshot_oldest_input_at"`
 	EarliestGreenStaleAt        *time.Time `json:"earliest_green_stale_at"`
+	Sequence                    int64      `json:"sequence"`
+	JobID                       *uuid.UUID `json:"job_id"`
+	JobTrigger                  *string    `json:"job_trigger"`
+	JobState                    *string    `json:"job_state"`
+	JobErrorCode                *string    `json:"job_error_code"`
+	JobProgress                 []byte     `json:"job_progress"`
+	JobEnqueuedAt               *time.Time `json:"job_enqueued_at"`
+	JobStartedAt                *time.Time `json:"job_started_at"`
+	JobFinishedAt               *time.Time `json:"job_finished_at"`
+	JobExpiresAt                *time.Time `json:"job_expires_at"`
+	LastRunFailed               bool       `json:"last_run_failed"`
 	HasExceedsRed               bool       `json:"has_exceeds_red"`
 }
 
@@ -280,6 +403,17 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.LatestSnapshotAutoDirection,
 			&i.LatestSnapshotOldestInputAt,
 			&i.EarliestGreenStaleAt,
+			&i.Sequence,
+			&i.JobID,
+			&i.JobTrigger,
+			&i.JobState,
+			&i.JobErrorCode,
+			&i.JobProgress,
+			&i.JobEnqueuedAt,
+			&i.JobStartedAt,
+			&i.JobFinishedAt,
+			&i.JobExpiresAt,
+			&i.LastRunFailed,
 			&i.HasExceedsRed,
 		); err != nil {
 			return nil, err

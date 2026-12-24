@@ -73,6 +73,29 @@ const (
 	// JobErrorWorkerShutdown marks an attempt released by a stopping worker.
 	JobErrorWorkerShutdown = "worker_shutdown"
 
+	// JobStageQueued is the stage of a job no worker runs.
+	JobStageQueued = "queued"
+	// JobStagePreparing is the stage of a run which loads its inputs and selects the stations.
+	JobStagePreparing = "preparing"
+	// JobStageFetching is the stage of a run which fetches the weather of its stations.
+	JobStageFetching = "fetching"
+	// JobStageEvaluating is the stage of a run which evaluates and writes the snapshot.
+	JobStageEvaluating = "evaluating"
+
+	// StationStatusPending marks a station whose reports are not fetched yet.
+	StationStatusPending = "pending"
+	// StationStatusDone marks a station whose issued reports were all fetched and read.
+	StationStatusDone = "done"
+	// StationStatusPartial marks a station with only one of its two reports.
+	StationStatusPartial = "partial"
+	// StationStatusNoReport marks a station for which the source answered, but has no report at the moment.
+	StationStatusNoReport = "no_report"
+	// StationStatusFailed marks a station without any report because a fetch failed or a report was unreadable.
+	StationStatusFailed = "failed"
+
+	// QueueRetryAfter is the wait a client is asked for when a queue of briefing jobs is full.
+	QueueRetryAfter = 10 * time.Second
+
 	// JobFinalizeTimeout bounds every transaction and maintenance statement of the worker. The final transaction
 	// is the longest step without lease renewal.
 	JobFinalizeTimeout = 10 * time.Second

@@ -58,29 +58,31 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `JOB_SWEEP_INTERVAL` | `serve` | no | `15s` | Time between sweeps of stale and old jobs and queue measurements, the first at start; must be shorter than `JOB_LEASE_TTL` |
 | `JOB_MAX_ATTEMPTS` | `serve` | no | `3` | Attempts after which a job fails |
 | `JOB_MAX_AGE` | `serve` | no | `6m` | Time from enqueue after which a job expires; must exceed `JOB_MAX_ATTEMPTS` * `40s` (fetch deadline) |
-| `JOB_RETENTION` | `serve` | no | `168h` | Time a finished job is kept |
+| `JOB_RETENTION` | `serve` | no | `168h` | Time a finished job is kept; the last failed or expired job of a flight stays until a later run succeeds, fails or expires |
+| `JOB_REFRESH_COOLDOWN` | `serve` | no | `15s` | Time after a successful job of a flight before it can be refreshed again |
+| `JOB_MAX_QUEUED_PER_USER` | `serve` | no | `5` | Queued jobs one user may have |
+| `JOB_MAX_QUEUED` | `serve` | no | `50` | Queued jobs of all users |
 
 Every `JOB_*` value must be positive.
 
 ## Timeouts and Graceful Shutdown
 
-Timeout budgets layer from outbound upstream calls up to the edge gateway so no outer layer cuts an active briefing short:
+Weather is fetched by briefing jobs, not inside HTTP requests. The budgets are:
 
 | Layer | Budget | Notes |
 | --- | --- | --- |
-| Outbound weather fetch deadline | 40 s | Caps total upstream METAR/TAF wait per flight create or refresh |
-| HTTP server write timeout | 60 s | Exceeds the 40 s fetch deadline with headroom for evaluation and persistence |
+| Outbound weather fetch deadline | 40 s | Caps the upstream METAR/TAF wait per station and job attempt; stations are fetched at the same time |
+| HTTP server write timeout | 60 s | Startup requires it to exceed the 40 s fetch deadline by more than 10 s |
 | Briefing job release | 10 s | On `SIGINT` or `SIGTERM` the worker stops claiming and releases its jobs before HTTP drains |
 | Graceful shutdown timeout | 65 s | Exceeds the 60 s write timeout so in-flight requests drain cleanly after the release |
 | Pod `terminationGracePeriodSeconds` | >= 80 s | Must exceed the 10 s release plus the 65 s drain before Kubernetes sends `SIGKILL` |
-| Frontend create/refresh timeout | 65 s | Matches server response completion without aborting valid slow briefings |
-| Gateway/proxy read and write timeout | >= 65 s | Minimum upstream proxy timeout so the gateway does not cut a 60 s backend response early |
+| Gateway/proxy read and write timeout | >= 65 s | Minimum upstream proxy timeout which covers the 60 s server write timeout |
 
 A job which is not released, for example after `SIGKILL`, is taken over by a sweeper once its lease expires.
 
 ## Briefing Job Metrics and Alerts
 
-The API does not queue briefing jobs yet, so the queue values stay at zero. Metrics with labels have no series before their first use.
+Metrics with labels have no series before their first use.
 
 | Metric | Meaning |
 | --- | --- |

@@ -26,12 +26,11 @@ flowchart LR
     pilot -->|logs in| idp
     api -->|lazy OIDC discovery and token exchange| idp
     api -->|pgxpool and sqlc| db
-    api -->|single-station METAR and TAF| sources
     jobs --> db
-    jobs --> sources
+    jobs -->|single-station METAR and TAF| sources
 ```
 
-In local development the frontend's dev and preview servers forward `/api` to the backend. The API is still synchronous: creating and refreshing a flight fetch weather inside the request, and nothing queues briefing jobs yet. [`adr/0009-asynchronous-briefing-execution.md`](adr/0009-asynchronous-briefing-execution.md) and [`adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`](adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md) move both to the [job model](#briefing-jobs).
+In local development the frontend's dev and preview servers forward `/api` to the backend. Creating and refreshing a flight queue a [briefing job](#briefing-jobs) and answer before any weather is fetched, as [`adr/0009-asynchronous-briefing-execution.md`](adr/0009-asynchronous-briefing-execution.md), [`adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`](adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md) and [`adr/0011-refresh-only-deduplication-and-server-side-refresh-failure.md`](adr/0011-refresh-only-deduplication-and-server-side-refresh-failure.md) decide.
 
 ## Ports
 
@@ -134,7 +133,7 @@ erDiagram
 
 ## Briefing Jobs
 
-`serve` runs a worker for briefing jobs. Each job is one row in `app.briefing_job`, which it keeps across attempts.
+`serve` runs a worker for briefing jobs, the only way a briefing is evaluated. Each job is one row in `app.briefing_job`, which it keeps across attempts.
 
 ```mermaid
 stateDiagram-v2
@@ -149,16 +148,20 @@ stateDiagram-v2
     running --> expired: expires_at passed
 ```
 
-- A flight has at most one `queued` or `running` job. Queuing again returns that job, unless it is overdue: then it is expired and a new job is queued.
-- A worker claims only jobs of flights with neither a route nor an alternate, because it cannot evaluate those. This also holds for an older instance still running during an upgrade.
+- `POST /api/flights` validates the inputs without fetching weather, then writes the flight and its job in one transaction. It and `POST /api/flights/{id}/refresh` answer 202 with the flight and its job.
+- A refresh without an active job answers 429 during the `JOB_REFRESH_COOLDOWN` after a successful job of the flight, and 503 when `JOB_MAX_QUEUED_PER_USER` or `JOB_MAX_QUEUED` queued jobs are reached, both with `Retry-After`. A full queue also rejects a create, which then writes nothing. Simultaneous requests can pass a limit by one each.
+- Clients poll `GET /api/flights/{id}/briefing-status`, whose `ETag` is the flight's briefing sequence, and cancel with `POST /api/flights/{id}/briefing-jobs/{job_id}/cancel`, which leaves an ended job unchanged and expires an overdue one, so that a cancel cannot hide a failed refresh. Jobs, status and progress carry no rating and no weather text. `refresh_failed` stays true after a failed or expired refresh until a run succeeds, so that a client which reloads does not show `green` again. List, detail and status carry the sequence as `briefing_sequence`, by which a client drops an answer that arrives late.
+- A flight has at most one `queued` or `running` job. A refresh returns that job, unless it is overdue: then it is expired and a new job is queued.
+- A worker claims only jobs of flights with neither a route nor an alternate, because it cannot evaluate those. A run whose flight gained one after the claim returns to `queued`. This also holds for an older instance still running during an upgrade.
 - The transactions in which the worker enqueues, claims, finishes, requeues, cancels, sweeps or releases a job have a 10 s limit in PostgreSQL (`transaction_timeout`) and in the process, so a paused or lost instance cannot keep a lock or commit late.
-- A run claims a job with a lease, selects the stations, fetches the weather while renewing the lease and writes the snapshot in one final transaction. That transaction locks the flight and succeeds only while the run still holds the job and `expires_at` has not passed, so a canceled, superseded or expired run writes nothing.
-- When the flight, the selected stations or the reference seed changed during the run, the job returns to `queued` while attempts remain and fails once none are left. Unlike in ADR 9, stations are selected when a run starts, not when the job is queued. Minima, aircraft and settings are read in the final transaction.
+- A run claims a job with a lease, selects the stations, fetches each station on its own while renewing the lease and writes the snapshot in one final transaction. That transaction locks the flight and succeeds only while the run still holds the job and `expires_at` has not passed, so a canceled, superseded or expired run writes nothing.
+- When the flight, the selected stations or the reference seed changed during the run, the job returns to `queued` while attempts remain, or expires when it is overdue, and fails once none are left. Unlike in ADR 9, stations are selected when a run starts, not when the job is queued. Minima, aircraft and settings are read in the final transaction.
+- The job's progress holds its stage and the fetch state of each station. A progress write succeeds only while the run holds the job, and a failed one is logged and does not end the run.
 - Missing or failed weather still writes a snapshot, which records what could not be checked. A run ending in an error writes none.
-- A sweeper returns jobs with a lost lease to `queued` or `failed`, expires overdue ones and deletes finished jobs after the retention time.
+- A sweeper returns jobs with a lost lease to `queued` or `failed`, expires overdue ones and deletes finished jobs after the retention time. The last failed or expired job of a flight stays until a later run ended with a result, and a successful one until the failed or expired jobs before it are deleted, so that `refresh_failed` does not change.
 - Lease, expiry and retention times are written and compared on the database clock.
 - Locks are taken in one order: flight, job, sequence, then the shared seed advisory lock.
-- `app.flight_briefing_sequence` counts per flight and rises with every job state change and snapshot insert, to mark changes for status polling.
+- `app.flight_briefing_sequence` counts per flight and rises with every job state change, progress write and snapshot insert, to mark changes for status polling.
 
 ## Database, Migrations and Immutability
 

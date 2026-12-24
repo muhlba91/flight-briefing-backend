@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,11 +70,18 @@ func (c *testClock) Set(now time.Time) {
 	c.now = now
 }
 
-// jobFetcher answers every station with calm weather. Its hook runs before each batch and can wait or fail.
+// jobFetcher answers every station with calm weather. A run fetches each station on its own: the hook runs
+// before the fetch of the target station LZZ1, so once per run, and can wait or fail it. down fails every fetch.
 type jobFetcher struct {
-	mu     sync.Mutex
-	hook   func(ctx context.Context) error
-	calls  int
+	mu   sync.Mutex
+	hook func(ctx context.Context) error
+	down error
+	// missing names one report which fails, as kind:station
+	missing string
+	// empty holds the reports the source has none of, as kind:station
+	empty []string
+	// raw replaces the text of a report, by kind:station
+	raw    map[string]string
 	bypass []bool
 }
 
@@ -83,25 +91,40 @@ func (f *jobFetcher) FetchBatch(
 	bypassCache bool,
 ) ([]weather.FetchResult, []error) {
 	f.mu.Lock()
-	f.calls++
 	f.bypass = append(f.bypass, bypassCache)
 	hook := f.hook
+	hookErr, missing, empty, texts := f.down, f.missing, f.empty, f.raw
 	f.mu.Unlock()
 
 	results := make([]weather.FetchResult, len(reqs))
 	errs := make([]error, len(reqs))
-	var hookErr error
-	if hook != nil {
-		hookErr = hook(ctx)
+	if hook != nil && reqs[0].StationICAO == "LZZ1" {
+		hookErr = errors.Join(hookErr, hook(ctx))
 	}
 	for i, req := range reqs {
 		if hookErr != nil {
 			errs[i] = hookErr
 			continue
 		}
+		if req.Kind+":"+req.StationICAO == missing {
+			errs[i] = errors.New("report unavailable")
+			continue
+		}
+		if slices.Contains(empty, req.Kind+":"+req.StationICAO) {
+			results[i] = weather.FetchResult{
+				StationICAO: req.StationICAO,
+				Kind:        req.Kind,
+				Status:      weather.FetchStatusEmpty,
+				FetchedAt:   utcTime(2026, time.December, 26, 9, 15),
+			}
+			continue
+		}
 		raw := fmt.Sprintf("METAR %s 260900Z 27006KT 9999 FEW045 04/M02 Q1022", req.StationICAO)
 		if req.Kind == weather.FetchKindTaf {
 			raw = fmt.Sprintf("TAF %s 260800Z 2609/2618 27007KT 9999 SCT045", req.StationICAO)
+		}
+		if text, ok := texts[req.Kind+":"+req.StationICAO]; ok {
+			raw = text
 		}
 		results[i] = weather.FetchResult{
 			StationICAO: req.StationICAO,
@@ -120,7 +143,7 @@ func (f *jobFetcher) setHook(hook func(ctx context.Context) error) {
 	f.hook = hook
 }
 
-// gate holds the first fetch until it is opened or the context of the run ends.
+// gate holds the target fetch of the first run until it is opened or the context of the run ends.
 type gate struct {
 	entered chan struct{}
 	open    chan struct{}
@@ -235,14 +258,16 @@ func (e *jobEnv) exec(t *testing.T, sql string, args ...any) {
 // idleConfig sets the renewal and sweep intervals beyond a test. The sweep at the start still runs.
 func idleConfig() briefing.JobConfig {
 	return briefing.JobConfig{
-		Workers:       1,
-		PollInterval:  10 * time.Millisecond,
-		LeaseTTL:      time.Hour,
-		RenewInterval: time.Hour,
-		SweepInterval: time.Hour,
-		MaxAttempts:   3,
-		MaxAge:        time.Hour,
-		Retention:     time.Hour,
+		Workers:          1,
+		PollInterval:     10 * time.Millisecond,
+		LeaseTTL:         time.Hour,
+		RenewInterval:    time.Hour,
+		SweepInterval:    time.Hour,
+		MaxAttempts:      3,
+		MaxAge:           time.Hour,
+		Retention:        time.Hour,
+		MaxQueuedPerUser: 5,
+		MaxQueued:        50,
 	}
 }
 
@@ -416,16 +441,6 @@ func notCheckedItems(snapshot briefing.SnapshotDetail) string {
 	return strings.Join(items, "\n")
 }
 
-func findingLines(findings []briefing.Finding) []string {
-	lines := make([]string, len(findings))
-	for i, f := range findings {
-		f.ID, f.InputIDs = uuid.Nil, nil
-		encoded, _ := json.Marshal(f)
-		lines[i] = string(encoded)
-	}
-	return lines
-}
-
 func TestService_BriefingSequenceFollowsSnapshots(t *testing.T) {
 	ctx := context.Background()
 	env := newJobEnv(t)
@@ -433,20 +448,54 @@ func TestService_BriefingSequenceFollowsSnapshots(t *testing.T) {
 		return env.count(t,
 			`SELECT COALESCE(sum(seq), 0) FROM app.flight_briefing_sequence WHERE flight_id = $1`, flightID)
 	}
+	worker := env.start(t, idleConfig())
 
-	created, err := env.service.CreateQuickCheck(ctx, env.userID, briefing.CreateQuickCheckParams{
+	created, err := worker.CreateQuickCheck(ctx, env.userID, briefing.CreateQuickCheckParams{
 		TargetAerodrome: "LZZ1", ETDUTC: env.clock.Now().Add(time.Hour),
 	})
 	require.NoError(t, err)
 	flightID := created.Flight.ID
-	assert.Equal(t, int64(1), sequences(flightID))
+	env.awaitState(t, created.Flight.Job.ID, briefing.JobStateSucceeded)
+	// enqueue, claim, one progress write before and one per station, snapshot
+	perRun := int64(4 + len(env.progress(t, created.Flight.Job.ID).Stations))
+	assert.Equal(t, perRun, sequences(flightID))
 
-	_, err = env.service.RefreshFlight(ctx, env.userID, flightID)
+	refreshed, _, err := worker.RefreshFlight(ctx, env.userID, flightID)
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), sequences(flightID))
+	env.awaitState(t, refreshed.Flight.Job.ID, briefing.JobStateSucceeded)
+	assert.Equal(t, 2*perRun, sequences(flightID))
 
 	require.NoError(t, env.service.DeleteFlight(ctx, env.userID, flightID))
 	assert.Zero(t, sequences(flightID))
+}
+
+func (e *jobEnv) progress(t *testing.T, id uuid.UUID) briefing.JobProgress {
+	t.Helper()
+
+	var stored []byte
+	require.NoError(t, e.app.QueryRow(context.Background(),
+		`SELECT progress FROM app.briefing_job WHERE id = $1`, id).Scan(&stored))
+	var progress briefing.JobProgress
+	require.NoError(t, json.Unmarshal(stored, &progress))
+	return progress
+}
+
+// awaitHeldTarget waits until every station but the held target is reported.
+func (e *jobEnv) awaitHeldTarget(t *testing.T, id uuid.UUID) briefing.JobProgress {
+	t.Helper()
+
+	var progress briefing.JobProgress
+	require.Eventually(t, func() bool {
+		progress = e.progress(t, id)
+		pending := 0
+		for _, station := range progress.Stations {
+			if station.Status == briefing.StationStatusPending {
+				pending++
+			}
+		}
+		return pending == 1
+	}, jobWait, jobPoll)
+	return progress
 }
 
 func TestJobWorker_Enqueue(t *testing.T) {
@@ -542,17 +591,19 @@ func TestJobWorker_TransactionLimit(t *testing.T) {
 	assert.Zero(t, env.snapshots(t, flightID))
 }
 
-func TestJobWorker_RunMatchesSynchronousPath(t *testing.T) {
+func TestJobWorker_RunRatesQuickCheck(t *testing.T) {
 	ctx := context.Background()
 	env := newJobEnv(t)
 
-	created, err := env.service.CreateQuickCheck(ctx, env.userID, briefing.CreateQuickCheckParams{
+	first := env.start(t, idleConfig())
+	created, err := first.CreateQuickCheck(ctx, env.userID, briefing.CreateQuickCheckParams{
 		TargetAerodrome: "LZZ1", ETDUTC: env.clock.Now().Add(time.Hour),
 	})
 	require.NoError(t, err)
 	flightID := created.Flight.ID
-	synchronous, err := env.service.RefreshFlight(ctx, env.userID, flightID)
-	require.NoError(t, err)
+	env.awaitState(t, created.Flight.Job.ID, briefing.JobStateSucceeded)
+	first.stop()
+	assertGoldenQuickCheck(t, env.latest(t, flightID))
 
 	idle := env.worker(idleConfig())
 	queued, existing, err := idle.EnqueueJob(ctx, env.userID, flightID, briefing.TriggerRefresh)
@@ -574,13 +625,68 @@ func TestJobWorker_RunMatchesSynchronousPath(t *testing.T) {
 	require.NotNil(t, done.SnapshotID)
 	assert.Equal(t, latest.ID, *done.SnapshotID)
 	assert.Equal(t, briefing.TriggerRefresh, latest.Trigger)
-	assert.Equal(t, int64(3), env.snapshots(t, flightID))
-	assert.Equal(t, synchronous.LatestSnapshot.AutoDirection, latest.AutoDirection)
-	assert.Equal(t, synchronous.LatestSnapshot.Overall, latest.Overall)
-	assert.Equal(t, findingLines(synchronous.LatestSnapshot.Findings), findingLines(latest.Findings))
-	assert.Equal(t, before+2, env.sequence(t, flightID), "claim and snapshot each raise the sequence once")
-	assert.Equal(t, []bool{false, true, true}, env.fetcher.bypass)
+	assert.Equal(t, int64(2), env.snapshots(t, flightID))
+	assertGoldenQuickCheck(t, latest)
+	stations := len(env.progress(t, queued.ID).Stations)
+	assert.Equal(t, before+int64(3+stations), env.sequence(t, flightID),
+		"claim, progress and snapshot each raise the sequence once")
+	bypassed := make([]bool, 2*stations)
+	for i := stations; i < len(bypassed); i++ {
+		bypassed[i] = true
+	}
+	assert.Equal(t, bypassed, env.fetcher.bypass, "only the refresh bypasses the cache")
 	assert.Contains(t, env.logs.String(), queued.ID.String())
+}
+
+func assertGoldenQuickCheck(t *testing.T, snapshot briefing.SnapshotDetail) {
+	t.Helper()
+
+	incomplete := briefing.SubTypeIncomplete
+	direction := briefing.Direction{Rating: briefing.RatingPurple, SubType: &incomplete}
+	assert.Equal(t, direction, snapshot.AutoDirection)
+	assert.Equal(t, direction, snapshot.Overall)
+
+	findings := make([]string, 0, len(snapshot.Findings))
+	for _, f := range snapshot.Findings {
+		findings = append(findings, fmt.Sprintf("%s %s %s", *f.CheckCode, *f.Rating, f.Reason))
+	}
+	assert.Equal(t, []string{
+		"crosswind purple XW 1 kt RWY 27 within personal limit; aircraft crosswind limit not provided (LZZ1 TAF)",
+		"ceiling green CIG FEW045 at LZZ1 (LZZ1 METAR)",
+		"visibility green VIS >= 10 km at LZZ1 (LZZ1 METAR)",
+		"thunderstorm green No thunderstorm/cb at LZZ1 (LZZ1 METAR)",
+		"freezing_precip green No freezing precipitation at LZZ1 (LZZ1 METAR)",
+		"dewpoint_spread green Temp/dewpoint spread 6.0 C (LZZ1 METAR)",
+		"tailwind green TW 0 kt RWY 27 within limits (LZZ1 METAR)",
+		"surface_wind green Surface wind 7 kt within limits (LZZ1 TAF)",
+		"gust_spread green Gust spread 0 kt within limits (LZZ1 METAR)",
+		"daylight green Landing 1115Z is 4 h 21 min before sunset (1536Z)",
+	}, findings)
+
+	notChecked := make([]string, 0, len(snapshot.NotChecked))
+	for _, entry := range snapshot.NotChecked {
+		notChecked = append(notChecked, entry.Reason+" "+entry.Item)
+	}
+	later := []string{
+		"Winds aloft and segment headwind", "Ridge-level wind", "En-route cloud base",
+		"Freezing level with visible moisture", "Planned altitude vs aircraft capability", "SIGMETs", "Fuel plan",
+		"Flight plan requirement check", "Rule-based awareness notes", "Preparation checklists",
+		"Multi-day weather outlook", "Briefing confidence score", "Weight and balance",
+		"Takeoff and landing runway performance", "Terrain clearance",
+		"Airspace intersection and class E cloud clearance", "Radio frequency card", "NOTAMs",
+		"Official synoptic products (GAFOR, SWC, AUP) and advisory summary",
+	}
+	expected := []string{"not_provided aircraft crosswind limit"}
+	for _, item := range later {
+		expected = append(expected, briefing.ReasonLaterPhase+" "+item)
+	}
+	assert.Equal(t, expected, notChecked)
+
+	inputs := make([]string, 0, len(snapshot.Inputs))
+	for _, input := range snapshot.Inputs {
+		inputs = append(inputs, input.Source+" "+*input.StationICAO+" "+input.Status)
+	}
+	assert.Subset(t, inputs, []string{"metar LZZ1 ok", "taf LZZ1 ok", "metar LZZ8 ok"})
 }
 
 func TestJobWorker_RenewalExtendsTheLease(t *testing.T) {
@@ -692,10 +798,13 @@ func TestJobWorker_LateRunCannotFinishForTheNewHolder(t *testing.T) {
 	cfg.SweepInterval = 20 * time.Millisecond
 	env.start(t, cfg)
 	await(t, entered)
+	progress, sequence := env.awaitHeldTarget(t, job.ID), env.sequence(t, flightID)
 
 	close(gates[0])
 	late.awaitDiscarded(t)
 	assert.Zero(t, env.snapshots(t, flightID))
+	assert.Equal(t, progress, env.progress(t, job.ID), "a lost claim writes no progress")
+	assert.Equal(t, sequence, env.sequence(t, flightID))
 	held := env.job(t, job.ID)
 	assert.Equal(t, briefing.JobStateRunning, held.State)
 	assert.Equal(t, int32(2), held.Attempt)
@@ -703,6 +812,69 @@ func TestJobWorker_LateRunCannotFinishForTheNewHolder(t *testing.T) {
 	close(gates[1])
 	env.awaitState(t, job.ID, briefing.JobStateSucceeded)
 	assert.Equal(t, int64(1), env.snapshots(t, flightID))
+}
+
+func TestBriefingJobQueries_RejectAnotherClaim(t *testing.T) {
+	ctx := context.Background()
+	env := newJobEnv(t)
+	held := env.fetcher.holdFirst()
+	worker := env.start(t, idleConfig())
+	job := env.enqueue(t, worker, env.flight(t, "LZZ1", nil))
+	await(t, held.entered)
+	claimed := env.job(t, job.ID)
+	require.NotNil(t, claimed.ClaimedBy)
+
+	for _, claim := range []struct {
+		name    string
+		by      string
+		attempt int32
+	}{
+		{name: "another worker", by: "other", attempt: claimed.Attempt},
+		{name: "an earlier attempt of the same worker", by: *claimed.ClaimedBy, attempt: claimed.Attempt - 1},
+	} {
+		t.Run(claim.name, func(t *testing.T) {
+			writes := map[string]func() (int64, error){
+				"progress": func() (int64, error) {
+					return env.queries.SetBriefingJobProgress(ctx, sqlc.SetBriefingJobProgressParams{
+						Progress: []byte(`{}`), ID: job.ID, ClaimedBy: claim.by, Attempt: claim.attempt,
+					})
+				},
+				"renew": func() (int64, error) {
+					return env.queries.RenewBriefingJobLease(ctx, sqlc.RenewBriefingJobLeaseParams{
+						LeaseSeconds: 1, ID: job.ID, ClaimedBy: claim.by, Attempt: claim.attempt,
+					})
+				},
+				"requeue": func() (int64, error) {
+					_, err := env.queries.RequeueBriefingJob(ctx, sqlc.RequeueBriefingJobParams{
+						RetentionSeconds: 1, ID: job.ID, ClaimedBy: claim.by, Attempt: claim.attempt,
+					})
+					if errors.Is(err, pgx.ErrNoRows) {
+						return 0, nil
+					}
+					return 1, err
+				},
+				"fail": func() (int64, error) {
+					return env.queries.FailBriefingJob(ctx, sqlc.FailBriefingJobParams{
+						ErrorCode: "error", RetentionSeconds: 1, ID: job.ID,
+						ClaimedBy: claim.by, Attempt: claim.attempt,
+					})
+				},
+				"succeed": func() (int64, error) {
+					return env.queries.FinishBriefingJobSucceeded(ctx, sqlc.FinishBriefingJobSucceededParams{
+						RetentionSeconds: 1, ID: job.ID, ClaimedBy: claim.by, Attempt: claim.attempt,
+					})
+				},
+			}
+			for name, write := range writes {
+				rows, err := write()
+				require.NoError(t, err, name)
+				assert.Zero(t, rows, name)
+			}
+		})
+	}
+
+	close(held.open)
+	env.awaitState(t, job.ID, briefing.JobStateSucceeded)
 }
 
 func TestJobWorker_Cancel(t *testing.T) {
@@ -724,6 +896,28 @@ func TestJobWorker_Cancel(t *testing.T) {
 		assert.Equal(t, briefing.JobStateCanceled, env.job(t, job.ID).State)
 		assert.Zero(t, env.snapshots(t, flightID))
 		assert.Equal(t, int64(2), env.sequence(t, flightID))
+	})
+
+	t.Run("an overdue refresh expires and stays failed", func(t *testing.T) {
+		env := newJobEnv(t)
+		first := env.start(t, idleConfig())
+		flightID := env.flight(t, "LZZ1", nil)
+		env.awaitState(t, env.enqueue(t, first, flightID).ID, briefing.JobStateSucceeded)
+		first.stop()
+		idle := env.worker(idleConfig())
+		job := env.enqueue(t, idle, flightID)
+		env.exec(t, `UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, job.ID)
+
+		require.NoError(t, idle.CancelJob(ctx, env.userID, flightID, job.ID))
+
+		assert.Equal(t, briefing.JobStateExpired, env.job(t, job.ID).State)
+		status, err := env.service.GetBriefingStatus(ctx, env.userID, flightID)
+		require.NoError(t, err)
+		assert.True(t, status.RefreshFailed)
+		for outcome, want := range map[string]float64{briefing.JobStateExpired: 1, briefing.JobStateCanceled: 0} {
+			assert.InDelta(t, want,
+				idle.metric(t, "briefing_job_outcomes_total", map[string]string{"outcome": outcome}), 0, outcome)
+		}
 	})
 
 	running := []struct {
@@ -981,6 +1175,55 @@ func TestJobWorker_AircraftDeletedDuringRun(t *testing.T) {
 	assert.Equal(t, "ZZ-TST1", env.latest(t, flightID).FlightParams["registration"])
 }
 
+func TestJobWorker_UnverifiedAircraftRevisionDuringRun(t *testing.T) {
+	ctx := context.Background()
+	env := newJobEnv(t)
+	regID := env.aircraft(t)
+	env.exec(t, `UPDATE app.aircraft_type_revision SET status = 'confirmed', confirmed_at = now(),
+		data = '{"limitations": {"max_demonstrated_crosswind_kt": 17}}'`)
+	flightID := env.flight(t, "LZZ1", &regID)
+	crosswind := func() string {
+		t.Helper()
+		for _, finding := range env.latest(t, flightID).Findings {
+			if finding.CheckCode != nil && *finding.CheckCode == "crosswind" {
+				return *finding.Rating
+			}
+		}
+		require.FailNow(t, "no crosswind finding")
+		return ""
+	}
+	typeUnverified := func() bool {
+		t.Helper()
+		return slices.ContainsFunc(env.latest(t, flightID).References, func(ref briefing.SnapshotReference) bool {
+			return strings.HasPrefix(ref.Label, "aircraft_type:") && ref.Unverified
+		})
+	}
+
+	first := env.start(t, idleConfig())
+	env.awaitState(t, env.enqueue(t, first, flightID).ID, briefing.JobStateSucceeded)
+	first.stop()
+	require.Equal(t, briefing.RatingGreen, crosswind())
+	require.False(t, typeUnverified())
+
+	held := env.fetcher.holdFirst()
+	worker := env.start(t, idleConfig())
+	job := env.enqueue(t, worker, flightID)
+	await(t, held.entered)
+	var typeID uuid.UUID
+	require.NoError(t, env.owner.QueryRow(ctx, `SELECT id FROM app.aircraft_type`).Scan(&typeID))
+	_, err := env.queries.CreateAircraftTypeRevision(ctx, sqlc.CreateAircraftTypeRevisionParams{
+		ID: uuid.Must(uuid.NewV7()), TypeID: typeID, Code: "PA-TST", Name: "Synthetic Trainer",
+		Data:     []byte(`{"limitations": {"max_demonstrated_crosswind_kt": 17}}`),
+		DataHash: fmt.Sprintf("%064d", 4),
+	})
+	require.NoError(t, err)
+	close(held.open)
+	env.awaitState(t, job.ID, briefing.JobStateSucceeded)
+
+	assert.Equal(t, briefing.RatingPurple, crosswind())
+	assert.True(t, typeUnverified())
+}
+
 func TestJobWorker_IncompleteRunsNeverRateGreen(t *testing.T) {
 	t.Run("departure window ending during the run", func(t *testing.T) {
 		env := newJobEnv(t)
@@ -1033,7 +1276,7 @@ func TestJobWorker_IncompleteRunsNeverRateGreen(t *testing.T) {
 
 	t.Run("failed weather", func(t *testing.T) {
 		env := newJobEnv(t)
-		env.fetcher.setHook(func(context.Context) error { return errors.New("upstream down") })
+		env.fetcher.down = errors.New("upstream down")
 		worker := env.start(t, idleConfig())
 		flightID := env.flight(t, "LZZ1", nil)
 		job := env.enqueue(t, worker, flightID)
@@ -1044,6 +1287,9 @@ func TestJobWorker_IncompleteRunsNeverRateGreen(t *testing.T) {
 		assert.True(t, hasNotCheckedEntry(
 			snapshot.NotChecked, briefing.ReasonMissing, "LZZ1 METAR (could not be checked)",
 		))
+		for _, station := range env.progress(t, job.ID).Stations {
+			assert.Equal(t, briefing.StationStatusFailed, station.Status, station.ICAO)
+		}
 	})
 }
 
@@ -1075,7 +1321,65 @@ func TestJobWorker_FailingRuns(t *testing.T) {
 		assert.Equal(t, int32(3), done.Attempt)
 		assert.Equal(t, briefing.JobErrorInternal, *done.ErrorCode)
 		assert.Zero(t, env.snapshots(t, flightID))
-		assert.Equal(t, int64(7), env.sequence(t, flightID), "enqueue, three claims and three ends")
+		// the panicking station is never reported: each attempt writes before the fetches and per other station
+		perAttempt := 2 + len(env.progress(t, job.ID).Stations)
+		assert.Equal(t, int64(1+3*perAttempt), env.sequence(t, flightID),
+			"enqueue, then claim, progress and end of three attempts")
+	})
+
+	t.Run("a retried refresh reuses the cached weather", func(t *testing.T) {
+		env := newJobEnv(t)
+		var once sync.Once
+		env.fetcher.setHook(func(context.Context) error {
+			once.Do(func() { panic("first attempt") })
+			return nil
+		})
+		worker := env.worker(idleConfig())
+		job, _, err := worker.EnqueueJob(
+			context.Background(), env.userID, env.flight(t, "LZZ1", nil), briefing.TriggerRefresh)
+		require.NoError(t, err)
+		env.start(t, idleConfig())
+
+		assert.Equal(t, int32(2), env.awaitState(t, job.ID, briefing.JobStateSucceeded).Attempt)
+		stations := len(env.progress(t, job.ID).Stations)
+		env.fetcher.mu.Lock()
+		defer env.fetcher.mu.Unlock()
+		require.Len(t, env.fetcher.bypass, 2*stations)
+		assert.NotContains(t, env.fetcher.bypass[:stations], false)
+		assert.NotContains(t, env.fetcher.bypass[stations:], true)
+	})
+
+	t.Run("an overdue job expires instead of a retry", func(t *testing.T) {
+		env := newJobEnv(t)
+		var jobID atomic.Value
+		env.fetcher.setHook(func(context.Context) error {
+			env.exec(t, `UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, jobID.Load())
+			panic("after the limit")
+		})
+		worker := env.worker(idleConfig())
+		job := env.enqueue(t, worker, env.flight(t, "LZZ1", nil))
+		jobID.Store(job.ID)
+		running := env.start(t, idleConfig())
+
+		done := env.awaitState(t, job.ID, briefing.JobStateExpired)
+		assert.Nil(t, done.ErrorCode)
+		assert.NotEmpty(t, env.progress(t, job.ID).Stations)
+		require.Eventually(t, func() bool {
+			return running.metric(t, "briefing_job_outcomes_total",
+				map[string]string{"outcome": briefing.JobStateExpired}) == 1
+		}, jobWait, jobPoll)
+	})
+
+	t.Run("a flight which gained an alternate after the claim is not evaluated", func(t *testing.T) {
+		env := newJobEnv(t)
+		idle := env.worker(idleConfig())
+		flightID := env.flight(t, "LZZ1", nil)
+		job := env.enqueue(t, idle, flightID)
+		env.exec(t, `UPDATE app.flight SET alternate_icao = 'LZZ2' WHERE id = $1`, flightID)
+
+		require.ErrorIs(t, briefing.PrepareRunForTest(context.Background(), idle.JobWorker, job),
+			briefing.ErrInputsChangedForTest)
+		assert.Empty(t, env.fetcher.bypass, "no weather is fetched")
 	})
 
 	t.Run("an aerodrome missing from the seed fails at once", func(t *testing.T) {
@@ -1114,6 +1418,7 @@ func TestJobWorker_ShutdownReleasesLeases(t *testing.T) {
 			flightID := env.flight(t, "LZZ1", nil)
 			job := env.enqueue(t, worker, flightID)
 			await(t, held.entered)
+			stations := len(env.awaitHeldTarget(t, job.ID).Stations)
 
 			if tc.overdue {
 				env.exec(t, `UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, job.ID)
@@ -1130,10 +1435,87 @@ func TestJobWorker_ShutdownReleasesLeases(t *testing.T) {
 			}
 			assert.Nil(t, released.ClaimedBy)
 			assert.Nil(t, released.LeaseUntil)
-			assert.Equal(t, int64(3), env.sequence(t, flightID))
+			assert.Equal(t, int64(3+stations), env.sequence(t, flightID), "enqueue, claim, progress and release")
 			assert.Zero(t, env.snapshots(t, flightID))
 		})
 	}
+}
+
+func TestJobWorker_SweepRaisesTheSequence(t *testing.T) {
+	env := newJobEnv(t)
+	flightID := env.flight(t, "LZZ1", nil)
+	job := env.enqueue(t, env.worker(idleConfig()), flightID)
+	before := env.sequence(t, flightID)
+	env.exec(t, `UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, job.ID)
+	cfg := idleConfig()
+	cfg.SweepInterval = 10 * time.Millisecond
+	env.start(t, cfg)
+
+	env.awaitState(t, job.ID, briefing.JobStateExpired)
+	assert.Equal(t, before+1, env.sequence(t, flightID))
+}
+
+func TestJobWorker_SweepFailsTheLastAttempt(t *testing.T) {
+	env := newJobEnv(t)
+	held := env.fetcher.holdFirst()
+	cfg := idleConfig()
+	cfg.MaxAttempts = 1
+	dead := env.start(t, cfg)
+	flightID := env.flight(t, "LZZ1", nil)
+	job := env.enqueue(t, dead, flightID)
+	await(t, held.entered)
+	env.awaitHeldTarget(t, job.ID)
+	before := env.sequence(t, flightID)
+	env.exec(t, `UPDATE app.briefing_job SET lease_until = clock_timestamp() WHERE id = $1`, job.ID)
+
+	cfg.SweepInterval = 10 * time.Millisecond
+	other := env.start(t, cfg)
+	failed := env.awaitState(t, job.ID, briefing.JobStateFailed)
+
+	require.NotNil(t, failed.ErrorCode)
+	assert.Equal(t, briefing.JobErrorLeaseExpired, *failed.ErrorCode)
+	assert.Equal(t, before+1, env.sequence(t, flightID))
+	require.Eventually(t, func() bool {
+		return other.metric(t, "briefing_job_outcomes_total",
+			map[string]string{"outcome": briefing.JobStateFailed}) == 1
+	}, jobWait, jobPoll)
+	assert.Zero(t, env.snapshots(t, flightID))
+}
+
+func TestJobWorker_CleanupKeepsTheLastFailure(t *testing.T) {
+	ctx := context.Background()
+	env := newJobEnv(t)
+	idle := env.worker(idleConfig())
+	flightID := env.flight(t, "LZZ1", nil)
+	end := func(set string) uuid.UUID {
+		t.Helper()
+		job := env.enqueue(t, idle, flightID)
+		env.exec(t, `UPDATE app.briefing_job SET `+set+`, finished_at = clock_timestamp(),
+			retain_until = clock_timestamp() WHERE id = $1`, job.ID)
+		return job.ID
+	}
+	remaining := func(ids ...uuid.UUID) int64 {
+		return env.count(t, `SELECT count(*) FROM app.briefing_job WHERE id = ANY($1)`, ids)
+	}
+	cfg := idleConfig()
+	cfg.SweepInterval = 10 * time.Millisecond
+
+	older := end(`state = 'expired'`)
+	failed := end(`state = 'failed', error_code = 'internal_error'`)
+	canceled := end(`state = 'canceled', cancel_reason = 'user'`)
+	worker := env.start(t, cfg)
+	require.Eventually(t, func() bool { return remaining(older, canceled) == 0 }, jobWait, jobPoll)
+	worker.stop()
+	assert.Equal(t, int64(1), remaining(failed))
+
+	status, err := env.service.GetBriefingStatus(ctx, env.userID, flightID)
+	require.NoError(t, err)
+	require.NotNil(t, status.Job)
+	assert.Equal(t, failed, status.Job.ID)
+
+	end(`state = 'succeeded'`)
+	env.start(t, cfg)
+	require.Eventually(t, func() bool { return remaining(failed) == 0 }, jobWait, jobPoll)
 }
 
 func TestJobWorker_SweeperCleansUpAndMeasures(t *testing.T) {

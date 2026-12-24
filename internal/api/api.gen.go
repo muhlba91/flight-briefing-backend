@@ -78,6 +78,114 @@ func (e AltitudeUnit) Valid() bool {
 	}
 }
 
+// Defines values for BriefingJobErrorCode.
+const (
+	AerodromeNotFound BriefingJobErrorCode = "aerodrome_not_found"
+	InputsChanged     BriefingJobErrorCode = "inputs_changed"
+	InternalError     BriefingJobErrorCode = "internal_error"
+	LeaseExpired      BriefingJobErrorCode = "lease_expired"
+	WorkerShutdown    BriefingJobErrorCode = "worker_shutdown"
+)
+
+// Valid indicates whether the value is a known member of the BriefingJobErrorCode enum.
+func (e BriefingJobErrorCode) Valid() bool {
+	switch e {
+	case AerodromeNotFound:
+		return true
+	case InputsChanged:
+		return true
+	case InternalError:
+		return true
+	case LeaseExpired:
+		return true
+	case WorkerShutdown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BriefingJobStage.
+const (
+	BriefingJobStageEvaluating BriefingJobStage = "evaluating"
+	BriefingJobStageFetching   BriefingJobStage = "fetching"
+	BriefingJobStagePreparing  BriefingJobStage = "preparing"
+	BriefingJobStageQueued     BriefingJobStage = "queued"
+)
+
+// Valid indicates whether the value is a known member of the BriefingJobStage enum.
+func (e BriefingJobStage) Valid() bool {
+	switch e {
+	case BriefingJobStageEvaluating:
+		return true
+	case BriefingJobStageFetching:
+		return true
+	case BriefingJobStagePreparing:
+		return true
+	case BriefingJobStageQueued:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BriefingJobState.
+const (
+	BriefingJobStateCanceled  BriefingJobState = "canceled"
+	BriefingJobStateExpired   BriefingJobState = "expired"
+	BriefingJobStateFailed    BriefingJobState = "failed"
+	BriefingJobStateQueued    BriefingJobState = "queued"
+	BriefingJobStateRunning   BriefingJobState = "running"
+	BriefingJobStateSucceeded BriefingJobState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the BriefingJobState enum.
+func (e BriefingJobState) Valid() bool {
+	switch e {
+	case BriefingJobStateCanceled:
+		return true
+	case BriefingJobStateExpired:
+		return true
+	case BriefingJobStateFailed:
+		return true
+	case BriefingJobStateQueued:
+		return true
+	case BriefingJobStateRunning:
+		return true
+	case BriefingJobStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BriefingStationStatus.
+const (
+	BriefingStationStatusDone     BriefingStationStatus = "done"
+	BriefingStationStatusFailed   BriefingStationStatus = "failed"
+	BriefingStationStatusNoReport BriefingStationStatus = "no_report"
+	BriefingStationStatusPartial  BriefingStationStatus = "partial"
+	BriefingStationStatusPending  BriefingStationStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the BriefingStationStatus enum.
+func (e BriefingStationStatus) Valid() bool {
+	switch e {
+	case BriefingStationStatusDone:
+		return true
+	case BriefingStationStatusFailed:
+		return true
+	case BriefingStationStatusNoReport:
+		return true
+	case BriefingStationStatusPartial:
+		return true
+	case BriefingStationStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CeilingState.
 const (
 	Measured    CeilingState = "measured"
@@ -897,6 +1005,41 @@ type AircraftTypeUpsert struct {
 // AltitudeUnit defines model for AltitudeUnit.
 type AltitudeUnit string
 
+// BriefingJob defines model for BriefingJob.
+type BriefingJob struct {
+	EnqueuedAt time.Time             `json:"enqueued_at"`
+	ErrorCode  *BriefingJobErrorCode `json:"error_code"`
+	ExpiresAt  time.Time             `json:"expires_at"`
+	FinishedAt *time.Time            `json:"finished_at"`
+	Id         openapi_types.UUID    `json:"id"`
+	Progress   BriefingJobProgress   `json:"progress"`
+	StartedAt  *time.Time            `json:"started_at"`
+	State      BriefingJobState      `json:"state"`
+	Trigger    SnapshotTrigger       `json:"trigger"`
+}
+
+// BriefingJobErrorCode defines model for BriefingJobErrorCode.
+type BriefingJobErrorCode string
+
+// BriefingJobProgress defines model for BriefingJobProgress.
+type BriefingJobProgress struct {
+	Stage    BriefingJobStage          `json:"stage"`
+	Stations []BriefingStationProgress `json:"stations"`
+}
+
+// BriefingJobStage defines model for BriefingJobStage.
+type BriefingJobStage string
+
+// BriefingJobState defines model for BriefingJobState.
+type BriefingJobState string
+
+// BriefingRunAccepted defines model for BriefingRunAccepted.
+type BriefingRunAccepted struct {
+	// AlreadyRunning true when the flight already had an active run; always false on create
+	AlreadyRunning bool         `json:"already_running"`
+	Flight         FlightDetail `json:"flight"`
+}
+
 // BriefingSnapshotDetail defines model for BriefingSnapshotDetail.
 type BriefingSnapshotDetail struct {
 	AutoDirection Direction           `json:"auto_direction"`
@@ -912,6 +1055,31 @@ type BriefingSnapshotDetail struct {
 	Overall       Direction           `json:"overall"`
 	References    []SnapshotReference `json:"references"`
 	Trigger       SnapshotTrigger     `json:"trigger"`
+}
+
+// BriefingStationProgress defines model for BriefingStationProgress.
+type BriefingStationProgress struct {
+	Icao string `json:"icao"`
+
+	// Status Fetch state of a station, never a rating: `pending` while its reports are fetched, `done` when every report the station issues (METAR, TAF or both) was fetched, `partial` when only one of two was, `no_report` when the source answered but has none at the moment (or only a NIL or canceled one), for example outside the station's hours, and `failed` when none was fetched for another reason. A report which could not be read counts as not fetched.
+	Status BriefingStationStatus `json:"status"`
+}
+
+// BriefingStationStatus Fetch state of a station, never a rating: `pending` while its reports are fetched, `done` when every report the station issues (METAR, TAF or both) was fetched, `partial` when only one of two was, `no_report` when the source answered but has none at the moment (or only a NIL or canceled one), for example outside the station's hours, and `failed` when none was fetched for another reason. A report which could not be read counts as not fetched.
+type BriefingStationStatus string
+
+// BriefingStatus defines model for BriefingStatus.
+type BriefingStatus struct {
+	BriefingJob *BriefingJob `json:"briefing_job"`
+
+	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+	BriefingSequence int64               `json:"briefing_sequence"`
+	FlightId         openapi_types.UUID  `json:"flight_id"`
+	LatestSnapshotId *openapi_types.UUID `json:"latest_snapshot_id"`
+
+	// RefreshFailed true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+	RefreshFailed bool `json:"refresh_failed"`
+	Refreshing    bool `json:"refreshing"`
 }
 
 // CeilingState Resolution state for a ceiling check finding: `measured` when a numeric cloud ceiling or vertical visibility resolved without being degraded by an unreadable ceiling group; `no_ceiling` when clear sky or no BKN/OVC/VV ceiling layer was reported; `unreadable` when a cloud or vertical visibility group was unreadable or degraded a clear measured ceiling to `purple` (`incomplete`); `unavailable` when no usable ceiling data covered the evaluation window.
@@ -989,24 +1157,36 @@ type FindingKind string
 
 // FlightDetail defines model for FlightDetail.
 type FlightDetail struct {
-	AlternateIcao     *string                 `json:"alternate_icao"`
-	BriefedAt         *time.Time              `json:"briefed_at"`
-	BriefedSnapshotId *openapi_types.UUID     `json:"briefed_snapshot_id"`
-	ChangeSinceMark   []SnapshotChangeItem    `json:"change_since_mark"`
-	CreatedAt         time.Time               `json:"created_at"`
-	EtdAfterMin       *int                    `json:"etd_after_min"`
-	EtdBeforeMin      *int                    `json:"etd_before_min"`
-	EtdUtc            time.Time               `json:"etd_utc"`
-	Id                openapi_types.UUID      `json:"id"`
-	Keep              bool                    `json:"keep"`
-	KeepUntil         *time.Time              `json:"keep_until"`
-	LatestSnapshot    *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
-	Registration      *string                 `json:"registration"`
-	RegistrationId    *openapi_types.UUID     `json:"registration_id"`
-	RouteId           *openapi_types.UUID     `json:"route_id"`
-	TargetAerodrome   *string                 `json:"target_aerodrome"`
-	Title             *string                 `json:"title"`
-	UpdatedAt         time.Time               `json:"updated_at"`
+	AlternateIcao     *string             `json:"alternate_icao"`
+	BriefedAt         *time.Time          `json:"briefed_at"`
+	BriefedSnapshotId *openapi_types.UUID `json:"briefed_snapshot_id"`
+
+	// BriefingJob newest briefing run of the flight in any state, null when none exists or it was cleaned up
+	BriefingJob *BriefingJob `json:"briefing_job"`
+
+	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+	BriefingSequence int64                   `json:"briefing_sequence"`
+	ChangeSinceMark  []SnapshotChangeItem    `json:"change_since_mark"`
+	CreatedAt        time.Time               `json:"created_at"`
+	EtdAfterMin      *int                    `json:"etd_after_min"`
+	EtdBeforeMin     *int                    `json:"etd_before_min"`
+	EtdUtc           time.Time               `json:"etd_utc"`
+	Id               openapi_types.UUID      `json:"id"`
+	Keep             bool                    `json:"keep"`
+	KeepUntil        *time.Time              `json:"keep_until"`
+	LatestSnapshot   *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
+
+	// RefreshFailed true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+	RefreshFailed bool `json:"refresh_failed"`
+
+	// Refreshing true while a run is queued or running and the flight already has a snapshot
+	Refreshing      bool                `json:"refreshing"`
+	Registration    *string             `json:"registration"`
+	RegistrationId  *openapi_types.UUID `json:"registration_id"`
+	RouteId         *openapi_types.UUID `json:"route_id"`
+	TargetAerodrome *string             `json:"target_aerodrome"`
+	Title           *string             `json:"title"`
+	UpdatedAt       time.Time           `json:"updated_at"`
 }
 
 // FlightList defines model for FlightList.
@@ -1016,10 +1196,16 @@ type FlightList struct {
 
 // FlightSummary defines model for FlightSummary.
 type FlightSummary struct {
-	AlternateIcao           *string             `json:"alternate_icao"`
-	AutoDirection           *Direction          `json:"auto_direction,omitempty"`
-	BriefedAt               *time.Time          `json:"briefed_at"`
-	BriefedSnapshotId       *openapi_types.UUID `json:"briefed_snapshot_id"`
+	AlternateIcao     *string             `json:"alternate_icao"`
+	AutoDirection     *Direction          `json:"auto_direction,omitempty"`
+	BriefedAt         *time.Time          `json:"briefed_at"`
+	BriefedSnapshotId *openapi_types.UUID `json:"briefed_snapshot_id"`
+
+	// BriefingJob newest briefing run of the flight in any state, null when none exists or it was cleaned up
+	BriefingJob *BriefingJob `json:"briefing_job"`
+
+	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated
+	BriefingSequence        int64               `json:"briefing_sequence"`
 	CreatedAt               time.Time           `json:"created_at"`
 	EarliestGreenStaleAt    *time.Time          `json:"earliest_green_stale_at"`
 	EtdAfterMin             *int                `json:"etd_after_min"`
@@ -1033,12 +1219,18 @@ type FlightSummary struct {
 	LatestSnapshotId        *openapi_types.UUID `json:"latest_snapshot_id"`
 	OldestInputAt           *time.Time          `json:"oldest_input_at"`
 	Overall                 *Direction          `json:"overall,omitempty"`
-	Registration            *string             `json:"registration"`
-	RegistrationId          *openapi_types.UUID `json:"registration_id"`
-	RouteId                 *openapi_types.UUID `json:"route_id"`
-	TargetAerodrome         *string             `json:"target_aerodrome"`
-	Title                   *string             `json:"title"`
-	UpdatedAt               time.Time           `json:"updated_at"`
+
+	// RefreshFailed true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+	RefreshFailed bool `json:"refresh_failed"`
+
+	// Refreshing true while a run is queued or running and the flight already has a snapshot
+	Refreshing      bool                `json:"refreshing"`
+	Registration    *string             `json:"registration"`
+	RegistrationId  *openapi_types.UUID `json:"registration_id"`
+	RouteId         *openapi_types.UUID `json:"route_id"`
+	TargetAerodrome *string             `json:"target_aerodrome"`
+	Title           *string             `json:"title"`
+	UpdatedAt       time.Time           `json:"updated_at"`
 }
 
 // FuelMargins defines model for FuelMargins.
@@ -1529,8 +1721,14 @@ type WindUnit string
 // AircraftTypeDeleteConflictResponse defines model for AircraftTypeDeleteConflictResponse.
 type AircraftTypeDeleteConflictResponse = AircraftTypeDeleteConflict
 
+// BriefingQueueFullResponse defines model for BriefingQueueFullResponse.
+type BriefingQueueFullResponse = Error
+
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse = Error
+
+// RefreshCooldownResponse defines model for RefreshCooldownResponse.
+type RefreshCooldownResponse = Error
 
 // TooManyRequestsResponse defines model for TooManyRequestsResponse.
 type TooManyRequestsResponse = Error
@@ -1562,6 +1760,12 @@ type AuthLoginParams struct {
 type ListFlightsParams struct {
 	// Limit Maximum number of flights to return (1 to 200, default 50)
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetBriefingStatusParams defines parameters for GetBriefingStatus.
+type GetBriefingStatusParams struct {
+	// IfNoneMatch Entity tags of earlier answers, comma separated, weak tags and `*` included
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
 }
 
 // ListStationPinsParams defines parameters for ListStationPins.
@@ -1724,7 +1928,7 @@ type ServerInterface interface {
 	// ListFlights List the authenticated user's flights with latest snapshot summary
 	// (GET /api/flights)
 	ListFlights(ctx *echo.Context, params ListFlightsParams) error
-	// CreateFlight Create a single-aerodrome quick-check flight and evaluate its initial briefing snapshot
+	// CreateFlight Create a single-aerodrome quick-check flight and queue its first briefing run
 	// (POST /api/flights)
 	CreateFlight(ctx *echo.Context) error
 	// DeleteFlight Delete a flight and all of its briefing snapshots
@@ -1733,13 +1937,19 @@ type ServerInterface interface {
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
 	// (GET /api/flights/{id})
 	GetFlight(ctx *echo.Context, id openapi_types.UUID) error
+	// CancelBriefingJob Cancel one briefing run of a flight
+	// (POST /api/flights/{id}/briefing-jobs/{job_id}/cancel)
+	CancelBriefingJob(ctx *echo.Context, id openapi_types.UUID, jobId openapi_types.UUID) error
+	// GetBriefingStatus Return the state and progress of the flight's newest briefing run
+	// (GET /api/flights/{id}/briefing-status)
+	GetBriefingStatus(ctx *echo.Context, id openapi_types.UUID, params GetBriefingStatusParams) error
 	// UnmarkFlightBriefed Clear the briefed mark on a flight
 	// (DELETE /api/flights/{id}/mark)
 	UnmarkFlightBriefed(ctx *echo.Context, id openapi_types.UUID) error
 	// MarkFlightBriefed Mark a flight as briefed against the latest or specified snapshot
 	// (POST /api/flights/{id}/mark)
 	MarkFlightBriefed(ctx *echo.Context, id openapi_types.UUID) error
-	// RefreshFlight Re-fetch weather for a flight and create a new briefing snapshot
+	// RefreshFlight Queue a briefing run which re-fetches weather and creates a new snapshot
 	// (POST /api/flights/{id}/refresh)
 	RefreshFlight(ctx *echo.Context, id openapi_types.UUID) error
 	// GetHealth Report that the API answers
@@ -2124,6 +2334,66 @@ func (w *ServerInterfaceWrapper) GetFlight(ctx *echo.Context) error {
 	return err
 }
 
+// CancelBriefingJob converts echo context to params.
+func (w *ServerInterfaceWrapper) CancelBriefingJob(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// ------------- Path parameter "job_id" -------------
+	var jobId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job_id", ctx.Param("job_id"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter job_id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.CancelBriefingJob(ctx, id, jobId)
+	return err
+}
+
+// GetBriefingStatus converts echo context to params.
+func (w *ServerInterfaceWrapper) GetBriefingStatus(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBriefingStatusParams
+
+	headers := ctx.Request().Header
+	// ------------- Optional header parameter "If-None-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-None-Match")]; found {
+		var IfNoneMatch string
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for If-None-Match, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-None-Match", valueList[0], &IfNoneMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter If-None-Match: %s", err))
+		}
+
+		params.IfNoneMatch = &IfNoneMatch
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetBriefingStatus(ctx, id, params)
+	return err
+}
+
 // UnmarkFlightBriefed converts echo context to params.
 func (w *ServerInterfaceWrapper) UnmarkFlightBriefed(ctx *echo.Context) error {
 	var err error
@@ -2370,6 +2640,8 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.DELETE(options.BaseURL+"/api/flights/:id", wrapper.DeleteFlight, options.OperationMiddlewares["deleteFlight"]...)
 	router.GET(options.BaseURL+"/api/flights/:id", wrapper.GetFlight, options.OperationMiddlewares["getFlight"]...)
 	router.POST(options.BaseURL+"/api/flights/:id/refresh", wrapper.RefreshFlight, options.OperationMiddlewares["refreshFlight"]...)
+	router.GET(options.BaseURL+"/api/flights/:id/briefing-status", wrapper.GetBriefingStatus, options.OperationMiddlewares["getBriefingStatus"]...)
+	router.POST(options.BaseURL+"/api/flights/:id/briefing-jobs/:job_id/cancel", wrapper.CancelBriefingJob, options.OperationMiddlewares["cancelBriefingJob"]...)
 	router.DELETE(options.BaseURL+"/api/flights/:id/mark", wrapper.UnmarkFlightBriefed, options.OperationMiddlewares["unmarkFlightBriefed"]...)
 	router.POST(options.BaseURL+"/api/flights/:id/mark", wrapper.MarkFlightBriefed, options.OperationMiddlewares["markFlightBriefed"]...)
 
@@ -2377,7 +2649,25 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 
 type AircraftTypeDeleteConflictResponseJSONResponse AircraftTypeDeleteConflict
 
+type BriefingQueueFullResponseResponseHeaders struct {
+	RetryAfter int
+}
+type BriefingQueueFullResponseJSONResponse struct {
+	Body Error
+
+	Headers BriefingQueueFullResponseResponseHeaders
+}
+
 type ErrorResponseJSONResponse Error
+
+type RefreshCooldownResponseResponseHeaders struct {
+	RetryAfter int
+}
+type RefreshCooldownResponseJSONResponse struct {
+	Body Error
+
+	Headers RefreshCooldownResponseResponseHeaders
+}
 
 type TooManyRequestsResponseJSONResponse Error
 
@@ -3874,16 +4164,16 @@ type CreateFlightResponseObject interface {
 	VisitCreateFlightResponse(w http.ResponseWriter) error
 }
 
-type CreateFlight201JSONResponse FlightDetail
+type CreateFlight202JSONResponse BriefingRunAccepted
 
-func (response CreateFlight201JSONResponse) VisitCreateFlightResponse(w http.ResponseWriter) error {
+func (response CreateFlight202JSONResponse) VisitCreateFlightResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(201)
+	w.WriteHeader(202)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3930,20 +4220,6 @@ func (response CreateFlight404JSONResponse) VisitCreateFlightResponse(w http.Res
 	return err
 }
 
-type CreateFlight409JSONResponse Error
-
-func (response CreateFlight409JSONResponse) VisitCreateFlightResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type CreateFlight422JSONResponse struct {
 	ValidationErrorResponseJSONResponse
 }
@@ -3956,6 +4232,29 @@ func (response CreateFlight422JSONResponse) VisitCreateFlightResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateFlight503JSONResponse struct {
+	BriefingQueueFullResponseJSONResponse
+}
+
+func (response CreateFlight503JSONResponse) VisitCreateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4137,6 +4436,224 @@ func (response GetFlightdefaultJSONResponse) VisitGetFlightResponse(w http.Respo
 	return err
 }
 
+type CancelBriefingJobRequestObject struct {
+	Id    openapi_types.UUID `json:"id"`
+	JobId openapi_types.UUID `json:"job_id"`
+}
+
+type CancelBriefingJobResponseObject interface {
+	VisitCancelBriefingJobResponse(w http.ResponseWriter) error
+}
+
+type CancelBriefingJob200JSONResponse BriefingStatus
+
+func (response CancelBriefingJob200JSONResponse) VisitCancelBriefingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelBriefingJob401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response CancelBriefingJob401JSONResponse) VisitCancelBriefingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelBriefingJob404JSONResponse Error
+
+func (response CancelBriefingJob404JSONResponse) VisitCancelBriefingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelBriefingJob422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response CancelBriefingJob422JSONResponse) VisitCancelBriefingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelBriefingJobdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CancelBriefingJobdefaultJSONResponse) VisitCancelBriefingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBriefingStatusRequestObject struct {
+	Id     openapi_types.UUID `json:"id"`
+	Params GetBriefingStatusParams
+}
+
+type GetBriefingStatusResponseObject interface {
+	VisitGetBriefingStatusResponse(w http.ResponseWriter) error
+}
+
+type GetBriefingStatus200ResponseHeaders struct {
+	CacheControl string
+	ETag         string
+}
+
+type GetBriefingStatus200JSONResponse struct {
+	Body    BriefingStatus
+	Headers GetBriefingStatus200ResponseHeaders
+}
+
+func (response GetBriefingStatus200JSONResponse) VisitGetBriefingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Cache-Control: %w", err)
+		}
+		w.Header().Set("Cache-Control", v)
+	}
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "ETag", response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header ETag: %w", err)
+		}
+		w.Header().Set("ETag", v)
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBriefingStatus304ResponseHeaders struct {
+	CacheControl string
+	ETag         string
+}
+
+type GetBriefingStatus304Response struct {
+	Headers GetBriefingStatus304ResponseHeaders
+}
+
+func (response GetBriefingStatus304Response) VisitGetBriefingStatusResponse(w http.ResponseWriter) error {
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Cache-Control: %w", err)
+		}
+		w.Header().Set("Cache-Control", v)
+	}
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "ETag", response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header ETag: %w", err)
+		}
+		w.Header().Set("ETag", v)
+	}
+	w.WriteHeader(304)
+	return nil
+}
+
+type GetBriefingStatus401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response GetBriefingStatus401JSONResponse) VisitGetBriefingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBriefingStatus404JSONResponse Error
+
+func (response GetBriefingStatus404JSONResponse) VisitGetBriefingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBriefingStatus422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response GetBriefingStatus422JSONResponse) VisitGetBriefingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBriefingStatusdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetBriefingStatusdefaultJSONResponse) VisitGetBriefingStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UnmarkFlightBriefedRequestObject struct {
 	Id openapi_types.UUID `json:"id"`
 }
@@ -4271,6 +4788,20 @@ func (response MarkFlightBriefed404JSONResponse) VisitMarkFlightBriefedResponse(
 	return err
 }
 
+type MarkFlightBriefed409JSONResponse Error
+
+func (response MarkFlightBriefed409JSONResponse) VisitMarkFlightBriefedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type MarkFlightBriefed422JSONResponse struct {
 	ValidationErrorResponseJSONResponse
 }
@@ -4312,16 +4843,16 @@ type RefreshFlightResponseObject interface {
 	VisitRefreshFlightResponse(w http.ResponseWriter) error
 }
 
-type RefreshFlight200JSONResponse FlightDetail
+type RefreshFlight202JSONResponse BriefingRunAccepted
 
-func (response RefreshFlight200JSONResponse) VisitRefreshFlightResponse(w http.ResponseWriter) error {
+func (response RefreshFlight202JSONResponse) VisitRefreshFlightResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
+	w.WriteHeader(202)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4354,20 +4885,6 @@ func (response RefreshFlight404JSONResponse) VisitRefreshFlightResponse(w http.R
 	return err
 }
 
-type RefreshFlight409JSONResponse Error
-
-func (response RefreshFlight409JSONResponse) VisitRefreshFlightResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type RefreshFlight422JSONResponse struct {
 	ValidationErrorResponseJSONResponse
 }
@@ -4380,6 +4897,52 @@ func (response RefreshFlight422JSONResponse) VisitRefreshFlightResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshFlight429JSONResponse struct {
+	RefreshCooldownResponseJSONResponse
+}
+
+func (response RefreshFlight429JSONResponse) VisitRefreshFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshFlight503JSONResponse struct {
+	BriefingQueueFullResponseJSONResponse
+}
+
+func (response RefreshFlight503JSONResponse) VisitRefreshFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5346,7 +5909,7 @@ type StrictServerInterface interface {
 	// ListFlights List the authenticated user's flights with latest snapshot summary
 	// (GET /api/flights)
 	ListFlights(ctx context.Context, request ListFlightsRequestObject) (ListFlightsResponseObject, error)
-	// CreateFlight Create a single-aerodrome quick-check flight and evaluate its initial briefing snapshot
+	// CreateFlight Create a single-aerodrome quick-check flight and queue its first briefing run
 	// (POST /api/flights)
 	CreateFlight(ctx context.Context, request CreateFlightRequestObject) (CreateFlightResponseObject, error)
 	// DeleteFlight Delete a flight and all of its briefing snapshots
@@ -5355,13 +5918,19 @@ type StrictServerInterface interface {
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
 	// (GET /api/flights/{id})
 	GetFlight(ctx context.Context, request GetFlightRequestObject) (GetFlightResponseObject, error)
+	// CancelBriefingJob Cancel one briefing run of a flight
+	// (POST /api/flights/{id}/briefing-jobs/{job_id}/cancel)
+	CancelBriefingJob(ctx context.Context, request CancelBriefingJobRequestObject) (CancelBriefingJobResponseObject, error)
+	// GetBriefingStatus Return the state and progress of the flight's newest briefing run
+	// (GET /api/flights/{id}/briefing-status)
+	GetBriefingStatus(ctx context.Context, request GetBriefingStatusRequestObject) (GetBriefingStatusResponseObject, error)
 	// UnmarkFlightBriefed Clear the briefed mark on a flight
 	// (DELETE /api/flights/{id}/mark)
 	UnmarkFlightBriefed(ctx context.Context, request UnmarkFlightBriefedRequestObject) (UnmarkFlightBriefedResponseObject, error)
 	// MarkFlightBriefed Mark a flight as briefed against the latest or specified snapshot
 	// (POST /api/flights/{id}/mark)
 	MarkFlightBriefed(ctx context.Context, request MarkFlightBriefedRequestObject) (MarkFlightBriefedResponseObject, error)
-	// RefreshFlight Re-fetch weather for a flight and create a new briefing snapshot
+	// RefreshFlight Queue a briefing run which re-fetches weather and creates a new snapshot
 	// (POST /api/flights/{id}/refresh)
 	RefreshFlight(ctx context.Context, request RefreshFlightRequestObject) (RefreshFlightResponseObject, error)
 	// GetHealth Report that the API answers
@@ -6041,6 +6610,58 @@ func (sh *strictHandler) GetFlight(ctx *echo.Context, id openapi_types.UUID) err
 		return err
 	} else if validResponse, ok := response.(GetFlightResponseObject); ok {
 		return validResponse.VisitGetFlightResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// CancelBriefingJob operation middleware
+func (sh *strictHandler) CancelBriefingJob(ctx *echo.Context, id openapi_types.UUID, jobId openapi_types.UUID) error {
+	var request CancelBriefingJobRequestObject
+
+	request.Id = id
+	request.JobId = jobId
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.CancelBriefingJob(ctx.Request().Context(), request.(CancelBriefingJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelBriefingJob")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(CancelBriefingJobResponseObject); ok {
+		return validResponse.VisitCancelBriefingJobResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// GetBriefingStatus operation middleware
+func (sh *strictHandler) GetBriefingStatus(ctx *echo.Context, id openapi_types.UUID, params GetBriefingStatusParams) error {
+	var request GetBriefingStatusRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetBriefingStatus(ctx.Request().Context(), request.(GetBriefingStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBriefingStatus")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetBriefingStatusResponseObject); ok {
+		return validResponse.VisitGetBriefingStatusResponse(ctx.Response())
 	} else if response != nil {
 		return fmt.Errorf("unexpected response type: %T", response)
 	}

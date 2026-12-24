@@ -13,8 +13,8 @@ import (
 
 const cancelBriefingJobByUser = `-- name: CancelBriefingJobByUser :one
 UPDATE app.briefing_job
-SET state = 'canceled',
-    cancel_reason = 'user',
+SET state = CASE WHEN expires_at <= statement_timestamp() THEN 'expired' ELSE 'canceled' END,
+    cancel_reason = CASE WHEN expires_at > statement_timestamp() THEN 'user' END,
     claimed_by = NULL,
     lease_until = NULL,
     finished_at = statement_timestamp(),
@@ -35,6 +35,7 @@ type CancelBriefingJobByUserParams struct {
 	UserID           uuid.UUID `json:"user_id"`
 }
 
+// an overdue job expires instead, so that a cancel cannot hide a failed refresh
 func (q *Queries) CancelBriefingJobByUser(ctx context.Context, arg CancelBriefingJobByUserParams) (AppBriefingJob, error) {
 	row := q.db.QueryRow(ctx, cancelBriefingJobByUser,
 		arg.RetentionSeconds,
@@ -125,6 +126,27 @@ func (q *Queries) ClaimNextBriefingJob(ctx context.Context, arg ClaimNextBriefin
 	return i, err
 }
 
+const countQueuedBriefingJobs = `-- name: CountQueuedBriefingJobs :one
+SELECT
+    count(*) FILTER (WHERE user_id = $1) AS user_count,
+    count(*) AS total_count
+FROM app.briefing_job
+WHERE state = 'queued'
+`
+
+type CountQueuedBriefingJobsRow struct {
+	UserCount  int64 `json:"user_count"`
+	TotalCount int64 `json:"total_count"`
+}
+
+// the total spans all users, it limits the queue of the service
+func (q *Queries) CountQueuedBriefingJobs(ctx context.Context, userID uuid.UUID) (CountQueuedBriefingJobsRow, error) {
+	row := q.db.QueryRow(ctx, countQueuedBriefingJobs, userID)
+	var i CountQueuedBriefingJobsRow
+	err := row.Scan(&i.UserCount, &i.TotalCount)
+	return i, err
+}
+
 const deleteBriefingJobsByFlightID = `-- name: DeleteBriefingJobsByFlightID :exec
 DELETE FROM app.briefing_job
 WHERE flight_id = $1 AND user_id = $2
@@ -143,15 +165,34 @@ func (q *Queries) DeleteBriefingJobsByFlightID(ctx context.Context, arg DeleteBr
 const deleteRetiredBriefingJobs = `-- name: DeleteRetiredBriefingJobs :execrows
 DELETE FROM app.briefing_job
 WHERE id IN (
-    SELECT id
-    FROM app.briefing_job
-    WHERE retain_until <= statement_timestamp()
-    ORDER BY retain_until
+    SELECT job.id
+    FROM app.briefing_job job
+    WHERE job.retain_until <= statement_timestamp()
+      AND (
+          job.state = 'canceled'
+          OR (job.state = 'succeeded' AND NOT EXISTS (
+              SELECT 1
+              FROM app.briefing_job earlier
+              WHERE earlier.flight_id = job.flight_id
+                AND earlier.state IN ('failed', 'expired')
+                AND (earlier.enqueued_at, earlier.id) < (job.enqueued_at, job.id)
+          ))
+          OR (job.state IN ('failed', 'expired') AND EXISTS (
+              SELECT 1
+              FROM app.briefing_job later
+              WHERE later.flight_id = job.flight_id
+                AND later.state IN ('succeeded', 'failed', 'expired')
+                AND (later.enqueued_at, later.id) > (job.enqueued_at, job.id)
+          ))
+      )
+    ORDER BY job.retain_until
     LIMIT $1::integer
     FOR UPDATE SKIP LOCKED
 )
 `
 
+// keeps the failed or expired job behind last_run_failed until a later job of the flight ends with a result, and
+// a succeeded job until the failed or expired ones before it are gone, so that none of them counts as the last run
 func (q *Queries) DeleteRetiredBriefingJobs(ctx context.Context, batchSize int32) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteRetiredBriefingJobs, batchSize)
 	if err != nil {
@@ -316,6 +357,7 @@ SELECT
     cancel_reason, snapshot_id, enqueued_at, started_at, finished_at, expires_at, retain_until
 FROM app.briefing_job
 WHERE flight_id = $1 AND user_id = $2 AND state IN ('queued', 'running')
+FOR SHARE
 `
 
 type GetActiveBriefingJobByFlightIDParams struct {
@@ -323,6 +365,7 @@ type GetActiveBriefingJobByFlightIDParams struct {
 	UserID   uuid.UUID `json:"user_id"`
 }
 
+// the lock keeps the job active until the caller's transaction ends
 func (q *Queries) GetActiveBriefingJobByFlightID(ctx context.Context, arg GetActiveBriefingJobByFlightIDParams) (AppBriefingJob, error) {
 	row := q.db.QueryRow(ctx, getActiveBriefingJobByFlightID, arg.FlightID, arg.UserID)
 	var i AppBriefingJob
@@ -368,6 +411,54 @@ func (q *Queries) GetBriefingQueueStats(ctx context.Context) (GetBriefingQueueSt
 	return i, err
 }
 
+const getRefreshCooldownRemaining = `-- name: GetRefreshCooldownRemaining :one
+SELECT GREATEST(
+    $1::double precision - EXTRACT(EPOCH FROM statement_timestamp() - finished_at), 0
+)::double precision AS remaining_seconds
+FROM app.briefing_job
+WHERE id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = $2 AND j.user_id = $3
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
+  AND state = 'succeeded'
+`
+
+type GetRefreshCooldownRemainingParams struct {
+	CooldownSeconds float64   `json:"cooldown_seconds"`
+	FlightID        uuid.UUID `json:"flight_id"`
+	UserID          uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetRefreshCooldownRemaining(ctx context.Context, arg GetRefreshCooldownRemainingParams) (float64, error) {
+	row := q.db.QueryRow(ctx, getRefreshCooldownRemaining, arg.CooldownSeconds, arg.FlightID, arg.UserID)
+	var remaining_seconds float64
+	err := row.Scan(&remaining_seconds)
+	return remaining_seconds, err
+}
+
+const hasBriefingJob = `-- name: HasBriefingJob :one
+SELECT EXISTS (
+    SELECT 1 FROM app.briefing_job
+    WHERE id = $1 AND flight_id = $2 AND user_id = $3
+)
+`
+
+type HasBriefingJobParams struct {
+	ID       uuid.UUID `json:"id"`
+	FlightID uuid.UUID `json:"flight_id"`
+	UserID   uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) HasBriefingJob(ctx context.Context, arg HasBriefingJobParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasBriefingJob, arg.ID, arg.FlightID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const raiseFlightBriefingSequence = `-- name: RaiseFlightBriefingSequence :one
 UPDATE app.flight_briefing_sequence
 SET seq = seq + 1
@@ -391,7 +482,10 @@ SET state = CASE
     END,
     claimed_by = NULL,
     lease_until = NULL,
-    progress = '{}'::jsonb,
+    progress = CASE
+        WHEN expires_at > statement_timestamp() AND attempt < $1::integer THEN '{}'::jsonb
+        ELSE progress
+    END,
     error_code = CASE
         WHEN expires_at > statement_timestamp() AND attempt >= $1::integer
         THEN $2::text
@@ -490,26 +584,68 @@ func (q *Queries) RenewBriefingJobLease(ctx context.Context, arg RenewBriefingJo
 	return result.RowsAffected(), nil
 }
 
-const requeueBriefingJob = `-- name: RequeueBriefingJob :execrows
+const requeueBriefingJob = `-- name: RequeueBriefingJob :one
 UPDATE app.briefing_job
-SET state = 'queued',
+SET state = CASE WHEN expires_at <= statement_timestamp() THEN 'expired' ELSE 'queued' END,
     claimed_by = NULL,
     lease_until = NULL,
-    progress = '{}'::jsonb
-WHERE id = $1
+    progress = CASE WHEN expires_at <= statement_timestamp() THEN progress ELSE '{}'::jsonb END,
+    finished_at = CASE WHEN expires_at <= statement_timestamp() THEN statement_timestamp() END,
+    retain_until = CASE
+        WHEN expires_at <= statement_timestamp()
+        THEN statement_timestamp() + make_interval(secs => $1::double precision)
+    END
+WHERE id = $2
   AND state = 'running'
-  AND claimed_by = $2::text
-  AND attempt = $3
+  AND claimed_by = $3::text
+  AND attempt = $4
+RETURNING state
 `
 
 type RequeueBriefingJobParams struct {
+	RetentionSeconds float64   `json:"retention_seconds"`
+	ID               uuid.UUID `json:"id"`
+	ClaimedBy        string    `json:"claimed_by"`
+	Attempt          int32     `json:"attempt"`
+}
+
+// an overdue job expires instead, because no worker would claim it again
+func (q *Queries) RequeueBriefingJob(ctx context.Context, arg RequeueBriefingJobParams) (string, error) {
+	row := q.db.QueryRow(ctx, requeueBriefingJob,
+		arg.RetentionSeconds,
+		arg.ID,
+		arg.ClaimedBy,
+		arg.Attempt,
+	)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
+const setBriefingJobProgress = `-- name: SetBriefingJobProgress :execrows
+UPDATE app.briefing_job
+SET progress = $1
+WHERE id = $2
+  AND state = 'running'
+  AND claimed_by = $3::text
+  AND attempt = $4
+  AND expires_at > statement_timestamp()
+`
+
+type SetBriefingJobProgressParams struct {
+	Progress  []byte    `json:"progress"`
 	ID        uuid.UUID `json:"id"`
 	ClaimedBy string    `json:"claimed_by"`
 	Attempt   int32     `json:"attempt"`
 }
 
-func (q *Queries) RequeueBriefingJob(ctx context.Context, arg RequeueBriefingJobParams) (int64, error) {
-	result, err := q.db.Exec(ctx, requeueBriefingJob, arg.ID, arg.ClaimedBy, arg.Attempt)
+func (q *Queries) SetBriefingJobProgress(ctx context.Context, arg SetBriefingJobProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setBriefingJobProgress,
+		arg.Progress,
+		arg.ID,
+		arg.ClaimedBy,
+		arg.Attempt,
+	)
 	if err != nil {
 		return 0, err
 	}

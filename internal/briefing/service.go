@@ -20,7 +20,7 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
-// Service orchestrates weather retrieval, deterministic minima evaluation, and flight/snapshot persistence.
+// Service holds the inputs of the briefing evaluation and reads and changes stored flights.
 type Service struct {
 	pool           *pgxpool.Pool
 	rules          *rules.Rules
@@ -156,63 +156,6 @@ func (s *Service) GetQuickCheckDefaults(ctx context.Context, userID uuid.UUID) (
 	}, nil
 }
 
-// CreateQuickCheck creates a single-aerodrome quick-check flight and its initial briefing snapshot.
-// ctx: Request context.
-// userID: Authenticated user UUID.
-// params: Validated quick-check flight parameters.
-func (s *Service) CreateQuickCheck(
-	ctx context.Context,
-	userID uuid.UUID,
-	params CreateQuickCheckParams,
-) (FlightDetail, error) {
-	if s.pool == nil {
-		return FlightDetail{}, ErrNilPool
-	}
-	if s.rules == nil {
-		return FlightDetail{}, ErrNilRules
-	}
-
-	norm, err := validateCreateQuickCheckParams(params)
-	if err != nil {
-		return FlightDetail{}, err
-	}
-
-	evalOut, err := s.evaluateQuickCheckSnapshot(
-		ctx,
-		userID,
-		norm.TargetAerodrome,
-		norm.ETDUTC,
-		norm.ETDBeforeMin,
-		norm.ETDAfterMin,
-		norm.RegistrationID,
-		false,
-		false,
-		true,
-	)
-	if err != nil {
-		return FlightDetail{}, err
-	}
-
-	createdFlight, createdSnap, err := s.createQuickCheckFlightTx(
-		ctx,
-		userID,
-		norm,
-		evalOut.flightParams,
-		evalOut.evalRes,
-		evalOut.seedState,
-	)
-	if err != nil {
-		return FlightDetail{}, err
-	}
-
-	snapDetail := assembleSnapshotDetail(createdSnap, evalOut.flightParams, evalOut.evalRes)
-	return FlightDetail{
-		Flight:          mapFlightSummary(createdFlight, evalOut.regLabel, &snapDetail),
-		LatestSnapshot:  &snapDetail,
-		ChangeSinceMark: []SnapshotChangeItem{},
-	}, nil
-}
-
 // GetFlight returns a flight, its latest snapshot, and any change-since-mark diff.
 // ctx: Request context.
 // userID: Authenticated user UUID.
@@ -224,7 +167,7 @@ func (s *Service) GetFlight(ctx context.Context, userID, flightID uuid.UUID) (Fl
 	return s.loadFlightDetailTx(ctx, userID, flightID)
 }
 
-// ListFlights lists the authenticated user's flights with their latest snapshot summary.
+// ListFlights lists the authenticated user's flights with their latest snapshot summary and newest job.
 // ctx: Request context.
 // userID: Authenticated user UUID.
 // limit: Optional maximum number of rows (defaults to 50, capped at 200).
@@ -255,80 +198,6 @@ func (s *Service) ListFlights(ctx context.Context, userID uuid.UUID, limit *int)
 	return items, nil
 }
 
-// RefreshFlight re-fetches weather (bypassing cache subject to AWC cooldown) and appends a refresh snapshot.
-// ctx: Request context.
-// userID: Authenticated user UUID.
-// flightID: Target flight UUID.
-func (s *Service) RefreshFlight(ctx context.Context, userID, flightID uuid.UUID) (FlightDetail, error) {
-	if s.pool == nil {
-		return FlightDetail{}, ErrNilPool
-	}
-	if s.rules == nil {
-		return FlightDetail{}, ErrNilRules
-	}
-
-	q := sqlc.New(s.pool)
-	flight, err := q.GetFlightByID(ctx, sqlc.GetFlightByIDParams{ID: flightID, UserID: userID})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return FlightDetail{}, ErrFlightNotFound
-		}
-		return FlightDetail{}, fmt.Errorf("failed to load flight: %w", err)
-	}
-	if flight.TargetAerodrome == nil {
-		return FlightDetail{}, ErrAerodromeNotFound
-	}
-
-	evalOut, err := s.evaluateQuickCheckSnapshot(
-		ctx,
-		userID,
-		*flight.TargetAerodrome,
-		flight.EtdUtc,
-		toIntPtr(flight.EtdBeforeMin),
-		toIntPtr(flight.EtdAfterMin),
-		flight.RegistrationID,
-		true,
-		true,
-		false,
-	)
-	if err != nil {
-		return FlightDetail{}, err
-	}
-
-	var detail FlightDetail
-	err = db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
-		tq := sqlc.New(tx)
-		locked, lockErr := lockFlightForUpdate(txCtx, tq, userID, flightID)
-		if lockErr != nil {
-			return lockErr
-		}
-		if !flightBriefingInputsEqual(locked, flight) {
-			return fmt.Errorf("%w: flight parameters changed concurrently", ErrConflict)
-		}
-		if _, _, appErr := appendNextSnapshotTx(
-			txCtx,
-			tq,
-			userID,
-			flightID,
-			TriggerRefresh,
-			s.appVersion,
-			evalOut.flightParams,
-			evalOut.evalRes,
-			evalOut.seedState,
-		); appErr != nil {
-			return appErr
-		}
-		var loadErr error
-		detail, loadErr = loadFlightDetailInTx(txCtx, tq, userID, locked)
-		return loadErr
-	})
-	if err != nil {
-		return FlightDetail{}, err
-	}
-
-	return detail, nil
-}
-
 // MarkFlightBriefed marks a flight as briefed against snapshotID (or the latest snapshot when nil).
 // ctx: Request context.
 // userID: Authenticated user UUID.
@@ -350,9 +219,22 @@ func (s *Service) MarkFlightBriefed(
 		if _, lockErr := lockFlightForUpdate(txCtx, q, userID, flightID); lockErr != nil {
 			return lockErr
 		}
-		targetSnapID, snapErr := resolveMarkTargetSnapshotID(txCtx, q, userID, flightID, snapshotID)
-		if snapErr != nil {
-			return snapErr
+		latest, latestErr := q.GetLatestSnapshotByFlightID(txCtx, sqlc.GetLatestSnapshotByFlightIDParams{
+			FlightID: flightID,
+			UserID:   userID,
+		})
+		if latestErr != nil {
+			if errors.Is(latestErr, pgx.ErrNoRows) {
+				return ErrNoSnapshot
+			}
+			return fmt.Errorf("failed to load latest snapshot for mark: %w", latestErr)
+		}
+		targetSnapID := latest.ID
+		if snapshotID != nil {
+			if snapErr := verifyFlightSnapshot(txCtx, q, userID, flightID, *snapshotID); snapErr != nil {
+				return snapErr
+			}
+			targetSnapID = *snapshotID
 		}
 
 		updated, markErr := q.MarkFlightBriefed(txCtx, sqlc.MarkFlightBriefedParams{
