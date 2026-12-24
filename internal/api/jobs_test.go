@@ -179,7 +179,6 @@ type heldWeatherFetcher struct {
 func (f heldWeatherFetcher) FetchBatch(
 	ctx context.Context,
 	reqs []weather.FetchRequest,
-	bypassCache bool,
 ) ([]weather.FetchResult, []error) {
 	if reqs[0].StationICAO == "LZZ1" {
 		select {
@@ -187,7 +186,7 @@ func (f heldWeatherFetcher) FetchBatch(
 		case <-ctx.Done():
 		}
 	}
-	return f.stubWeatherFetcher.FetchBatch(ctx, reqs, bypassCache)
+	return f.stubWeatherFetcher.FetchBatch(ctx, reqs)
 }
 
 // jobsEnv is a handler whose worker does not run until the test starts it.

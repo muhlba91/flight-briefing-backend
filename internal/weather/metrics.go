@@ -25,7 +25,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{metricLabelKind, "outcome"}),
 		awcCacheEventsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "weather_awc_cache_events_total",
-			Help: "Number of weather cache lookups by report kind and event (hit, miss, bypass, cooldown).",
+			Help: "Number of weather cache lookups by report kind and event (hit, miss, cooldown).",
 		}, []string{metricLabelKind, "event"}),
 		awcSemaphoreWaitDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "weather_awc_semaphore_wait_seconds",

@@ -59,9 +59,11 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `serve` | `--auth-rate-limit` | `AUTH_RATE_LIMIT` | `20` (requests/min per IP) |
 | `serve` | `--awc-base-url` | `AWC_BASE_URL` | `https://aviationweather.gov` |
 | `serve` | `--awc-timeout` | `AWC_TIMEOUT` | `10s` (max `19875ms`) |
-| `serve` | `--awc-metar-cache-ttl` | `AWC_METAR_CACHE_TTL` | `5m` |
-| `serve` | `--awc-taf-cache-ttl` | `AWC_TAF_CACHE_TTL` | `10m` |
-| `serve` | `--awc-refresh-cooldown` | `AWC_REFRESH_COOLDOWN` | `15s` |
+| `serve` | `--awc-metar-cache-margin` | `AWC_METAR_CACHE_MARGIN` | `1m` |
+| `serve` | `--awc-metar-cache-max` | `AWC_METAR_CACHE_MAX` | `20m` |
+| `serve` | `--awc-metar-default-interval` | `AWC_METAR_DEFAULT_INTERVAL` | `30m` |
+| `serve` | `--awc-taf-cache-ttl` | `AWC_TAF_CACHE_TTL` | `40m` |
+| `serve` | `--awc-cache-recheck` | `AWC_CACHE_RECHECK` | `1m` |
 | `serve` | `--awc-max-concurrency` | `AWC_MAX_CONCURRENCY` | `8` |
 | `serve` | `--job-workers` | `JOB_WORKERS` | `2` |
 | `serve` | `--job-poll-interval` | `JOB_POLL_INTERVAL` | `1s` |

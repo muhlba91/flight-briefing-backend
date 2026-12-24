@@ -5113,7 +5113,6 @@ type blockingStubFetcher struct {
 func (f *blockingStubFetcher) FetchBatch(
 	ctx context.Context,
 	reqs []weather.FetchRequest,
-	_ bool,
 ) ([]weather.FetchResult, []error) {
 	results := make([]weather.FetchResult, len(reqs))
 	errs := make([]error, len(reqs))
@@ -5176,7 +5175,6 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 			svc,
 			[]weather.SelectedStation{{Station: stOwn, Category: weather.StationCategoryOwn}},
 			now,
-			false,
 		)
 		elapsed := time.Since(start)
 
@@ -5239,7 +5237,6 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 				{Station: stRef, Category: weather.StationCategoryReference, DistanceNM: 10},
 			},
 			now,
-			false,
 		)
 		require.NoError(t, parentCtx.Err())
 
@@ -5676,4 +5673,39 @@ func reverseStrings(in []string) []string {
 		out[i] = in[len(in)-1-i]
 	}
 	return out
+}
+
+type recordingFetcher struct {
+	reqs []weather.FetchRequest
+}
+
+func (f *recordingFetcher) FetchBatch(
+	_ context.Context,
+	reqs []weather.FetchRequest,
+) ([]weather.FetchResult, []error) {
+	f.reqs = append(f.reqs, reqs...)
+	return make([]weather.FetchResult, len(reqs)), make([]error, len(reqs))
+}
+
+func TestFetchAndParseStations_PassesMetarInterval(t *testing.T) {
+	t.Parallel()
+
+	fetcher := &recordingFetcher{}
+	svc := briefing.NewService(nil, loadTestRules(t), fetcher, nil, "test", nil)
+	hourly := &weather.MetarHours{IntervalMin: 60}
+
+	briefing.FetchAndParseStationsForTest(context.Background(), svc, []weather.SelectedStation{
+		{
+			Station: weather.Station{
+				ICAO:    "LZA1",
+				Reports: []string{"metar"},
+				Hours:   weather.StationHours{Metar: hourly},
+			},
+		},
+		{Station: weather.Station{ICAO: "LZA2", Reports: []string{"metar"}}},
+	}, utcTime(2026, time.December, 26, 9, 15))
+
+	require.Len(t, fetcher.reqs, 2)
+	assert.Equal(t, time.Hour, fetcher.reqs[0].MetarInterval)
+	assert.Zero(t, fetcher.reqs[1].MetarInterval)
 }

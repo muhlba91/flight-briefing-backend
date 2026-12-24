@@ -14,7 +14,7 @@ import (
 
 // WeatherFetcher fetches single-station weather reports concurrently.
 type WeatherFetcher interface {
-	FetchBatch(ctx context.Context, reqs []weather.FetchRequest, bypassCache bool) ([]weather.FetchResult, []error)
+	FetchBatch(ctx context.Context, reqs []weather.FetchRequest) ([]weather.FetchResult, []error)
 }
 
 // Direction summarizes a rating and optional sub-type.

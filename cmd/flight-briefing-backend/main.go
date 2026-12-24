@@ -142,12 +142,14 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 
 	weatherMetrics := weather.NewMetrics(registry)
 	awcClient := weather.NewAWCClient(weather.AWCConfig{
-		BaseURL:         cfg.AWCBaseURL,
-		Timeout:         cfg.AWCTimeout,
-		MetarTTL:        cfg.AWCMetarCacheTTL,
-		TafTTL:          cfg.AWCTafCacheTTL,
-		RefreshCooldown: cfg.AWCRefreshCooldown,
-		MaxConcurrency:  cfg.AWCMaxConcurrency,
+		BaseURL:              cfg.AWCBaseURL,
+		Timeout:              cfg.AWCTimeout,
+		MetarCacheMargin:     cfg.AWCMetarCacheMargin,
+		MetarCacheMax:        cfg.AWCMetarCacheMax,
+		MetarDefaultInterval: cfg.AWCMetarDefaultInterval,
+		TafTTL:               cfg.AWCTafCacheTTL,
+		CacheRecheck:         cfg.AWCCacheRecheck,
+		MaxConcurrency:       cfg.AWCMaxConcurrency,
 	}, weatherMetrics)
 	briefingService := briefing.NewService(pool, loadedRules, awcClient, weatherMetrics, Version, logger)
 

@@ -524,7 +524,7 @@ type FetchResult struct {
 	RawText string
 	// FetchedAt is the UTC timestamp when the payload was fetched from upstream.
 	FetchedAt time.Time
-	// CacheHit is true when served from the in-memory TTL cache.
+	// CacheHit is true when served from the in-memory cache.
 	CacheHit bool
 }
 
@@ -534,6 +534,8 @@ type FetchRequest struct {
 	StationICAO string
 	// Kind is "metar" or "taf".
 	Kind string
+	// MetarInterval is the METAR report interval of the station, defaults to the client's MetarDefaultInterval.
+	MetarInterval time.Duration
 }
 
 // AllReadings returns every individual wind reading represented by w.

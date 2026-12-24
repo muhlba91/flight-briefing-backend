@@ -36,9 +36,11 @@ const (
 	defaultAuthRateLimit       = 20
 	defaultAWCBaseURL          = "https://aviationweather.gov"
 	defaultAWCTimeout          = 10 * time.Second
-	defaultAWCMetarCacheTTL    = 5 * time.Minute
-	defaultAWCTafCacheTTL      = 10 * time.Minute
-	defaultAWCRefreshCool      = 15 * time.Second
+	defaultAWCMetarMargin      = time.Minute
+	defaultAWCMetarMax         = 20 * time.Minute
+	defaultAWCMetarInterval    = 30 * time.Minute
+	defaultAWCTafCacheTTL      = 40 * time.Minute
+	defaultAWCCacheRecheck     = time.Minute
 	defaultAWCMaxConcurrency   = 8
 	defaultJobWorkers          = 2
 	defaultJobPollInterval     = time.Second
@@ -113,12 +115,16 @@ type Config struct {
 	AWCBaseURL string `default:"${awc_base_url}" env:"AWC_BASE_URL" help:"Base URL of the NOAA Aviation Weather Center API."`
 	// AWCTimeout is the per-request HTTP timeout for AWC fetches, defaults to 10s.
 	AWCTimeout time.Duration `default:"${awc_timeout}" env:"AWC_TIMEOUT" help:"Per-request timeout for NOAA AWC fetches."`
-	// AWCMetarCacheTTL is the in-memory cache TTL for METAR responses, defaults to 5m.
-	AWCMetarCacheTTL time.Duration `default:"${awc_metar_cache_ttl}" env:"AWC_METAR_CACHE_TTL" help:"In-memory cache TTL for METAR responses."`
-	// AWCTafCacheTTL is the in-memory cache TTL for TAF responses, defaults to 10m.
-	AWCTafCacheTTL time.Duration `default:"${awc_taf_cache_ttl}" env:"AWC_TAF_CACHE_TTL" help:"In-memory cache TTL for TAF responses."`
-	// AWCRefreshCooldown is the minimum interval between forced cache-bypass fetches, defaults to 15s.
-	AWCRefreshCooldown time.Duration `default:"${awc_refresh_cooldown}" env:"AWC_REFRESH_COOLDOWN" help:"Minimum cooldown between forced AWC refreshes."`
+	// AWCMetarCacheMargin is added to the time the next METAR is due, defaults to 1m.
+	AWCMetarCacheMargin time.Duration `default:"${awc_metar_cache_margin}" env:"AWC_METAR_CACHE_MARGIN" help:"Time added to the time the next METAR is due."`
+	// AWCMetarCacheMax is the longest a METAR is cached after its fetch, defaults to 20m.
+	AWCMetarCacheMax time.Duration `default:"${awc_metar_cache_max}" env:"AWC_METAR_CACHE_MAX" help:"Longest time a METAR is cached."`
+	// AWCMetarDefaultInterval is the report interval of a station without a known one, defaults to 30m.
+	AWCMetarDefaultInterval time.Duration `default:"${awc_metar_default_interval}" env:"AWC_METAR_DEFAULT_INTERVAL" help:"METAR interval of a station without a known one."`
+	// AWCTafCacheTTL is the longest a TAF is cached after its fetch, defaults to 40m.
+	AWCTafCacheTTL time.Duration `default:"${awc_taf_cache_ttl}" env:"AWC_TAF_CACHE_TTL" help:"Longest time a TAF is cached."`
+	// AWCCacheRecheck is the shortest a fetched answer is cached, defaults to 1m.
+	AWCCacheRecheck time.Duration `default:"${awc_cache_recheck}" env:"AWC_CACHE_RECHECK" help:"Shortest time a weather answer is cached."`
 	// AWCMaxConcurrency is the maximum number of concurrent outbound AWC requests, defaults to 8.
 	AWCMaxConcurrency int `default:"${awc_max_concurrency}" env:"AWC_MAX_CONCURRENCY" help:"Maximum concurrent outbound AWC requests."`
 	// JobWorkers is the number of briefing jobs run at the same time, defaults to 2.
@@ -177,29 +183,31 @@ func Parse(args []string) (*CLI, error) {
 		kong.Name("flight-briefing-backend"),
 		kong.Resolvers(emptyEnvFallbackResolver()),
 		kong.Vars{
-			"log_level":               defaultLogLevel,
-			"api_address":             defaultAPIAddress,
-			"internal_address":        defaultInternalAddress,
-			"session_sliding_ttl":     defaultSessionSlidingTTL.String(),
-			"session_max_ttl":         defaultSessionMaxTTL.String(),
-			"auth_rate_limit":         strconv.Itoa(defaultAuthRateLimit),
-			"awc_base_url":            defaultAWCBaseURL,
-			"awc_timeout":             defaultAWCTimeout.String(),
-			"awc_metar_cache_ttl":     defaultAWCMetarCacheTTL.String(),
-			"awc_taf_cache_ttl":       defaultAWCTafCacheTTL.String(),
-			"awc_refresh_cooldown":    defaultAWCRefreshCool.String(),
-			"awc_max_concurrency":     strconv.Itoa(defaultAWCMaxConcurrency),
-			"job_workers":             strconv.Itoa(defaultJobWorkers),
-			"job_poll_interval":       defaultJobPollInterval.String(),
-			"job_lease_ttl":           defaultJobLeaseTTL.String(),
-			"job_renew_interval":      defaultJobRenewInterval.String(),
-			"job_sweep_interval":      defaultJobSweepInterval.String(),
-			"job_max_attempts":        strconv.Itoa(defaultJobMaxAttempts),
-			"job_max_age":             defaultJobMaxAge.String(),
-			"job_retention":           defaultJobRetention.String(),
-			"job_refresh_cooldown":    defaultJobRefreshCooldown.String(),
-			"job_max_queued_per_user": strconv.Itoa(defaultJobMaxQueuedPerUser),
-			"job_max_queued":          strconv.Itoa(defaultJobMaxQueued),
+			"log_level":                  defaultLogLevel,
+			"api_address":                defaultAPIAddress,
+			"internal_address":           defaultInternalAddress,
+			"session_sliding_ttl":        defaultSessionSlidingTTL.String(),
+			"session_max_ttl":            defaultSessionMaxTTL.String(),
+			"auth_rate_limit":            strconv.Itoa(defaultAuthRateLimit),
+			"awc_base_url":               defaultAWCBaseURL,
+			"awc_timeout":                defaultAWCTimeout.String(),
+			"awc_metar_cache_margin":     defaultAWCMetarMargin.String(),
+			"awc_metar_cache_max":        defaultAWCMetarMax.String(),
+			"awc_metar_default_interval": defaultAWCMetarInterval.String(),
+			"awc_taf_cache_ttl":          defaultAWCTafCacheTTL.String(),
+			"awc_cache_recheck":          defaultAWCCacheRecheck.String(),
+			"awc_max_concurrency":        strconv.Itoa(defaultAWCMaxConcurrency),
+			"job_workers":                strconv.Itoa(defaultJobWorkers),
+			"job_poll_interval":          defaultJobPollInterval.String(),
+			"job_lease_ttl":              defaultJobLeaseTTL.String(),
+			"job_renew_interval":         defaultJobRenewInterval.String(),
+			"job_sweep_interval":         defaultJobSweepInterval.String(),
+			"job_max_attempts":           strconv.Itoa(defaultJobMaxAttempts),
+			"job_max_age":                defaultJobMaxAge.String(),
+			"job_retention":              defaultJobRetention.String(),
+			"job_refresh_cooldown":       defaultJobRefreshCooldown.String(),
+			"job_max_queued_per_user":    strconv.Itoa(defaultJobMaxQueuedPerUser),
+			"job_max_queued":             strconv.Itoa(defaultJobMaxQueued),
 		},
 	)
 	if err != nil {
@@ -258,19 +266,39 @@ func validateServeConfig(cfg Config) error {
 	}); err != nil {
 		return err
 	}
-	if cfg.AWCMetarCacheTTL <= 0 {
-		return fmt.Errorf("%w: awc_metar_cache_ttl must be positive", errInvalidConfig)
-	}
-	if cfg.AWCTafCacheTTL <= 0 {
-		return fmt.Errorf("%w: awc_taf_cache_ttl must be positive", errInvalidConfig)
-	}
-	if cfg.AWCRefreshCooldown <= 0 {
-		return fmt.Errorf("%w: awc_refresh_cooldown must be positive", errInvalidConfig)
+	if err = validateCacheConfig(cfg); err != nil {
+		return err
 	}
 	if cfg.AWCMaxConcurrency <= 0 {
 		return fmt.Errorf("%w: awc_max_concurrency must be positive", errInvalidConfig)
 	}
 	return validateJobConfig(cfg)
+}
+
+func validateCacheConfig(cfg Config) error {
+	if cfg.AWCMetarCacheMargin < 0 {
+		return fmt.Errorf("%w: awc_metar_cache_margin must not be negative", errInvalidConfig)
+	}
+	settings := []struct {
+		name  string
+		value time.Duration
+		min   time.Duration
+	}{
+		{name: "awc_cache_recheck", value: cfg.AWCCacheRecheck, min: 1},
+		{name: "awc_metar_default_interval", value: cfg.AWCMetarDefaultInterval, min: 1},
+		{name: "awc_metar_cache_max", value: cfg.AWCMetarCacheMax, min: cfg.AWCCacheRecheck},
+		{name: "awc_taf_cache_ttl", value: cfg.AWCTafCacheTTL, min: cfg.AWCCacheRecheck},
+	}
+	for _, setting := range settings {
+		if setting.value <= 0 {
+			return fmt.Errorf("%w: %s must be positive", errInvalidConfig, setting.name)
+		}
+		if setting.value < setting.min {
+			return fmt.Errorf("%w: %s (%s) must be at least awc_cache_recheck (%s)",
+				errInvalidConfig, setting.name, setting.value, cfg.AWCCacheRecheck)
+		}
+	}
+	return nil
 }
 
 func validateJobConfig(cfg Config) error {

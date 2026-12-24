@@ -86,7 +86,7 @@ flowchart TD
 - `internal/rules`: embedded `limits.yaml` thresholds, startup validator and canonical planned unchecked items
 - `internal/daylight`: Meeus/NOAA solar ephemeris for BCMT, sunrise, sunset, ECET and daylight margin checks
 - `internal/crosswind`: runway filtering, analytical worst-case wind sweeps, conservative rounding and tie-breaking
-- `internal/weather`: NOAA AWC single-station HTTP client with TTL cache and cooldown, strict METAR/TAF parsers, station selector and TAF timeline evaluator
+- `internal/weather`: NOAA AWC single-station HTTP client with a cache which follows the report schedule, strict METAR/TAF parsers, station selector and TAF timeline evaluator
 - `internal/briefing`: deterministic minima engine, quick-check/flight orchestration, snapshot persistence, change-since-mark diffing and the briefing job worker
 - `internal/auth`: generic OIDC PKCE login with lazy discovery, server-side sessions, CSRF protection, per-IP auth rate limiting and auth metrics
 - `internal/profiles`: YAML and JSON import parser, plausibility and raise-only validation, canonical hashing and revision diffing
@@ -198,7 +198,7 @@ stateDiagram-v2
   - `auth_rate_limit_rejections_total`: `/api/auth/*` requests rejected by the per-IP rate limiter
   - `weather_awc_requests_total`: outbound NOAA AWC requests by `kind` (`metar` or `taf`) and `outcome`: `ok`, `empty` or `error`
   - `weather_awc_request_duration_seconds`: outbound NOAA AWC request latency histogram by `kind` and `outcome`
-  - `weather_awc_cache_events_total`: weather cache lookups by `kind` and `event` (`hit`, `miss`, `bypass`, `cooldown`)
+  - `weather_awc_cache_events_total`: weather cache lookups by `kind` and `event` (`hit`, `miss`, `cooldown`)
   - `weather_awc_semaphore_wait_seconds`: time in seconds spent waiting to acquire the global NOAA AWC concurrency semaphore
   - `weather_parse_unknown_tokens_total`: unrecognized weather report tokens by `report_kind` (`METAR`, `SPECI`, `TAF`)
   - `briefing_job_*`: the job queue and its runs, listed in [`operations.md`](operations.md#briefing-job-metrics-and-alerts)

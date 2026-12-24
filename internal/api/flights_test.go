@@ -35,7 +35,6 @@ type stubWeatherFetcher struct {
 func (f *stubWeatherFetcher) FetchBatch(
 	_ context.Context,
 	reqs []weather.FetchRequest,
-	_ bool,
 ) ([]weather.FetchResult, []error) {
 	f.mu.Lock()
 	hook := f.onFetch
@@ -951,7 +950,6 @@ type slowTimeoutWeatherFetcher struct {
 func (f *slowTimeoutWeatherFetcher) FetchBatch(
 	ctx context.Context,
 	reqs []weather.FetchRequest,
-	_ bool,
 ) ([]weather.FetchResult, []error) {
 	results := make([]weather.FetchResult, len(reqs))
 	errs := make([]error, len(reqs))
