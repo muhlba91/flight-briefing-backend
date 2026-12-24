@@ -352,6 +352,7 @@ func TestFlights_BriefingStatusFollowsEveryChange(t *testing.T) {
 	require.NoError(t, err)
 	cooling, ok := resp.(api.RefreshFlight429JSONResponse)
 	require.True(t, ok, "expected 429, got %T", resp)
+	assert.Equal(t, api.RefreshCooldown, *cooling.Body.Code)
 	assert.Greater(t, cooling.Headers.RetryAfter, 50)
 	assert.LessOrEqual(t, cooling.Headers.RetryAfter, 60)
 }
@@ -416,6 +417,7 @@ func TestFlights_QueueFullAndMarkWithoutSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	full, ok := resp.(api.CreateFlight503JSONResponse)
 	require.True(t, ok, "expected 503, got %T", resp)
+	assert.Equal(t, api.BriefingQueueFull, *full.Body.Code)
 	assert.Equal(t, 10, full.Headers.RetryAfter)
 	listResp, err := e.h.ListFlights(e.ctx, api.ListFlightsRequestObject{})
 	require.NoError(t, err)
@@ -436,7 +438,9 @@ func TestFlights_QueueFullAndMarkWithoutSnapshot(t *testing.T) {
 			Body: &api.MarkFlightRequest{SnapshotId: snapshotID},
 		})
 		require.NoError(t, markErr)
-		assert.IsType(t, api.MarkFlightBriefed409JSONResponse{}, markResp)
+		unmarkable, isConflict := markResp.(api.MarkFlightBriefed409JSONResponse)
+		require.True(t, isConflict, "expected 409, got %T", markResp)
+		assert.Equal(t, api.NoSnapshot, *unmarkable.Code)
 	}
 
 	e.cancelJob(t, flight.Id, flight.BriefingJob.Id)
@@ -445,6 +449,7 @@ func TestFlights_QueueFullAndMarkWithoutSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	refused, ok := refreshResp.(api.RefreshFlight503JSONResponse)
 	require.True(t, ok, "expected 503, got %T", refreshResp)
+	assert.Equal(t, api.BriefingQueueFull, *refused.Body.Code)
 	assert.Equal(t, 10, refused.Headers.RetryAfter)
 }
 

@@ -84,8 +84,8 @@ func (h Handler) PutPilotProfile(
 		return saveErr
 	})
 	if err != nil {
-		if errors.Is(err, errStaleRevision) || isPGUniqueViolation(err) {
-			return PutPilotProfile409JSONResponse(statusError(http.StatusConflict)), nil
+		if conflict, isConflict := conflictError(err); isConflict {
+			return PutPilotProfile409JSONResponse(conflict), nil
 		}
 		h.log().ErrorContext(ctx, "failed to save pilot profile", slog.Any(logging.KeyError, err))
 		return PutPilotProfiledefaultJSONResponse{
@@ -186,8 +186,8 @@ func (h Handler) PutPersonalMinima(
 		return saveErr
 	})
 	if err != nil {
-		if errors.Is(err, errStaleRevision) || isPGUniqueViolation(err) {
-			return PutPersonalMinima409JSONResponse(statusError(http.StatusConflict)), nil
+		if conflict, isConflict := conflictError(err); isConflict {
+			return PutPersonalMinima409JSONResponse(conflict), nil
 		}
 		h.log().ErrorContext(ctx, "failed to save personal minima", slog.Any(logging.KeyError, err))
 		return PutPersonalMinimadefaultJSONResponse{

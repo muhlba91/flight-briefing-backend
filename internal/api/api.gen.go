@@ -270,6 +270,45 @@ func (e DistanceUnit) Valid() bool {
 	}
 }
 
+// Defines values for ErrorCode.
+const (
+	AircraftTypeInUse         ErrorCode = "aircraft_type_in_use"
+	BriefingQueueFull         ErrorCode = "briefing_queue_full"
+	DuplicateAircraftTypeCode ErrorCode = "duplicate_aircraft_type_code"
+	DuplicateRegistration     ErrorCode = "duplicate_registration"
+	NoSnapshot                ErrorCode = "no_snapshot"
+	RateLimited               ErrorCode = "rate_limited"
+	RefreshCooldown           ErrorCode = "refresh_cooldown"
+	RevisionNotConfirmable    ErrorCode = "revision_not_confirmable"
+	StaleRevision             ErrorCode = "stale_revision"
+)
+
+// Valid indicates whether the value is a known member of the ErrorCode enum.
+func (e ErrorCode) Valid() bool {
+	switch e {
+	case AircraftTypeInUse:
+		return true
+	case BriefingQueueFull:
+		return true
+	case DuplicateAircraftTypeCode:
+		return true
+	case DuplicateRegistration:
+		return true
+	case NoSnapshot:
+		return true
+	case RateLimited:
+		return true
+	case RefreshCooldown:
+		return true
+	case RevisionNotConfirmable:
+		return true
+	case StaleRevision:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EtdDefaultRule.
 const (
 	NextHour EtdDefaultRule = "next_hour"
@@ -932,8 +971,10 @@ type AircraftTypeData struct {
 
 // AircraftTypeDeleteConflict defines model for AircraftTypeDeleteConflict.
 type AircraftTypeDeleteConflict struct {
-	Message       string   `json:"message"`
-	Registrations []string `json:"registrations"`
+	// Code Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet.
+	Code          *ErrorCode `json:"code,omitempty"`
+	Message       string     `json:"message"`
+	Registrations []string   `json:"registrations"`
 }
 
 // AircraftTypeDetail defines model for AircraftTypeDetail.
@@ -1191,9 +1232,15 @@ type DistanceUnit string
 
 // Error defines model for Error.
 type Error struct {
+	// Code Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet.
+	Code *ErrorCode `json:"code,omitempty"`
+
 	// Message the HTTP status text, without internal details
 	Message string `json:"message"`
 }
+
+// ErrorCode Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet.
+type ErrorCode string
 
 // EtdDefaultRule default ETD of a new flight; a setting without a value means `next_hour`, the next full hour
 type EtdDefaultRule string

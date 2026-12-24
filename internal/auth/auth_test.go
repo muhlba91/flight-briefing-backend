@@ -34,6 +34,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/api"
 	"github.com/muhlba91/flight-briefing-backend/internal/auth"
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
@@ -964,7 +965,7 @@ func TestService_RateLimitReturns429AndHonorsTrustedProxyXFF(t *testing.T) {
 	spoofRec := httptest.NewRecorder()
 	router.ServeHTTP(spoofRec, spoofReq)
 	assert.Equal(t, http.StatusTooManyRequests, spoofRec.Code)
-	assert.JSONEq(t, `{"message":"Too Many Requests"}`, spoofRec.Body.String())
+	assert.JSONEq(t, `{"message":"Too Many Requests","code":"`+string(api.RateLimited)+`"}`, spoofRec.Body.String())
 
 	// private-network proxy peer: distinct X-Forwarded-For clients get separate buckets
 	for i := range 2 {

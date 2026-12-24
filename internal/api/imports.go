@@ -168,8 +168,8 @@ func (h Handler) commitImport(
 		if errors.As(err, &rejErr) {
 			return h.recordRejectedImport(ctx, sqlc.New(h.pool), userID, kind, fileSHA, rejErr.messages)
 		}
-		if isPGUniqueViolation(err) {
-			return CreateImport409JSONResponse(statusError(http.StatusConflict)), nil
+		if conflict, isConflict := conflictError(err); isConflict {
+			return CreateImport409JSONResponse(conflict), nil
 		}
 		h.log().ErrorContext(ctx, "failed to persist import", slog.Any(logging.KeyError, err))
 		return CreateImportdefaultJSONResponse{
