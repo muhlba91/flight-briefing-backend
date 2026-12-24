@@ -2403,3 +2403,50 @@ func TestBriefingJob_ErrorCodeOnlyOnFailedJobs(t *testing.T) {
 	}
 	require.NoError(t, insert("failed", &code))
 }
+
+func TestFlightNamesMigration_DownAndUpOnExistingData(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+
+	sqlDB := stdlib.OpenDBFromPool(env.ownerPool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.SQLFiles(),
+		goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+	_, err = provider.DownTo(ctx, 4)
+	require.NoError(t, err)
+	_, err = env.appPool.Exec(ctx, `DELETE FROM app.session`)
+	assertPGCode(t, err, "42501")
+
+	flightID, snapshotID, findingID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	longName := strings.Repeat("n", 128)
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.flight (id, user_id, title, target_aerodrome, etd_utc) VALUES ($1, $2, $3, 'LZZ1', now())`,
+		flightID, env.userID, longName)
+	require.NoError(t, err)
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.briefing_snapshot (
+			id, flight_id, version_no, trigger, app_version, overall, auto_direction
+		) VALUES ($1, $2, 1, 'create', 'test', '{}', '{}')`, snapshotID, flightID)
+	require.NoError(t, err)
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.finding (id, snapshot_id, kind, check_code, subject, rating, reason)
+		VALUES ($1, $2, 'check', 'ceiling', 'LZZ1', 'green', 'ok')`, findingID, snapshotID)
+	require.NoError(t, err)
+
+	_, err = provider.Up(ctx)
+	require.NoError(t, err)
+
+	findings, err := env.queries.ListSnapshotFindings(ctx, sqlc.ListSnapshotFindingsParams{
+		SnapshotID: snapshotID, UserID: env.userID,
+	})
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Nil(t, findings[0].SubjectRole)
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.finding (id, snapshot_id, kind, check_code, subject, rating, reason, subject_role)
+		VALUES (uuidv7(), $1, 'check', 'ceiling', 'LZZ1', 'green', 'ok', 'target')`, snapshotID)
+	assertPGCode(t, err, "23514")
+	_, err = env.appPool.Exec(ctx, `DELETE FROM app.session`)
+	require.NoError(t, err)
+}

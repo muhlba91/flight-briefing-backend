@@ -626,7 +626,7 @@ func buildQuickCheckEvalInput(
 		Minima:              in.minima,
 		Aircraft:            in.aircraft,
 		Aerodromes: []AerodromeEvalInput{{
-			Role:                  RoleTarget,
+			Role:                  RoleQuickCheck,
 			Aerodrome:             in.aerodrome,
 			Runways:               in.runways,
 			TargetTime:            in.etdUTC,
@@ -899,20 +899,21 @@ func persistSnapshotFindingsTx(
 			inputIDs = []uuid.UUID{}
 		}
 		if _, err = q.CreateFinding(ctx, sqlc.CreateFindingParams{
-			ID:         f.ID,
-			SnapshotID: snapshotID,
-			Kind:       f.Kind,
-			CheckCode:  f.CheckCode,
-			NoteID:     f.NoteID,
-			Subject:    f.Subject,
-			Rating:     f.Rating,
-			SubType:    f.SubType,
-			Basis:      f.Basis,
-			Reason:     f.Reason,
-			Values:     valsBytes,
-			ExceedsRed: f.ExceedsRed,
-			StaleAt:    f.StaleAt,
-			InputIds:   inputIDs,
+			ID:          f.ID,
+			SnapshotID:  snapshotID,
+			Kind:        f.Kind,
+			CheckCode:   f.CheckCode,
+			NoteID:      f.NoteID,
+			Subject:     f.Subject,
+			Rating:      f.Rating,
+			SubType:     f.SubType,
+			Basis:       f.Basis,
+			Reason:      f.Reason,
+			Values:      valsBytes,
+			ExceedsRed:  f.ExceedsRed,
+			StaleAt:     f.StaleAt,
+			InputIds:    inputIDs,
+			SubjectRole: f.SubjectRole,
 		}); err != nil {
 			return fmt.Errorf("failed to persist finding: %w", err)
 		}
@@ -1769,19 +1770,20 @@ func mapDBFindings(rows []sqlc.AppFinding) []Finding {
 			inputIDs = []uuid.UUID{}
 		}
 		out = append(out, Finding{
-			ID:         r.ID,
-			Kind:       r.Kind,
-			CheckCode:  r.CheckCode,
-			NoteID:     r.NoteID,
-			Subject:    r.Subject,
-			Rating:     r.Rating,
-			SubType:    r.SubType,
-			Basis:      r.Basis,
-			ExceedsRed: r.ExceedsRed,
-			Reason:     r.Reason,
-			Values:     vals,
-			StaleAt:    r.StaleAt,
-			InputIDs:   inputIDs,
+			ID:          r.ID,
+			Kind:        r.Kind,
+			CheckCode:   r.CheckCode,
+			NoteID:      r.NoteID,
+			Subject:     r.Subject,
+			SubjectRole: r.SubjectRole,
+			Rating:      r.Rating,
+			SubType:     r.SubType,
+			Basis:       r.Basis,
+			ExceedsRed:  r.ExceedsRed,
+			Reason:      r.Reason,
+			Values:      vals,
+			StaleAt:     r.StaleAt,
+			InputIDs:    inputIDs,
 		})
 	}
 	return out

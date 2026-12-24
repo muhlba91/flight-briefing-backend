@@ -72,7 +72,7 @@ func TestEvaluate_GreenEndsAtDeparturePhase(t *testing.T) {
 	tafEnd := utcTime(2026, time.December, 27, 6, 0)
 	const taf = "TAF LZA1 260500Z 2606/2706 31006KT CAVOK"
 
-	for _, role := range []string{briefing.RoleTarget, briefing.RoleDeparture} {
+	for _, role := range []string{briefing.RoleQuickCheck, briefing.RoleDeparture} {
 		for _, now := range []time.Time{utcTime(2026, time.December, 26, 7, 0), phaseStart} {
 			t.Run(role+" at "+now.Format("1504Z"), func(t *testing.T) {
 				t.Parallel()
@@ -93,7 +93,7 @@ func TestEvaluate_GreenEndsAtDeparturePhase(t *testing.T) {
 	t.Run("worse rating keeps its stale_at", func(t *testing.T) {
 		t.Parallel()
 		now := utcTime(2026, time.December, 26, 7, 0)
-		res := evaluateRole(t, briefing.RoleTarget, now, etd,
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 			ownReport(t, now, "", "TAF LZA1 260500Z 2606/2706 31006KT 6000 FEW040"))
 		vis := findCheck(t, res.Findings, "LZA1", rules.CheckVisibility)
 		require.Equal(t, briefing.RatingAmber, *vis.Rating)
@@ -114,7 +114,7 @@ func TestEvaluate_GreenEndsAtDeparturePhase(t *testing.T) {
 	t.Run("note has no end", func(t *testing.T) {
 		t.Parallel()
 		note := []briefing.Finding{{Kind: briefing.KindNote, Subject: "LZA1"}}
-		briefing.EndGreenAtDeparturePhaseForTest(note, briefing.AerodromeEvalInput{Role: briefing.RoleTarget},
+		briefing.EndGreenAtDeparturePhaseForTest(note, briefing.AerodromeEvalInput{Role: briefing.RoleQuickCheck},
 			briefing.EvalInput{NowUTC: utcTime(2026, time.December, 26, 7, 0), ETD: etd})
 		assert.Nil(t, note[0].StaleAt)
 	})
@@ -122,7 +122,7 @@ func TestEvaluate_GreenEndsAtDeparturePhase(t *testing.T) {
 	t.Run("departure phase keeps the observation age", func(t *testing.T) {
 		t.Parallel()
 		now := phaseStart.Add(time.Minute)
-		res := evaluateRole(t, briefing.RoleTarget, now, etd,
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 			ownReport(t, now, "METAR LZA1 261150Z 31006KT CAVOK 04/M02 Q1022", taf))
 		f := findCheck(t, res.Findings, "LZA1", rules.CheckVisibility)
 		require.Equal(t, briefing.RatingGreen, *f.Rating)
@@ -142,7 +142,7 @@ func TestEvaluate_OnlyGreenEndsAtDeparturePhase(t *testing.T) {
 		"purple":  "TAF LZA1 260500Z 2606/2706 31006KT CAVOK XYZZY",
 		"unknown": "",
 	} {
-		res := evaluateRole(t, briefing.RoleTarget, now, etd, ownReport(t, now, "", taf))
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now, "", taf))
 		for _, f := range res.Findings {
 			if f.Rating == nil || *f.Rating == briefing.RatingGreen {
 				continue
@@ -183,7 +183,7 @@ func TestEvaluate_FutureLinesAreLimited(t *testing.T) {
 	require.NoError(t, err)
 	rep := ownReport(t, now, "", "TAF LZA1 260500Z 2606/2706 31006KT CAVOK")
 	rep.MetarFetched, rep.MetarFetchedAt, rep.MetarRaw, rep.Metar = true, now, lines.String(), metar
-	res := evaluateRole(t, briefing.RoleTarget, now, etd, rep)
+	res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, rep)
 
 	var listed []string
 	for _, item := range res.NotChecked {
@@ -214,7 +214,7 @@ func TestEvaluate_OneFurtherFutureLine(t *testing.T) {
 	require.NoError(t, err)
 	rep := ownReport(t, now, "", "TAF LZA1 260500Z 2606/2706 31006KT CAVOK")
 	rep.MetarFetched, rep.MetarFetchedAt, rep.MetarRaw, rep.Metar = true, now, lines, metar
-	res := evaluateRole(t, briefing.RoleTarget, now, now.Add(time.Hour), rep)
+	res := evaluateRole(t, briefing.RoleQuickCheck, now, now.Add(time.Hour), rep)
 
 	assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
 		"LZA1 METAR: 1 further report line with an issue time in the future"))
@@ -254,7 +254,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 
 	t.Run("each future line is listed with its text", func(t *testing.T) {
 		t.Parallel()
-		res := evaluateRole(t, briefing.RoleTarget, now, etd, withLines(t,
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, withLines(t,
 			"METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022"+futureLine+
 				"\nMETAR LZA1 270900Z 31006KT 9999 TSRA FEW045CB 04/M02 Q1022"))
 		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, metarGap))
@@ -270,7 +270,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 	} {
 		t.Run("future "+name+" METAR line bars green and is listed", func(t *testing.T) {
 			t.Parallel()
-			res := evaluateRole(t, briefing.RoleTarget, now, etd,
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 				withLines(t, "METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022\n"+line))
 			assertNoGreenWeather(t, res)
 			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
@@ -287,7 +287,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 			t.Parallel()
 			ref := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now,
 				"", "TAF LZA2 260500Z 2606/2706 31006KT CAVOK")
-			res := evaluateRole(t, briefing.RoleTarget, now, etd,
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 				ownReport(t, now, "METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022", taf), ref)
 			assertNoGreenWeather(t, res)
 			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing,
@@ -298,7 +298,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 
 	t.Run("future METAR which was not selected before is not rated", func(t *testing.T) {
 		t.Parallel()
-		res := evaluateRole(t, briefing.RoleTarget, now, etd,
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 			ownReport(t, now, "METAR LZA1 260911Z 31006KT CAVOK 04/M02 Q1022", cleanTaf))
 		assertNoGreenWeather(t, res)
 		assertOneInput(t, res, "metar", briefing.InputStatusFailed)
@@ -310,7 +310,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 		t.Parallel()
 		ref := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now,
 			"", "TAF LZA2 260500Z 2606/2706 31006KT CAVOK")
-		res := evaluateRole(t, briefing.RoleTarget, now, etd,
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 			ownReport(t, now, "METAR LZA1 260911Z 31006KT CAVOK 04/M02 Q1022", ""), ref)
 		substitutes := map[string]bool{}
 		for _, m := range res.InputsStatus.MissingInputs {
@@ -325,7 +325,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 		t.Parallel()
 		ref := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now,
 			"", "TAF LZA2 260500Z 2606/2706 31006KT CAVOK")
-		res := evaluateRole(t, briefing.RoleTarget, now, etd, ownReport(t, now,
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now,
 			"METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022", "TAF LZA1 270500Z 2706/2806 31006KT CAVOK"), ref)
 		assertNoGreenWeather(t, res)
 		assertOneInput(t, res, "taf", briefing.InputStatusFailed)
@@ -334,7 +334,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 
 	t.Run("older METAR is rated, the gap bars green", func(t *testing.T) {
 		t.Parallel()
-		res := evaluateRole(t, briefing.RoleTarget, now, etd,
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 			withLines(t, "METAR LZA1 260850Z 31006KT CAVOK 04/M02 Q1022"+futureLine))
 		assertNoGreenWeather(t, res)
 		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, metarGap))
@@ -358,7 +358,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 		rep := ownReport(t, now, "", cleanTaf)
 		rep.MetarFetched, rep.MetarFetchedAt, rep.MetarRaw = true, now, strings.TrimSpace(futureLine)
 		_, rep.MetarParseErr = weather.SelectLatestMetar(rep.MetarRaw, now)
-		res := evaluateRole(t, briefing.RoleTarget, now, now.Add(5*time.Hour), rep)
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, now.Add(5*time.Hour), rep)
 		assertNoGreenWeather(t, res)
 		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, metarGap))
 		assertOneInput(t, res, "metar", briefing.InputStatusFailed)
@@ -366,7 +366,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 
 	t.Run("future TAF keeps hazards and bars green", func(t *testing.T) {
 		t.Parallel()
-		res := evaluateRole(t, briefing.RoleTarget, now, now.Add(5*time.Hour),
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, now.Add(5*time.Hour),
 			ownReport(t, now, "", "TAF LZA1 270500Z 2606/2706 31006KT 9999 TSRA FEW045"))
 		assertNoGreenWeather(t, res)
 		assert.Equal(t, briefing.RatingRed, *findCheck(t, res.Findings, "LZA1", rules.CheckThunderstorm).Rating)
@@ -376,7 +376,7 @@ func TestEvaluate_FutureReports(t *testing.T) {
 
 	t.Run("TAF validity may start in the future", func(t *testing.T) {
 		t.Parallel()
-		res := evaluateRole(t, briefing.RoleTarget, now, now.Add(5*time.Hour),
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, now.Add(5*time.Hour),
 			ownReport(t, now, "", "TAF LZA1 260900Z 2612/2712 31006KT CAVOK"))
 		assert.Equal(t, briefing.RatingGreen, res.AutoDirection.Rating)
 	})
@@ -408,7 +408,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 	for name, taf := range map[string]string{"in part": partial, "not at all": ended} {
 		t.Run("missing when the window is covered "+name, func(t *testing.T) {
 			t.Parallel()
-			res := evaluateRole(t, briefing.RoleTarget, now, etd, ownReport(t, now, metar, taf))
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now, metar, taf))
 			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, item))
 			require.Len(t, tafEntries(res), 1)
 			assert.Equal(t, briefing.InputStatusMissing, tafEntries(res)[0].Status)
@@ -420,7 +420,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 			rep := ownReport(t, now, "", taf)
 			validity := 3
 			rep.Selected.Station.TafValidityH = &validity
-			res := evaluateRole(t, briefing.RoleTarget, now, etd, rep)
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, rep)
 			want := item
 			if taf == ended {
 				want = "LZA1 TAF"
@@ -435,7 +435,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 
 	t.Run("TAF which starts after the window start", func(t *testing.T) {
 		t.Parallel()
-		res := evaluateRole(t, briefing.RoleTarget, now, etd,
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 			ownReport(t, now, metar, "TAF LZA1 260900Z 2613/2706 31006KT CAVOK"))
 		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, item))
 		require.Len(t, tafEntries(res), 1)
@@ -449,7 +449,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 		ref := makeStationReport(
 			t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now, "", covering,
 		)
-		res := evaluateRole(t, briefing.RoleTarget, now, etd, rep, ref)
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, rep, ref)
 		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonNotYetAvailable, "LZA1 TAF"))
 		require.Len(t, tafEntries(res), 1)
 		assert.Equal(t, briefing.InputStatusNotYetAvailable, tafEntries(res)[0].Status)
@@ -459,7 +459,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 
 	t.Run("unknown reason does not claim missing station data", func(t *testing.T) {
 		t.Parallel()
-		res := evaluateRole(t, briefing.RoleTarget, now, etd, ownReport(t, now, "", ended))
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now, "", ended))
 		for _, code := range []string{rules.CheckCeiling, rules.CheckCrosswind} {
 			f := findCheck(t, res.Findings, "LZA1", code)
 			require.Equal(t, briefing.RatingUnknown, *f.Rating)
@@ -473,7 +473,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 			t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now, "", covering,
 		)
 		for _, taf := range []string{partial, ended} {
-			res := evaluateRole(t, briefing.RoleTarget, now, etd, ownReport(t, now, metar, taf), ref)
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now, metar, taf), ref)
 			assert.Empty(t, tafEntries(res))
 			assert.False(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, item))
 		}

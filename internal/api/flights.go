@@ -790,22 +790,27 @@ func mapAPIFindings(src []briefing.Finding) []Finding {
 			b := FindingBasis(*f.Basis)
 			basis = &b
 		}
+		var role *SubjectRole
+		if f.SubjectRole != nil {
+			role = new(SubjectRole(*f.SubjectRole))
+		}
 		ids := make([]openapi_types.UUID, 0, len(f.InputIDs))
 		ids = append(ids, f.InputIDs...)
 		findings = append(findings, Finding{
-			Id:         f.ID,
-			Kind:       FindingKind(f.Kind),
-			CheckCode:  f.CheckCode,
-			NoteId:     f.NoteID,
-			Subject:    f.Subject,
-			Rating:     rating,
-			SubType:    subType,
-			Basis:      basis,
-			ExceedsRed: f.ExceedsRed,
-			Reason:     f.Reason,
-			Values:     mapAPIFindingValues(f.Values),
-			StaleAt:    f.StaleAt,
-			InputIds:   ids,
+			Id:          f.ID,
+			Kind:        FindingKind(f.Kind),
+			CheckCode:   f.CheckCode,
+			NoteId:      f.NoteID,
+			Subject:     f.Subject,
+			SubjectRole: role,
+			Rating:      rating,
+			SubType:     subType,
+			Basis:       basis,
+			ExceedsRed:  f.ExceedsRed,
+			Reason:      f.Reason,
+			Values:      mapAPIFindingValues(f.Values),
+			StaleAt:     f.StaleAt,
+			InputIds:    ids,
 		})
 	}
 	return findings

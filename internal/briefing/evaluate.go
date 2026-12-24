@@ -117,7 +117,7 @@ func initGlobalEvalGaps(
 
 func findDepartureDaylightAerodrome(aerodromes []AerodromeEvalInput) *daylight.Aerodrome {
 	for _, ad := range aerodromes {
-		if ad.Role == RoleDeparture || ad.Role == RoleTarget {
+		if ad.Role == RoleDeparture || ad.Role == RoleQuickCheck {
 			cp := daylight.Aerodrome{
 				ICAO: ad.Aerodrome.ICAO,
 				Lat:  ad.Aerodrome.Lat,
@@ -155,14 +155,17 @@ func evaluateAerodrome(
 	endGreenAtDeparturePhase(findings, ad, in)
 
 	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
+	for i := range findings {
+		findings[i].SubjectRole = &ad.Role
+	}
 	return wctx.inputs, findings, notChecked, wctx.missingItems, nil
 }
 
-// endGreenAtDeparturePhase makes the green findings of a departure or target aerodrome stale when the departure phase
-// starts, if they were evaluated before it: from then on a current METAR is required (ADR 12).
+// endGreenAtDeparturePhase makes the green findings of a departure or quick check aerodrome stale when the departure
+// phase starts, if they were evaluated before it: from then on a current METAR is required (ADR 12).
 func endGreenAtDeparturePhase(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
 	phaseStart := in.ETD.UTC().Add(-departurePhaseMaxLead)
-	if (ad.Role != RoleTarget && ad.Role != RoleDeparture) || phaseStart.Before(in.NowUTC.UTC()) {
+	if (ad.Role != RoleQuickCheck && ad.Role != RoleDeparture) || phaseStart.Before(in.NowUTC.UTC()) {
 		return
 	}
 	for i := range findings {
@@ -348,7 +351,7 @@ func buildDaylightEvalInput(
 		TimeDisplay:          in.TimeDisplay,
 	}
 	switch {
-	case in.FlightKind == FlightKindQuickCheck || ad.Role == RoleTarget:
+	case in.FlightKind == FlightKindQuickCheck || ad.Role == RoleQuickCheck:
 		dlIn.FlightKind = daylight.FlightKindQuickCheck
 		dlIn.Dep = curAD
 		dlIn.ETDBeforeMin = in.ETDBeforeMin

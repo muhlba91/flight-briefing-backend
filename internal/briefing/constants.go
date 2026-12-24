@@ -105,8 +105,8 @@ const (
 	// FlightKindRoute identifies a multi-aerodrome route briefing.
 	FlightKindRoute = "route"
 
-	// RoleTarget identifies the single aerodrome of a quick check.
-	RoleTarget = "target"
+	// RoleQuickCheck identifies the single aerodrome of a quick check.
+	RoleQuickCheck = "quick_check"
 	// RoleDeparture identifies the departure aerodrome of a route flight.
 	RoleDeparture = "departure"
 	// RoleDestination identifies the destination aerodrome of a route flight.

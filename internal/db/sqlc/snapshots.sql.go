@@ -76,29 +76,30 @@ func (q *Queries) CreateBriefingSnapshot(ctx context.Context, arg CreateBriefing
 const createFinding = `-- name: CreateFinding :one
 INSERT INTO app.finding (
     id, snapshot_id, kind, check_code, note_id, subject, rating, sub_type,
-    basis, reason, values, exceeds_red, stale_at, input_ids
+    basis, reason, values, exceeds_red, stale_at, input_ids, subject_role
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 RETURNING
     id, snapshot_id, kind, check_code, note_id, subject, rating, sub_type,
-    basis, reason, values, exceeds_red, stale_at, input_ids
+    basis, reason, values, exceeds_red, stale_at, input_ids, subject_role
 `
 
 type CreateFindingParams struct {
-	ID         uuid.UUID   `json:"id"`
-	SnapshotID uuid.UUID   `json:"snapshot_id"`
-	Kind       string      `json:"kind"`
-	CheckCode  *string     `json:"check_code"`
-	NoteID     *string     `json:"note_id"`
-	Subject    string      `json:"subject"`
-	Rating     *string     `json:"rating"`
-	SubType    *string     `json:"sub_type"`
-	Basis      *string     `json:"basis"`
-	Reason     string      `json:"reason"`
-	Values     []byte      `json:"values"`
-	ExceedsRed bool        `json:"exceeds_red"`
-	StaleAt    *time.Time  `json:"stale_at"`
-	InputIds   []uuid.UUID `json:"input_ids"`
+	ID          uuid.UUID   `json:"id"`
+	SnapshotID  uuid.UUID   `json:"snapshot_id"`
+	Kind        string      `json:"kind"`
+	CheckCode   *string     `json:"check_code"`
+	NoteID      *string     `json:"note_id"`
+	Subject     string      `json:"subject"`
+	Rating      *string     `json:"rating"`
+	SubType     *string     `json:"sub_type"`
+	Basis       *string     `json:"basis"`
+	Reason      string      `json:"reason"`
+	Values      []byte      `json:"values"`
+	ExceedsRed  bool        `json:"exceeds_red"`
+	StaleAt     *time.Time  `json:"stale_at"`
+	InputIds    []uuid.UUID `json:"input_ids"`
+	SubjectRole *string     `json:"subject_role"`
 }
 
 func (q *Queries) CreateFinding(ctx context.Context, arg CreateFindingParams) (AppFinding, error) {
@@ -117,6 +118,7 @@ func (q *Queries) CreateFinding(ctx context.Context, arg CreateFindingParams) (A
 		arg.ExceedsRed,
 		arg.StaleAt,
 		arg.InputIds,
+		arg.SubjectRole,
 	)
 	var i AppFinding
 	err := row.Scan(
@@ -134,6 +136,7 @@ func (q *Queries) CreateFinding(ctx context.Context, arg CreateFindingParams) (A
 		&i.ExceedsRed,
 		&i.StaleAt,
 		&i.InputIds,
+		&i.SubjectRole,
 	)
 	return i, err
 }
@@ -399,7 +402,8 @@ func (q *Queries) GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams
 const listSnapshotFindings = `-- name: ListSnapshotFindings :many
 SELECT
     fn.id, fn.snapshot_id, fn.kind, fn.check_code, fn.note_id, fn.subject, fn.rating,
-    fn.sub_type, fn.basis, fn.reason, fn.values, fn.exceeds_red, fn.stale_at, fn.input_ids
+    fn.sub_type, fn.basis, fn.reason, fn.values, fn.exceeds_red, fn.stale_at, fn.input_ids,
+    fn.subject_role
 FROM app.finding fn
 JOIN app.briefing_snapshot s ON s.id = fn.snapshot_id
 JOIN app.flight f ON f.id = s.flight_id
@@ -436,6 +440,7 @@ func (q *Queries) ListSnapshotFindings(ctx context.Context, arg ListSnapshotFind
 			&i.ExceedsRed,
 			&i.StaleAt,
 			&i.InputIds,
+			&i.SubjectRole,
 		); err != nil {
 			return nil, err
 		}

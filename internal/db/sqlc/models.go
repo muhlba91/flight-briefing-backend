@@ -78,20 +78,21 @@ type AppBriefingSnapshot struct {
 }
 
 type AppFinding struct {
-	ID         uuid.UUID   `json:"id"`
-	SnapshotID uuid.UUID   `json:"snapshot_id"`
-	Kind       string      `json:"kind"`
-	CheckCode  *string     `json:"check_code"`
-	NoteID     *string     `json:"note_id"`
-	Subject    string      `json:"subject"`
-	Rating     *string     `json:"rating"`
-	SubType    *string     `json:"sub_type"`
-	Basis      *string     `json:"basis"`
-	Reason     string      `json:"reason"`
-	Values     []byte      `json:"values"`
-	ExceedsRed bool        `json:"exceeds_red"`
-	StaleAt    *time.Time  `json:"stale_at"`
-	InputIds   []uuid.UUID `json:"input_ids"`
+	ID          uuid.UUID   `json:"id"`
+	SnapshotID  uuid.UUID   `json:"snapshot_id"`
+	Kind        string      `json:"kind"`
+	CheckCode   *string     `json:"check_code"`
+	NoteID      *string     `json:"note_id"`
+	Subject     string      `json:"subject"`
+	Rating      *string     `json:"rating"`
+	SubType     *string     `json:"sub_type"`
+	Basis       *string     `json:"basis"`
+	Reason      string      `json:"reason"`
+	Values      []byte      `json:"values"`
+	ExceedsRed  bool        `json:"exceeds_red"`
+	StaleAt     *time.Time  `json:"stale_at"`
+	InputIds    []uuid.UUID `json:"input_ids"`
+	SubjectRole *string     `json:"subject_role"`
 }
 
 type AppFlight struct {

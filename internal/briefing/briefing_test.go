@@ -300,7 +300,7 @@ func TestEvaluate_AllClearGreen(t *testing.T) {
 		Minima:       defaultMinima(),
 		Aircraft:     confirmedAircraft(17),
 		Aerodromes: []briefing.AerodromeEvalInput{{
-			Role:        briefing.RoleTarget,
+			Role:        briefing.RoleQuickCheck,
 			Aerodrome:   ad,
 			Runways:     primaryFieldRunways(),
 			TargetTime:  etd,
@@ -530,7 +530,7 @@ func TestEvaluate_JudgementExceedsRedAndMergedAmber(t *testing.T) {
 			Minima:       defaultMinima(),
 			Aircraft:     confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role:        briefing.RoleTarget,
+				Role:        briefing.RoleQuickCheck,
 				Aerodrome:   primaryFieldRef(),
 				Runways:     primaryFieldRunways(),
 				TargetTime:  etd,
@@ -577,7 +577,7 @@ func TestEvaluate_JudgementExceedsRedAndMergedAmber(t *testing.T) {
 			Minima:       defaultMinima(),
 			Aircraft:     confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role:        briefing.RoleTarget,
+				Role:        briefing.RoleQuickCheck,
 				Aerodrome:   primaryFieldRef(),
 				Runways:     primaryFieldRunways(),
 				TargetTime:  etd,
@@ -619,7 +619,7 @@ func TestEvaluate_JudgementExceedsRedAndMergedAmber(t *testing.T) {
 			Minima:       defaultMinima(),
 			Aircraft:     confirmedAircraft(15), // red from 12.0 kt
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role:        briefing.RoleTarget,
+				Role:        briefing.RoleQuickCheck,
 				Aerodrome:   primaryFieldRef(),
 				Runways:     primaryFieldRunways(),
 				TargetTime:  etd,
@@ -682,7 +682,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 			Minima:       defaultMinima(),
 			Aircraft:     confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role:        briefing.RoleTarget,
+				Role:        briefing.RoleQuickCheck,
 				Aerodrome:   primaryFieldRef(),
 				Runways:     primaryFieldRunways(),
 				TargetTime:  etd,
@@ -729,7 +729,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 			Minima:       defaultMinima(),
 			Aircraft:     confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role:        briefing.RoleTarget,
+				Role:        briefing.RoleQuickCheck,
 				Aerodrome:   primaryFieldRef(),
 				Runways:     primaryFieldRunways(),
 				TargetTime:  etd,
@@ -789,7 +789,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 					Minima:       defaultMinima(),
 					Aircraft:     confirmedAircraft(17),
 					Aerodromes: []briefing.AerodromeEvalInput{{
-						Role:        briefing.RoleTarget,
+						Role:        briefing.RoleQuickCheck,
 						Aerodrome:   primaryFieldRef(),
 						Runways:     primaryFieldRunways(),
 						TargetTime:  tc.etd,
@@ -840,7 +840,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: ac,
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -871,7 +871,7 @@ func TestEvaluate_PurpleIncompleteTriggers(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: ac,
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -942,7 +942,7 @@ func TestEvaluate_CeilingElevationAdjustment(t *testing.T) {
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 				Aerodromes: []briefing.AerodromeEvalInput{{
-					Role: briefing.RoleTarget, Aerodrome: ad, Runways: primaryFieldRunways(),
+					Role: briefing.RoleQuickCheck, Aerodrome: ad, Runways: primaryFieldRunways(),
 					TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 					CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 					Stations: []briefing.StationReportInput{
@@ -1208,7 +1208,7 @@ func TestEvaluate_NumericBoundariesAndWindRules(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: minima, Aircraft: ac,
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1379,7 +1379,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: nil,
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1401,7 +1401,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: nil,
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1432,7 +1432,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: uncontrolledFieldRef(), Runways: uncontrolledFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: uncontrolledFieldRef(), Runways: uncontrolledFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1472,7 +1472,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1530,7 +1530,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: uncontrolledFieldRef(), Runways: estRunways,
+				Role: briefing.RoleQuickCheck, Aerodrome: uncontrolledFieldRef(), Runways: estRunways,
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1565,7 +1565,7 @@ func TestEvaluate_QuickCheckScenarios(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: uncontrolledFieldRef(), Runways: uncontrolledFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: uncontrolledFieldRef(), Runways: uncontrolledFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1729,7 +1729,7 @@ func TestEvaluate_MissingAndMixedCeilingVisibility(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{{
@@ -1807,7 +1807,7 @@ func TestEvaluate_AutoPresentWeatherSensorAndSkippedLines(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1841,7 +1841,7 @@ func TestEvaluate_AutoPresentWeatherSensorAndSkippedLines(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1875,7 +1875,7 @@ func TestEvaluate_AutoPresentWeatherSensorAndSkippedLines(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{{
@@ -1916,7 +1916,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1953,7 +1953,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -1992,7 +1992,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2029,7 +2029,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2067,7 +2067,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{{
@@ -2114,7 +2114,7 @@ func TestEvaluate_GoverningWindValuesAndZeroMinima(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2144,7 +2144,7 @@ func TestEvaluate_GoverningWindValuesAndZeroMinima(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2171,7 +2171,7 @@ func TestEvaluate_GoverningWindValuesAndZeroMinima(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2200,7 +2200,7 @@ func TestEvaluate_GoverningWindValuesAndZeroMinima(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: zeroTW, Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2237,7 +2237,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 30, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role:        briefing.RoleTarget,
+				Role:        briefing.RoleQuickCheck,
 				Aerodrome:   primaryFieldRef(),
 				Runways:     primaryFieldRunways(),
 				TargetTime:  etdTrans,
@@ -2264,7 +2264,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role:        briefing.RoleTarget,
+				Role:        briefing.RoleQuickCheck,
 				Aerodrome:   primaryFieldRef(),
 				Runways:     primaryFieldRunways(),
 				TargetTime:  etdSettled,
@@ -2299,7 +2299,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{rep},
@@ -2328,7 +2328,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: ac,
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2366,7 +2366,7 @@ func TestEvaluate_SpecRegressionCases(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: ac,
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{{
@@ -2404,7 +2404,7 @@ func TestEvaluate_SteadyPersonalAndGustRed(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2435,7 +2435,7 @@ func TestEvaluate_SteadyPersonalAndGustRed(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2473,7 +2473,7 @@ func TestEvaluate_MissingPrevailingTafWind(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2508,7 +2508,7 @@ func TestEvaluate_MissingPrevailingTafWind(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2541,7 +2541,7 @@ func TestEvaluate_MissingPrevailingTafWind(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -2574,7 +2574,7 @@ func TestEvaluate_ZeroWidthWindowAtExactTafValidFrom(t *testing.T) {
 		ETDBeforeMin: 0, ETDAfterMin: 0, TimeDisplay: "utc",
 		Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 		Aerodromes: []briefing.AerodromeEvalInput{{
-			Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+			Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 			TargetTime: etd, WindowStart: etd, WindowEnd: etd,
 			CoreStart: etd, CoreEnd: etd,
 			Stations: []briefing.StationReportInput{
@@ -2607,7 +2607,7 @@ func TestEvaluate_MutatingRulesFlipsRatings(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: flightETD, WindowStart: flightETD.Add(-15 * time.Minute),
 				WindowEnd: flightETD.Add(60 * time.Minute), CoreStart: flightETD.Add(-15 * time.Minute),
 				CoreEnd: flightETD.Add(60 * time.Minute),
@@ -2739,7 +2739,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 					ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 					Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 					Aerodromes: []briefing.AerodromeEvalInput{{
-						Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+						Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 						TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 						WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 						CoreEnd: etd.Add(60 * time.Minute),
@@ -2774,7 +2774,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd:  etd.Add(60 * time.Minute),
@@ -2817,7 +2817,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 					ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 					Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 					Aerodromes: []briefing.AerodromeEvalInput{{
-						Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+						Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 						TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 						WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 						CoreEnd: etd.Add(60 * time.Minute),
@@ -2845,7 +2845,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd: etd.Add(60 * time.Minute),
@@ -2897,7 +2897,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd: etd.Add(60 * time.Minute),
@@ -2959,7 +2959,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 					ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 					Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 					Aerodromes: []briefing.AerodromeEvalInput{{
-						Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+						Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 						TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 						WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 						CoreEnd: etd.Add(60 * time.Minute),
@@ -2992,7 +2992,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd: etd.Add(60 * time.Minute),
@@ -3041,7 +3041,7 @@ func TestEvaluate_SafetyHardeningWindowsAndMetadata(t *testing.T) {
 			Minima:              defaultMinima(),
 			Aircraft:            confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd: etd.Add(60 * time.Minute),
@@ -3081,7 +3081,7 @@ func TestEvaluate_SafetyHardeningWindowsAndMetadata(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd:               etd.Add(60 * time.Minute),
@@ -3154,7 +3154,7 @@ func TestEvaluate_PartialUnknownWind(t *testing.T) {
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 				Aerodromes: []briefing.AerodromeEvalInput{{
-					Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+					Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 					TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 					WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 					CoreEnd: etd.Add(60 * time.Minute),
@@ -3259,7 +3259,7 @@ func TestEvaluate_OutOfValidityTafGroups(t *testing.T) {
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 				Aerodromes: []briefing.AerodromeEvalInput{{
-					Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+					Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 					TargetTime: tc.etd, WindowStart: tc.etd.Add(-15 * time.Minute),
 					WindowEnd: tc.etd.Add(60 * time.Minute), CoreStart: tc.etd.Add(-15 * time.Minute),
 					CoreEnd: tc.etd.Add(60 * time.Minute),
@@ -3307,7 +3307,7 @@ func TestEvaluate_ConflictingAndPartialWindHardening(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd: etd.Add(60 * time.Minute),
@@ -3375,7 +3375,7 @@ func TestEvaluate_MetarTrends(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: wStart, WindowEnd: wEnd,
 				CoreStart: cStart, CoreEnd: cEnd,
 				Stations: []briefing.StationReportInput{
@@ -3562,18 +3562,24 @@ func TestEvaluate_DisabledAndNonOKSeedStates(t *testing.T) {
 				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: seed, Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
-				Aerodromes: []briefing.AerodromeEvalInput{{
-					Role: briefing.RoleTarget, Aerodrome: uncontrolledFieldRef(), Runways: uncontrolledFieldRunways(),
-					TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
-					WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
-					CoreEnd: etd.Add(60 * time.Minute),
-					Stations: []briefing.StationReportInput{
-						makeStationReport(t, stRef, weather.StationCategoryReference, 8.0, 45, -200, now,
-							"METAR LZA4 260900Z 27006KT 9999 FEW045 04/M02 Q1022",
-							"TAF LZA4 260800Z 2609/2618 27006KT 9999 FEW045",
-						),
+				Aerodromes: []briefing.AerodromeEvalInput{
+					{
+						Role:        briefing.RoleQuickCheck,
+						Aerodrome:   uncontrolledFieldRef(),
+						Runways:     uncontrolledFieldRunways(),
+						TargetTime:  etd,
+						WindowStart: etd.Add(-15 * time.Minute),
+						WindowEnd:   etd.Add(60 * time.Minute),
+						CoreStart:   etd.Add(-15 * time.Minute),
+						CoreEnd:     etd.Add(60 * time.Minute),
+						Stations: []briefing.StationReportInput{
+							makeStationReport(t, stRef, weather.StationCategoryReference, 8.0, 45, -200, now,
+								"METAR LZA4 260900Z 27006KT 9999 FEW045 04/M02 Q1022",
+								"TAF LZA4 260800Z 2609/2618 27006KT 9999 FEW045",
+							),
+						},
 					},
-				}},
+				},
 				Rules: loadTestRules(t),
 			})
 			require.NoError(t, err)
@@ -3637,7 +3643,7 @@ func TestEvaluate_DisabledAndNonOKSeedStates(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: seed, Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd: etd.Add(60 * time.Minute),
@@ -3686,7 +3692,7 @@ func TestEvaluate_PastDepartureWindowCapsRunwayEnds(t *testing.T) {
 		Minima:              defaultMinima(),
 		Aircraft:            confirmedAircraft(17),
 		Aerodromes: []briefing.AerodromeEvalInput{{
-			Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+			Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 			TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 			WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 			CoreEnd: etd.Add(60 * time.Minute),
@@ -3732,7 +3738,7 @@ func TestEvaluate_VarWindOrderAndConflictingWinds(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 				WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 				CoreEnd: etd.Add(60 * time.Minute),
@@ -3892,7 +3898,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 					ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 					Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 					Aerodromes: []briefing.AerodromeEvalInput{{
-						Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+						Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 						TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 						CoreStart: winStart, CoreEnd: winEnd,
 						Stations: []briefing.StationReportInput{
@@ -3931,7 +3937,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: []briefing.StationReportInput{
@@ -3968,7 +3974,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: []briefing.StationReportInput{
@@ -4001,7 +4007,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etdLate, WindowStart: etdLate.Add(-15 * time.Minute),
 				WindowEnd: etdLate.Add(60 * time.Minute), CoreStart: etdLate.Add(-15 * time.Minute),
 				CoreEnd: etdLate.Add(60 * time.Minute),
@@ -4023,7 +4029,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etdMid, WindowStart: etdMid.Add(-15 * time.Minute),
 				WindowEnd: etdMid.Add(60 * time.Minute), CoreStart: etdMid.Add(-15 * time.Minute),
 				CoreEnd: etdMid.Add(60 * time.Minute),
@@ -4049,7 +4055,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: []briefing.StationReportInput{
@@ -4070,7 +4076,7 @@ func TestEvaluate_OutOfValidityFMAtOrAfterValidToAndOutsideWindowTempo(t *testin
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: []briefing.StationReportInput{
@@ -4133,7 +4139,7 @@ func TestEvaluate_UnreadableTempoCeilingDoesNotReportCAVOKLabel(t *testing.T) {
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 				Aerodromes: []briefing.AerodromeEvalInput{{
-					Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+					Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 					TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 					WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 					CoreEnd: etd.Add(60 * time.Minute),
@@ -4206,7 +4212,7 @@ func TestEvaluate_RejectsNULAndInvalidUTF8PayloadsWithoutRawText(t *testing.T) {
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 				Aerodromes: []briefing.AerodromeEvalInput{{
-					Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+					Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 					TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 					WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 					CoreEnd:  etd.Add(60 * time.Minute),
@@ -4257,7 +4263,7 @@ func TestEvaluate_CeilingState(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: evalETD, WindowStart: evalETD.Add(-15 * time.Minute),
 				WindowEnd: evalETD.Add(60 * time.Minute), CoreStart: evalETD.Add(-15 * time.Minute),
 				CoreEnd:  evalETD.Add(60 * time.Minute),
@@ -4389,7 +4395,7 @@ func TestParserAndRatingInvariant_MonotonicUnderConflictsAndReordering(t *testin
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: []briefing.StationReportInput{
@@ -4789,7 +4795,7 @@ func TestEvaluate_OutOfValidityBecmgTransitionAndPostEnd(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: []briefing.StationReportInput{
@@ -4853,7 +4859,7 @@ func TestEvaluate_EscalationWindRankAmberRedAboveJudgementRed(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute), WindowEnd: etd.Add(60 * time.Minute),
 				CoreStart: etd.Add(-15 * time.Minute), CoreEnd: etd.Add(60 * time.Minute),
 				Stations: []briefing.StationReportInput{
@@ -4917,7 +4923,7 @@ func TestEvaluate_IntervalsOverlapOutOfValidityBoundaries(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: coreStart, CoreEnd: coreEnd,
 				Stations: []briefing.StationReportInput{
@@ -5038,7 +5044,7 @@ func TestEvaluate_BecmgEndingAtValidToStraddlingWindowRatesRed(t *testing.T) {
 		ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 		Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 		Aerodromes: []briefing.AerodromeEvalInput{{
-			Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+			Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 			TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 			CoreStart: winStart, CoreEnd: winEnd,
 			Stations: []briefing.StationReportInput{
@@ -5076,7 +5082,7 @@ func TestEvaluate_FetchTimeoutProducesCouldNotBeChecked(t *testing.T) {
 		ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 		Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 		Aerodromes: []briefing.AerodromeEvalInput{{
-			Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+			Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 			TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 			CoreStart: winStart, CoreEnd: winEnd,
 			Stations: []briefing.StationReportInput{{
@@ -5192,7 +5198,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: reports,
@@ -5250,7 +5256,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: reports,
@@ -5351,7 +5357,7 @@ func TestIntervalsOverlapOutOfValidity_ZeroWidth(t *testing.T) {
 				ETDBeforeMin: 60, ETDAfterMin: 60, TimeDisplay: "utc",
 				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 				Aerodromes: []briefing.AerodromeEvalInput{{
-					Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+					Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 					TargetTime: etd, WindowStart: outerStart, WindowEnd: outerEnd,
 					CoreStart: coreStart, CoreEnd: coreEnd,
 					Stations: []briefing.StationReportInput{{
@@ -5431,7 +5437,7 @@ func TestEvaluate_MultiTafLiftToGreen_MutationKilling(t *testing.T) {
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
-				Role: briefing.RoleTarget, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
 				TargetTime: etd, WindowStart: winStart, WindowEnd: winEnd,
 				CoreStart: winStart, CoreEnd: winEnd,
 				Stations: stations,

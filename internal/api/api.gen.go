@@ -783,6 +783,30 @@ func (e StationPinRole) Valid() bool {
 	}
 }
 
+// Defines values for SubjectRole.
+const (
+	Alternate   SubjectRole = "alternate"
+	Departure   SubjectRole = "departure"
+	Destination SubjectRole = "destination"
+	QuickCheck  SubjectRole = "quick_check"
+)
+
+// Valid indicates whether the value is a known member of the SubjectRole enum.
+func (e SubjectRole) Valid() bool {
+	switch e {
+	case Alternate:
+		return true
+	case Departure:
+		return true
+	case Destination:
+		return true
+	case QuickCheck:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TemperatureUnit.
 const (
 	DegC TemperatureUnit = "degC"
@@ -1261,6 +1285,9 @@ type Finding struct {
 	StaleAt *time.Time     `json:"stale_at"`
 	SubType *RatingSubType `json:"sub_type,omitempty"`
 	Subject string         `json:"subject"`
+
+	// SubjectRole `null` in snapshots created before the field was added
+	SubjectRole *SubjectRole `json:"subject_role"`
 
 	// Values Check-specific structured values. Ceiling check findings include `ceiling_state`.
 	Values *Finding_Values `json:"values"`
@@ -1816,6 +1843,9 @@ type StationPinList struct {
 
 // StationPinRole defines model for StationPinRole.
 type StationPinRole string
+
+// SubjectRole what the aerodrome of a finding is to the flight
+type SubjectRole string
 
 // SystemStatusResponse defines model for SystemStatusResponse.
 type SystemStatusResponse struct {

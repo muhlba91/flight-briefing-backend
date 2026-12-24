@@ -97,6 +97,8 @@ type Finding struct {
 	NoteID *string `json:"note_id,omitempty"`
 	// Subject is the evaluated aerodrome ICAO code.
 	Subject string `json:"subject"`
+	// SubjectRole is quick_check, departure, destination, alternate, or nil in snapshots older than the field.
+	SubjectRole *string `json:"subject_role"`
 	// Rating is green, amber, red, purple, unknown, or nil for notes.
 	Rating *string `json:"rating"`
 	// SubType is incomplete, judgement, or nil.
@@ -252,7 +254,7 @@ type StationReportInput struct {
 
 // AerodromeEvalInput holds all deterministic evaluation inputs for one target aerodrome.
 type AerodromeEvalInput struct {
-	// Role is target, departure, destination, or alternate.
+	// Role is quick_check, departure, destination, or alternate.
 	Role string
 	// Aerodrome holds the target aerodrome coordinates, elevation, and reporting flags.
 	Aerodrome weather.AerodromeRef
