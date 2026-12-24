@@ -908,8 +908,9 @@ paths:
       operationId: cancelBriefingJob
       summary: Cancel one briefing run of a flight
       description: >-
-        Cancels the run while it is queued or running. A run which already ended is left alone. Both
-        answer with the current status of the flight.
+        Cancels the run while it is queued or running; a run past its `expires_at` becomes `expired` instead of
+        `canceled`. A run which already ended is left alone. Every 200 answer carries the current
+        status of the flight.
       parameters:
         - name: id
           in: path
@@ -933,6 +934,36 @@ paths:
         "401":
           $ref: "#/components/responses/ErrorResponse"
         "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/briefing-jobs:
+    get:
+      operationId: listBriefingJobs
+      summary: List the authenticated user's briefing runs, newest first
+      description: >-
+        Ordered by `enqueued_at`, then `id`, both descending. The list never carries a rating, a direction or
+        weather text.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of runs to return (1 to 200, default 50)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: briefing runs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BriefingJobList"
+        "401":
           $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
@@ -3188,6 +3219,61 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/BriefingJob"
+
+    BriefingJobList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BriefingJobListItem"
+
+    BriefingJobListItem:
+      type: object
+      required:
+        - flight
+        - job
+        - attempt
+        - retain_until
+      properties:
+        flight:
+          $ref: "#/components/schemas/BriefingJobFlight"
+        job:
+          $ref: "#/components/schemas/BriefingJob"
+        attempt:
+          type: integer
+          minimum: 0
+          description: number of the latest attempt, 0 before the first claim
+        retain_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            earliest time at which the cleanup deletes the ended run, null while it is queued or running; the last failed
+            or expired run of a flight is kept beyond it until a later run ends with a result
+
+    BriefingJobFlight:
+      type: object
+      required:
+        - id
+        - title
+        - target_aerodrome
+        - etd_utc
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          nullable: true
+        target_aerodrome:
+          type: string
+          nullable: true
+        etd_utc:
+          type: string
+          format: date-time
 
     BriefingRunAccepted:
       type: object

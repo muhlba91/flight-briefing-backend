@@ -339,6 +339,58 @@ func (h Handler) CancelBriefingJob(
 	return CancelBriefingJob200JSONResponse(mapAPIBriefingStatus(status)), nil
 }
 
+// ListBriefingJobs lists the authenticated user's briefing jobs, newest first.
+// ctx: The request context.
+// request: Optional limit query parameter.
+func (h Handler) ListBriefingJobs(
+	ctx context.Context,
+	request ListBriefingJobsRequestObject,
+) (ListBriefingJobsResponseObject, error) {
+	sess, ok := h.requireSession(ctx)
+	if !ok {
+		return ListBriefingJobs401JSONResponse{
+			ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized),
+		}, nil
+	}
+	if h.briefing == nil {
+		return ListBriefingJobsdefaultJSONResponse{
+			Body:       statusError(http.StatusServiceUnavailable),
+			StatusCode: http.StatusServiceUnavailable,
+		}, nil
+	}
+
+	jobs, err := h.briefing.ListBriefingJobs(ctx, sess.UserID, request.Params.Limit)
+	if err != nil {
+		var valErr *briefing.ValidationError
+		if errors.As(err, &valErr) {
+			return ListBriefingJobs422JSONResponse{
+				ValidationErrorResponseJSONResponse: validationError(valErr.Messages),
+			}, nil
+		}
+		h.log().ErrorContext(ctx, "failed to list briefing jobs", slog.Any(logging.KeyError, err))
+		return ListBriefingJobsdefaultJSONResponse{
+			Body:       statusError(http.StatusInternalServerError),
+			StatusCode: http.StatusInternalServerError,
+		}, nil
+	}
+
+	items := make([]BriefingJobListItem, 0, len(jobs))
+	for _, j := range jobs {
+		items = append(items, BriefingJobListItem{
+			Flight: BriefingJobFlight{
+				Id:              j.Flight.ID,
+				Title:           j.Flight.Title,
+				TargetAerodrome: j.Flight.TargetAerodrome,
+				EtdUtc:          j.Flight.ETDUTC.UTC(),
+			},
+			Job:         *mapAPIBriefingJob(&j.Job),
+			Attempt:     j.Attempt,
+			RetainUntil: utcPtr(j.RetainUntil),
+		})
+	}
+	return ListBriefingJobs200JSONResponse{Items: items}, nil
+}
+
 // MarkFlightBriefed marks a flight as briefed against the latest or specified snapshot.
 // ctx: The request context.
 // request: The target flight UUID and optional snapshot_id body.

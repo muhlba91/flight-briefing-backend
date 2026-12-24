@@ -209,6 +209,8 @@ const (
 	maxETDWindowMinutes       = 1440
 	defaultFlightsListLimit   = 50
 	maxFlightsListLimit       = 200
+	defaultJobsListLimit      = 50
+	maxJobsListLimit          = 200
 	metersPerKilometer        = 1000.0
 	reciprocalHalfCircle      = 180
 	reciprocalModRunway       = 36

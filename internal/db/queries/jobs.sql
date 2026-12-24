@@ -39,6 +39,17 @@ WHERE id = (
     )
   AND state = 'succeeded';
 
+-- name: ListBriefingJobsByUser :many
+-- the claim of a job (claimed_by, lease_until) is not selected, so that it cannot reach a client
+SELECT
+    j.id, j.trigger, j.state, j.attempt, j.error_code, j.progress, j.enqueued_at, j.started_at, j.finished_at,
+    j.expires_at, j.retain_until, f.id AS flight_id, f.title, f.target_aerodrome, f.etd_utc
+FROM app.briefing_job j
+JOIN app.flight f ON f.id = j.flight_id AND f.user_id = j.user_id
+WHERE j.user_id = sqlc.arg('user_id')
+ORDER BY j.enqueued_at DESC, j.id DESC
+LIMIT sqlc.arg('max_rows');
+
 -- name: CountQueuedBriefingJobs :one
 -- the total spans all users, it limits the queue of the service
 SELECT

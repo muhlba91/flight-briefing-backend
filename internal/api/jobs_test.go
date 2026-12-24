@@ -503,6 +503,201 @@ func TestFlights_BriefingRunOverHTTP(t *testing.T) {
 	assert.Equal(t, api.BriefingJobStateCanceled, status.BriefingJob.State)
 }
 
+// insertEndedJob writes a job of the flight in a final state, as the user of e.ctx.
+func (e jobsEnv) insertEndedJob(t *testing.T, flightID, jobID uuid.UUID, state string, enqueuedAt time.Time) {
+	t.Helper()
+
+	user, ok := auth.SessionFromContext(e.ctx)
+	require.True(t, ok)
+	_, err := e.pool.Exec(context.Background(), `
+		INSERT INTO app.briefing_job
+			(id, flight_id, user_id, trigger, state, error_code, cancel_reason,
+			 enqueued_at, finished_at, expires_at, retain_until)
+		VALUES ($1, $2, $3, 'refresh', $4,
+			CASE WHEN $4 = 'failed' THEN 'internal_error' END, CASE WHEN $4 = 'canceled' THEN 'user' END,
+			$5, $5, $5, $5::timestamptz + interval '1 hour')`,
+		jobID, flightID, user.UserID, state, enqueuedAt)
+	require.NoError(t, err)
+}
+
+func (e jobsEnv) listJobs(ctx context.Context, t *testing.T, limit *int) []api.BriefingJobListItem {
+	t.Helper()
+
+	resp, err := e.h.ListBriefingJobs(ctx, api.ListBriefingJobsRequestObject{
+		Params: api.ListBriefingJobsParams{Limit: limit},
+	})
+	require.NoError(t, err)
+	ok, isOK := resp.(api.ListBriefingJobs200JSONResponse)
+	require.True(t, isOK, "unexpected job list response %T", resp)
+	return ok.Items
+}
+
+func listedIDs(items []api.BriefingJobListItem) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.Job.Id)
+	}
+	return ids
+}
+
+func TestBriefingJobs_ListOrderAndLimits(t *testing.T) {
+	e := newJobsEnv(t, nil)
+	flight := e.create(t)
+	e.cancelJob(t, flight.Id, flight.BriefingJob.Id)
+
+	// ids rise against the enqueue time, and the two newest share it, so that only the id orders them
+	base := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
+	want := []uuid.UUID{flight.BriefingJob.Id}
+	older := make([]uuid.UUID, 201)
+	for i := range older {
+		older[i] = uuid.Must(uuid.NewV7())
+	}
+	for i, id := range older {
+		e.insertEndedJob(t, flight.Id, id, "succeeded", base.Add(-time.Duration(max(i, 1))*time.Second))
+	}
+	want = append(want, older[1], older[0])
+	want = append(want, older[2:]...)
+
+	assert.Equal(t, want[:50], listedIDs(e.listJobs(e.ctx, t, nil)))
+	for _, limit := range []int{1, 200} {
+		assert.Equal(t, want[:limit], listedIDs(e.listJobs(e.ctx, t, &limit)))
+	}
+	for _, limit := range []int{-1, 0, 201} {
+		resp, err := e.h.ListBriefingJobs(e.ctx, api.ListBriefingJobsRequestObject{
+			Params: api.ListBriefingJobsParams{Limit: &limit},
+		})
+		require.NoError(t, err)
+		rejected, ok := resp.(api.ListBriefingJobs422JSONResponse)
+		require.True(t, ok, "limit %d: expected 422, got %T", limit, resp)
+		require.Len(t, rejected.Messages, 1)
+		assert.Equal(t, "invalid_limit", rejected.Messages[0].Code)
+	}
+}
+
+func TestBriefingJobs_ListPerUserAndFlight(t *testing.T) {
+	e := newJobsEnv(t, nil)
+	own, deleted := e.create(t), e.create(t)
+	foreign := queueCreate(e.foreign, t, e.h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: e.etd})
+	_, err := e.pool.Exec(context.Background(),
+		"UPDATE app.flight SET title = 'Christmas flight' WHERE id = $1", own.Id)
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []uuid.UUID{own.BriefingJob.Id, deleted.BriefingJob.Id},
+		listedIDs(e.listJobs(e.ctx, t, nil)))
+	assert.Equal(t, []uuid.UUID{foreign.BriefingJob.Id}, listedIDs(e.listJobs(e.foreign, t, nil)))
+
+	resp, err := e.h.DeleteFlight(e.ctx, api.DeleteFlightRequestObject{Id: deleted.Id})
+	require.NoError(t, err)
+	require.IsType(t, api.DeleteFlight204Response{}, resp)
+	left := e.listJobs(e.ctx, t, nil)
+	require.Equal(t, []uuid.UUID{own.BriefingJob.Id}, listedIDs(left))
+	require.NotNil(t, left[0].Flight.Title)
+	assert.Equal(t, "Christmas flight", *left[0].Flight.Title)
+	assert.Len(t, e.listJobs(e.foreign, t, nil), 1)
+}
+
+func TestBriefingJobs_ListFinalStates(t *testing.T) {
+	e := newJobsEnv(t, nil)
+	flight := e.create(t)
+
+	active := e.listJobs(e.ctx, t, nil)
+	require.Len(t, active, 1)
+	assert.Equal(t, api.BriefingJobStateQueued, active[0].Job.State)
+	assert.Zero(t, active[0].Attempt)
+	assert.Nil(t, active[0].RetainUntil)
+	assert.Equal(t, api.BriefingJobFlight{
+		Id: flight.Id, Title: flight.Title, TargetAerodrome: flight.TargetAerodrome, EtdUtc: e.etd,
+	}, active[0].Flight)
+	e.cancelJob(t, flight.Id, flight.BriefingJob.Id)
+
+	for i, state := range []string{"succeeded", "failed", "expired"} {
+		e.insertEndedJob(t, flight.Id, uuid.Must(uuid.NewV7()), state, time.Now().Add(-time.Duration(i+1)*time.Hour))
+	}
+	states := make([]api.BriefingJobState, 0, 4)
+	for _, item := range e.listJobs(e.ctx, t, nil) {
+		states = append(states, item.Job.State)
+		assert.NotNil(t, item.RetainUntil, item.Job.State)
+		assert.Equal(t, item.Job.State == api.BriefingJobStateFailed, item.Job.ErrorCode != nil, item.Job.State)
+	}
+	assert.Equal(t, []api.BriefingJobState{
+		api.BriefingJobStateCanceled, api.BriefingJobStateSucceeded,
+		api.BriefingJobStateFailed, api.BriefingJobStateExpired,
+	}, states)
+}
+
+func TestBriefingJobs_ListOverHTTP(t *testing.T) {
+	e := newJobsEnv(t, nil)
+	flight := e.create(t)
+	user, ok := auth.SessionFromContext(e.ctx)
+	require.True(t, ok)
+	const token = "session-token"
+	hash := sha256.Sum256([]byte(token))
+	store := auth.NewPGStore(e.pool)
+	_, err := store.CreateSession(e.ctx, auth.CreateSessionInput{
+		UserID: user.UserID, TokenHash: hex.EncodeToString(hash[:]), CSRFToken: "csrf-token",
+		ExpiresAt: time.Now().Add(time.Hour), HardExpiresAt: time.Now().Add(time.Hour),
+	})
+	require.NoError(t, err)
+	logger := logging.New(io.Discard)
+	config := auth.Config{AuthRateLimit: 100, AllowedSubs: []string{user.OIDCSub}}
+	servers := transport.New(logger, e.h, transport.WithAuth(auth.NewService(config, store, logger, nil)))
+
+	get := func(path, cookie string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+		if cookie != "" {
+			r.Header.Set("Cookie", auth.SessionCookieName+"="+cookie)
+		}
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		return w
+	}
+	const path = "/api/briefing-jobs"
+
+	assert.Equal(t, http.StatusUnauthorized, get(path, "").Code)
+	assert.Equal(t, http.StatusUnauthorized, get(path, "unknown-token").Code)
+	for _, limit := range []string{"0", "201"} {
+		assert.Equal(t, http.StatusUnprocessableEntity, get(path+"?limit="+limit, token).Code, limit)
+	}
+
+	startJobs(t, e.worker)
+	require.Eventually(t, func() bool {
+		return briefingStatus(e.ctx, t, e.h, flight.Id).BriefingJob.State == api.BriefingJobStateRunning
+	}, runWait, runPoll)
+	var workerID string
+	var leaseUntil time.Time
+	require.NoError(t, e.pool.QueryRow(context.Background(), `
+		UPDATE app.briefing_job SET progress = progress || '{"error": "SQLSTATE 23505"}'
+		WHERE id = $1 RETURNING claimed_by, lease_until`, flight.BriefingJob.Id).Scan(&workerID, &leaseUntil))
+
+	assertNoInternals := func() api.BriefingJobList {
+		t.Helper()
+		w := get(path, token)
+		require.Equal(t, http.StatusOK, w.Code)
+		for _, forbidden := range []string{
+			"claimed_by", "lease_until", workerID, leaseUntil.UTC().Format(time.RFC3339Nano), "SQLSTATE",
+			"GREEN", "AMBER", "RED", "PURPLE", "rating", "direction", "overall", "snapshot", "METAR ", "TAF ",
+		} {
+			assert.NotContains(t, w.Body.String(), forbidden)
+		}
+		var list api.BriefingJobList
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+		require.Len(t, list.Items, 1)
+		return list
+	}
+
+	running := assertNoInternals().Items[0]
+	assert.Equal(t, 1, running.Attempt)
+	assert.Nil(t, running.RetainUntil)
+
+	close(e.release)
+	require.Equal(t, api.BriefingJobStateSucceeded, awaitRun(e.ctx, t, e.h, flight.Id).State)
+	finished := assertNoInternals().Items[0]
+	require.NotNil(t, finished.RetainUntil)
+	require.NotNil(t, finished.Job.FinishedAt)
+	assert.Equal(t, time.Hour, finished.RetainUntil.Sub(*finished.Job.FinishedAt))
+}
+
 func TestRetryAfterSeconds(t *testing.T) {
 	for _, tc := range []struct {
 		after time.Duration

@@ -1,6 +1,6 @@
 # Flight Briefing Backend (Read Me First)
 
-The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. It implements PostgreSQL 19 storage with embedded SQL migrations and `sqlc`, generic OIDC PKCE authentication with server-side sessions, a reference aerodrome seed loader with a synthetic dev fixture, settings, station pins, revisioned pilot, minima and aircraft profiles, NOAA AWC METAR/TAF ingestion and parsing, deterministic weather, crosswind and solar daylight evaluation, and single-aerodrome quick-check flights with immutable briefing snapshots written by background jobs; route flight planning, winds aloft, fuel, W&B, airspace/terrain and NOTAM checks are planned.
+The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. It implements PostgreSQL 19 storage with embedded SQL migrations and `sqlc`, generic OIDC PKCE authentication with server-side sessions, a reference aerodrome seed loader with a synthetic dev fixture, settings, station pins, revisioned pilot, minima and aircraft profiles, NOAA AWC METAR/TAF ingestion and parsing, deterministic weather, crosswind and solar daylight evaluation, and single-aerodrome quick-check flights with immutable briefing snapshots written by background jobs, which clients can list, poll and cancel; route flight planning, winds aloft, fuel, W&B, airspace/terrain and NOTAM checks are planned.
 
 ## Layout
 

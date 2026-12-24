@@ -144,6 +144,11 @@ func TestFlights_UnauthenticatedAndUnavailable(t *testing.T) {
 	_, ok = refResp.(api.RefreshFlight401JSONResponse)
 	assert.True(t, ok)
 
+	jobsResp, err := h.ListBriefingJobs(ctx, api.ListBriefingJobsRequestObject{})
+	require.NoError(t, err)
+	_, ok = jobsResp.(api.ListBriefingJobs401JSONResponse)
+	assert.True(t, ok)
+
 	statusResp, err := h.GetBriefingStatus(ctx, api.GetBriefingStatusRequestObject{Id: id})
 	require.NoError(t, err)
 	_, ok = statusResp.(api.GetBriefingStatus401JSONResponse)
@@ -182,6 +187,12 @@ func TestFlights_UnauthenticatedAndUnavailable(t *testing.T) {
 	status503, ok := unavailStatus.(api.GetBriefingStatusdefaultJSONResponse)
 	require.True(t, ok)
 	assert.Equal(t, http.StatusServiceUnavailable, status503.StatusCode)
+
+	unavailJobs, err := h.ListBriefingJobs(sessCtx, api.ListBriefingJobsRequestObject{})
+	require.NoError(t, err)
+	jobs503, ok := unavailJobs.(api.ListBriefingJobsdefaultJSONResponse)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusServiceUnavailable, jobs503.StatusCode)
 
 	unavailCancel, err := h.CancelBriefingJob(sessCtx, api.CancelBriefingJobRequestObject{Id: id, JobId: id})
 	require.NoError(t, err)
