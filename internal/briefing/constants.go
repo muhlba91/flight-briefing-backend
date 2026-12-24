@@ -154,6 +154,11 @@ const (
 	// ETDRulePlus2h sets the default ETD 2 h after now.
 	ETDRulePlus2h = "plus_2h"
 
+	// ChangedProfilePersonalMinima marks personal minima which differ from those of the latest snapshot.
+	ChangedProfilePersonalMinima = "personal_minima"
+	// ChangedProfileAircraft marks aircraft data which differs from that of the latest snapshot.
+	ChangedProfileAircraft = "aircraft"
+
 	// ResolutionSourcePreferred indicates the user's preferred aircraft was selected.
 	ResolutionSourcePreferred = "preferred"
 	// ResolutionSourceLastUsed indicates the most recently used active aircraft was selected.

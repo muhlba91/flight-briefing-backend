@@ -213,7 +213,20 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		Job:                     job,
 		Refreshing:              isRefreshing(r.LatestSnapshotID, job),
 		RefreshFailed:           r.LatestSnapshotID != nil && r.LastRunFailed,
+		ChangedProfiles:         changedProfiles(r.MinimaChanged, r.AircraftChanged),
 	}
+}
+
+// changedProfiles is never nil, so that the answer carries an empty list.
+func changedProfiles(minima, aircraft bool) []string {
+	changed := []string{}
+	if minima {
+		changed = append(changed, ChangedProfilePersonalMinima)
+	}
+	if aircraft {
+		changed = append(changed, ChangedProfileAircraft)
+	}
+	return changed
 }
 
 func unmarshalDirection(raw []byte) *Direction {
@@ -995,6 +1008,15 @@ func loadFlightDetailInTx(
 	summary.Job = status.Job
 	summary.Refreshing = status.Refreshing
 	summary.RefreshFailed = status.RefreshFailed
+
+	rows, err := q.ListFlightsByUser(ctx, sqlc.ListFlightsByUserParams{UserID: userID, FlightID: &flight.ID, Limit: 1})
+	if err != nil {
+		return FlightDetail{}, fmt.Errorf("failed to load changed profiles: %w", err)
+	}
+	if len(rows) != 1 {
+		return FlightDetail{}, ErrFlightNotFound
+	}
+	summary.ChangedProfiles = changedProfiles(rows[0].MinimaChanged, rows[0].AircraftChanged)
 
 	return FlightDetail{
 		Flight:          summary,

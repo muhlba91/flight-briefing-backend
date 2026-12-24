@@ -294,7 +294,60 @@ SELECT
         SELECT bool_or(fn.exceeds_red)
         FROM app.finding fn
         WHERE fn.snapshot_id = latest.id
-    ), false)::boolean AS has_exceeds_red
+    ), false)::boolean AS has_exceeds_red,
+    -- a snapshot without a minima reference used the defaults, so any saved revision differs from it
+    (latest.id IS NOT NULL AND (
+        SELECT m.data_hash
+        FROM app.personal_minima_revision m
+        WHERE m.user_id = $1
+        ORDER BY m.rev_no DESC
+        LIMIT 1
+    ) IS DISTINCT FROM (
+        SELECT sr.hash
+        FROM app.snapshot_reference sr
+        WHERE sr.snapshot_id = latest.id AND sr.kind = 'profile' AND sr.label = 'personal_minima'
+        LIMIT 1
+    ))::boolean AS minima_changed,
+    -- unchanged only when both references match, so that a missing reference or revision counts as a change.
+    -- deleted registrations and types are included, as in a refresh
+    (latest.id IS NOT NULL AND f.registration_id IS NOT NULL AND NOT (
+        EXISTS (
+            SELECT 1
+            FROM app.registration r
+            JOIN LATERAL (
+                SELECT tr.data_hash, tr.status
+                FROM app.aircraft_type_revision tr
+                WHERE tr.type_id = r.type_id
+                ORDER BY tr.rev_no DESC
+                LIMIT 1
+            ) type_rev ON true
+            JOIN app.snapshot_reference sr
+                ON sr.snapshot_id = latest.id
+               AND sr.kind = 'profile'
+               AND starts_with(sr.label, 'aircraft_type:')
+               AND sr.hash = type_rev.data_hash
+               AND sr.unverified = (type_rev.status = 'unverified')
+            WHERE r.id = f.registration_id AND r.user_id = f.user_id
+        )
+        AND EXISTS (
+            SELECT 1
+            FROM app.registration r
+            JOIN LATERAL (
+                SELECT rr.data_hash, rr.status
+                FROM app.registration_revision rr
+                WHERE rr.registration_id = r.id
+                ORDER BY rr.rev_no DESC
+                LIMIT 1
+            ) reg_rev ON true
+            JOIN app.snapshot_reference sr
+                ON sr.snapshot_id = latest.id
+               AND sr.kind = 'profile'
+               AND starts_with(sr.label, 'registration:')
+               AND sr.hash = reg_rev.data_hash
+               AND sr.unverified = (reg_rev.status = 'unverified')
+            WHERE r.id = f.registration_id AND r.user_id = f.user_id
+        )
+    ))::boolean AS aircraft_changed
 FROM app.flight f
 LEFT JOIN app.briefing_snapshot latest
     ON latest.flight_id = f.id
@@ -323,13 +376,15 @@ LEFT JOIN app.briefing_job job
     )
 LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
 WHERE f.user_id = $1
+  AND ($3::uuid IS NULL OR f.id = $3)
 ORDER BY f.etd_utc DESC, f.created_at DESC, f.id DESC
 LIMIT $2
 `
 
 type ListFlightsByUserParams struct {
-	UserID uuid.UUID `json:"user_id"`
-	Limit  int32     `json:"limit"`
+	UserID   uuid.UUID  `json:"user_id"`
+	Limit    int32      `json:"limit"`
+	FlightID *uuid.UUID `json:"flight_id"`
 }
 
 type ListFlightsByUserRow struct {
@@ -368,10 +423,13 @@ type ListFlightsByUserRow struct {
 	JobExpiresAt                *time.Time `json:"job_expires_at"`
 	LastRunFailed               bool       `json:"last_run_failed"`
 	HasExceedsRed               bool       `json:"has_exceeds_red"`
+	MinimaChanged               bool       `json:"minima_changed"`
+	AircraftChanged             bool       `json:"aircraft_changed"`
 }
 
+// the detail of a flight reads minima_changed and aircraft_changed here too, so that list and detail cannot differ
 func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserParams) ([]ListFlightsByUserRow, error) {
-	rows, err := q.db.Query(ctx, listFlightsByUser, arg.UserID, arg.Limit)
+	rows, err := q.db.Query(ctx, listFlightsByUser, arg.UserID, arg.Limit, arg.FlightID)
 	if err != nil {
 		return nil, err
 	}
@@ -415,6 +473,8 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.JobExpiresAt,
 			&i.LastRunFailed,
 			&i.HasExceedsRed,
+			&i.MinimaChanged,
+			&i.AircraftChanged,
 		); err != nil {
 			return nil, err
 		}
