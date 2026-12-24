@@ -44,9 +44,11 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `OIDC_ALLOWED_SUBS` | `serve` | yes | none | Comma-separated allowed OIDC `sub` values; **an empty list denies all logins and active sessions** |
 | `AWC_TIMEOUT` | `serve` | no | `10s` | Per-request NOAA AWC HTTP timeout; must satisfy `fetchDeadline (40s) >= AWC_TIMEOUT * 2 + 250ms` (max `19875ms`, `19s` whole seconds) |
 | `AWC_BASE_URL` | `serve` | no | `https://aviationweather.gov` | Override only for controlled staging or mirrors |
-| `AWC_METAR_CACHE_TTL` | `serve` | no | `5m` | In-memory METAR cache TTL |
-| `AWC_TAF_CACHE_TTL` | `serve` | no | `10m` | In-memory TAF cache TTL |
-| `AWC_REFRESH_COOLDOWN` | `serve` | no | `15s` | Minimum interval before manual refresh bypasses cached station data |
+| `AWC_METAR_CACHE_MARGIN` | `serve` | no | `1m` | Added to the time the next METAR is due; `0s` or more |
+| `AWC_METAR_CACHE_MAX` | `serve` | no | `20m` | Longest time a METAR is cached; at least `AWC_CACHE_RECHECK` |
+| `AWC_METAR_DEFAULT_INTERVAL` | `serve` | no | `30m` | METAR interval of a station without a known one |
+| `AWC_TAF_CACHE_TTL` | `serve` | no | `40m` | Longest time a TAF is cached; at least `AWC_CACHE_RECHECK` |
+| `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached |
 | `AWC_MAX_CONCURRENCY` | `serve` | no | `8` | Global outbound NOAA AWC concurrency cap |
 | `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime |
 | `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime |

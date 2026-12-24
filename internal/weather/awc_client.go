@@ -22,12 +22,18 @@ type AWCConfig struct {
 	BaseURL string
 	// Timeout is the per-request HTTP timeout, defaults to DefaultAWCTimeout (10s).
 	Timeout time.Duration
-	// MetarTTL is the in-memory cache TTL for METAR fetches, defaults to DefaultMetarTTL (5m).
-	MetarTTL time.Duration
-	// TafTTL is the in-memory cache TTL for TAF fetches, defaults to DefaultTafTTL (10m).
+	// MetarCacheMargin is added to the time the next METAR is due; it has no default, and a negative value counts as 0.
+	MetarCacheMargin time.Duration
+	// MetarCacheMax is the longest a METAR is cached after its fetch, defaults to DefaultMetarCacheMax (20m).
+	MetarCacheMax time.Duration
+	// MetarDefaultInterval is the report interval of a station without a known one, defaults to
+	// DefaultMetarInterval (30m).
+	MetarDefaultInterval time.Duration
+	// TafTTL is the longest a TAF is cached after its fetch, defaults to DefaultTafTTL (40m).
 	TafTTL time.Duration
-	// RefreshCooldown is the minimum interval between cache-bypass fetches, defaults to DefaultRefreshCooldown (15s).
-	RefreshCooldown time.Duration
+	// CacheRecheck is the shortest a fetched answer is cached, and the time a SPECI or an answer without a usable
+	// current report is cached, defaults to DefaultCacheRecheck (1m).
+	CacheRecheck time.Duration
 	// RetryBackoff is the wait duration before retrying a retryable 5xx or network error, defaults to 250ms.
 	RetryBackoff time.Duration
 	// MaxConcurrency caps simultaneous outbound requests globally across the client, defaults to 8.
@@ -40,15 +46,14 @@ type AWCConfig struct {
 	Now func() time.Time
 }
 
+// cacheEntry holds either the result of a fetch or its failure.
 type cacheEntry struct {
-	hasResult bool
 	result    FetchResult
-	expiresAt time.Time
 	failErr   error
-	failUntil time.Time
+	expiresAt time.Time
 }
 
-// AWCClient fetches single-station raw METAR and TAF reports from NOAA AWC with singleflight TTL caching.
+// AWCClient fetches single-station raw METAR and TAF reports from NOAA AWC with singleflight caching.
 type AWCClient struct {
 	cfg     AWCConfig
 	client  *http.Client
@@ -62,7 +67,7 @@ type AWCClient struct {
 }
 
 // NewAWCClient constructs a configured AWCClient with optional Prometheus metrics.
-// cfg: Client timeout, cache TTL, cooldown, concurrency, and base URL configuration.
+// cfg: Client timeout, cache times, concurrency, and base URL configuration.
 // metrics: Optional Prometheus metrics collector; may be nil.
 func NewAWCClient(cfg AWCConfig, metrics *Metrics) *AWCClient {
 	normalized := normalizeAWCConfig(cfg)
@@ -87,31 +92,25 @@ func NewAWCClient(cfg AWCConfig, metrics *Metrics) *AWCClient {
 	}
 }
 
-// FetchMetar fetches raw METAR lines (hours=3) for a single station ICAO code.
+// FetchMetar fetches raw METAR lines (hours=3) for a single station ICAO code, cached for the default report
+// interval.
 // ctx: Context for cancellation and deadline propagation.
 // icao: Four-character uppercase station ICAO identifier.
-// bypassCache: When true, refreshes from upstream unless within RefreshCooldown.
-func (c *AWCClient) FetchMetar(ctx context.Context, icao string, bypassCache bool) (FetchResult, error) {
-	return c.fetch(ctx, FetchKindMetar, icao, bypassCache)
+func (c *AWCClient) FetchMetar(ctx context.Context, icao string) (FetchResult, error) {
+	return c.fetch(ctx, FetchRequest{StationICAO: icao, Kind: FetchKindMetar})
 }
 
 // FetchTaf fetches the raw TAF for a single station ICAO code.
 // ctx: Context for cancellation and deadline propagation.
 // icao: Four-character uppercase station ICAO identifier.
-// bypassCache: When true, refreshes from upstream unless within RefreshCooldown.
-func (c *AWCClient) FetchTaf(ctx context.Context, icao string, bypassCache bool) (FetchResult, error) {
-	return c.fetch(ctx, FetchKindTaf, icao, bypassCache)
+func (c *AWCClient) FetchTaf(ctx context.Context, icao string) (FetchResult, error) {
+	return c.fetch(ctx, FetchRequest{StationICAO: icao, Kind: FetchKindTaf})
 }
 
 // FetchBatch concurrently fetches multiple single-station requests bounded by the client's global semaphore.
 // ctx: Context for cancellation and deadline propagation.
 // reqs: Ordered list of single-station fetch requests.
-// bypassCache: When true, requests cache refresh subject to RefreshCooldown.
-func (c *AWCClient) FetchBatch(
-	ctx context.Context,
-	reqs []FetchRequest,
-	bypassCache bool,
-) ([]FetchResult, []error) {
+func (c *AWCClient) FetchBatch(ctx context.Context, reqs []FetchRequest) ([]FetchResult, []error) {
 	results := make([]FetchResult, len(reqs))
 	errs := make([]error, len(reqs))
 
@@ -121,7 +120,8 @@ func (c *AWCClient) FetchBatch(
 		idx := i
 		r := req
 		g.Go(func() error {
-			res, err := c.fetch(gCtx, strings.ToLower(strings.TrimSpace(r.Kind)), r.StationICAO, bypassCache)
+			r.Kind = strings.ToLower(strings.TrimSpace(r.Kind))
+			res, err := c.fetch(gCtx, r)
 			results[idx] = res
 			errs[idx] = err
 			return nil
@@ -131,10 +131,11 @@ func (c *AWCClient) FetchBatch(
 	return results, errs
 }
 
-func (c *AWCClient) fetch(ctx context.Context, kind, rawICAO string, bypassCache bool) (FetchResult, error) {
-	icao := strings.ToUpper(strings.TrimSpace(rawICAO))
+func (c *AWCClient) fetch(ctx context.Context, request FetchRequest) (FetchResult, error) {
+	kind := request.Kind
+	icao := strings.ToUpper(strings.TrimSpace(request.StationICAO))
 	if !isICAO(icao) {
-		return FetchResult{}, fmt.Errorf("%w: %q", ErrInvalidStation, rawICAO)
+		return FetchResult{}, fmt.Errorf("%w: %q", ErrInvalidStation, request.StationICAO)
 	}
 	if kind != FetchKindMetar && kind != FetchKindTaf {
 		return FetchResult{}, fmt.Errorf("%w: unsupported kind %q", ErrInvalidStation, kind)
@@ -143,7 +144,7 @@ func (c *AWCClient) fetch(ctx context.Context, kind, rawICAO string, bypassCache
 	key := "awc:" + kind + ":" + icao
 	now := c.now().UTC()
 
-	if cached, ok, cachedErr := c.lookupCache(key, kind, now, bypassCache, true); ok {
+	if cached, ok, cachedErr := c.lookupCache(key, kind, now, true); ok {
 		return cached, cachedErr
 	}
 	if err := ctx.Err(); err != nil {
@@ -153,7 +154,7 @@ func (c *AWCClient) fetch(ctx context.Context, kind, rawICAO string, bypassCache
 	maxUpstreamTimeout := c.cfg.Timeout*DefaultMaxRetryAttempts + c.cfg.RetryBackoff
 	ch := c.sf.DoChan(key, func() (any, error) {
 		fetchNow := c.now().UTC()
-		if cached, ok, cachedErr := c.lookupCache(key, kind, fetchNow, bypassCache, false); ok {
+		if cached, ok, cachedErr := c.lookupCache(key, kind, fetchNow, false); ok {
 			return cached, cachedErr
 		}
 		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maxUpstreamTimeout)
@@ -164,7 +165,7 @@ func (c *AWCClient) fetch(ctx context.Context, kind, rawICAO string, bypassCache
 			c.storeFailureCooldown(key, c.now().UTC(), fetchErr, retryAfter)
 			return FetchResult{}, fetchErr
 		}
-		c.storeCache(key, kind, res)
+		c.storeCache(key, res, request.MetarInterval)
 		return res, nil
 	})
 
@@ -183,117 +184,56 @@ func (c *AWCClient) fetch(ctx context.Context, kind, rawICAO string, bypassCache
 	}
 }
 
-func (c *AWCClient) lookupCache(
-	key string,
-	kind string,
-	now time.Time,
-	bypassCache bool,
-	recordMetric bool,
-) (FetchResult, bool, error) {
+func (c *AWCClient) lookupCache(key, kind string, now time.Time, recordMetric bool) (FetchResult, bool, error) {
 	c.mu.RLock()
 	entry, exists := c.cache[key]
 	c.mu.RUnlock()
 
-	if !exists {
-		if recordMetric {
-			c.metrics.recordCacheEvent(kind, cacheEventMiss)
-		}
+	event := cacheEventMiss
+	found := exists && now.Before(entry.expiresAt)
+	switch {
+	case found && entry.failErr != nil:
+		event = cacheEventCooldown
+	case found:
+		event = cacheEventHit
+	}
+	if recordMetric {
+		c.metrics.recordCacheEvent(kind, event)
+	}
+	if !found {
 		return FetchResult{}, false, nil
 	}
-
-	if bypassCache {
-		return c.lookupBypassCache(entry, kind, now, recordMetric)
-	}
-	if entry.hasResult && now.Before(entry.expiresAt) {
-		if recordMetric {
-			c.metrics.recordCacheEvent(kind, cacheEventHit)
-		}
-		res := entry.result
-		res.CacheHit = true
-		return res, true, nil
-	}
-	if entry.failErr != nil && now.Before(entry.failUntil) {
-		if recordMetric {
-			c.metrics.recordCacheEvent(kind, cacheEventCooldown)
-		}
+	if entry.failErr != nil {
 		return FetchResult{}, true, entry.failErr
 	}
-
-	if recordMetric {
-		c.metrics.recordCacheEvent(kind, cacheEventMiss)
-	}
-	return FetchResult{}, false, nil
+	res := entry.result
+	res.CacheHit = true
+	return res, true, nil
 }
 
-func (c *AWCClient) lookupBypassCache(
-	entry cacheEntry,
-	kind string,
-	now time.Time,
-	recordMetric bool,
-) (FetchResult, bool, error) {
-	if entry.failErr != nil && now.Before(entry.failUntil) {
-		if recordMetric {
-			c.metrics.recordCacheEvent(kind, cacheEventCooldown)
-		}
-		return FetchResult{}, true, entry.failErr
-	}
-	if entry.hasResult && now.Sub(entry.result.FetchedAt) < c.cfg.RefreshCooldown {
-		if recordMetric {
-			c.metrics.recordCacheEvent(kind, cacheEventCooldown)
-		}
-		res := entry.result
-		res.CacheHit = true
-		return res, true, nil
-	}
-	if recordMetric {
-		c.metrics.recordCacheEvent(kind, cacheEventBypass)
-	}
-	return FetchResult{}, false, nil
-}
-
-func (c *AWCClient) storeCache(key, kind string, res FetchResult) {
-	ttl := c.cfg.MetarTTL
-	if kind == FetchKindTaf {
-		ttl = c.cfg.TafTTL
-	}
+func (c *AWCClient) storeCache(key string, res FetchResult, metarInterval time.Duration) {
+	expiresAt := c.cacheExpiry(res, metarInterval)
 	c.mu.Lock()
 	c.evictCacheLocked(res.FetchedAt, key)
-	c.cache[key] = cacheEntry{
-		hasResult: true,
-		result:    res,
-		expiresAt: res.FetchedAt.Add(ttl),
-	}
+	c.cache[key] = cacheEntry{result: res, expiresAt: expiresAt}
 	c.mu.Unlock()
 }
 
 func (c *AWCClient) storeFailureCooldown(key string, now time.Time, fetchErr error, retryAfter time.Duration) {
 	cooldown := defaultFailureCooldown
 	if retryAfter > 0 {
-		cooldown = retryAfter
-		if cooldown > maxRetryAfter {
-			cooldown = maxRetryAfter
-		}
-	} else if cooldown > c.cfg.RefreshCooldown {
-		cooldown = c.cfg.RefreshCooldown
+		cooldown = min(retryAfter, maxRetryAfter)
 	}
 
 	c.mu.Lock()
 	c.evictCacheLocked(now, key)
-	entry := c.cache[key]
-	if entry.hasResult && !now.Before(entry.expiresAt) {
-		entry.hasResult = false
-		entry.result = FetchResult{}
-		entry.expiresAt = time.Time{}
-	}
-	entry.failErr = fetchErr
-	entry.failUntil = now.Add(cooldown)
-	c.cache[key] = entry
+	c.cache[key] = cacheEntry{failErr: fetchErr, expiresAt: now.Add(cooldown)}
 	c.mu.Unlock()
 }
 
 func (c *AWCClient) evictCacheLocked(now time.Time, incomingKey string) {
 	for k, e := range c.cache {
-		if !now.Before(entryExpiry(e)) {
+		if !now.Before(e.expiresAt) {
 			delete(c.cache, k)
 		}
 	}
@@ -307,10 +247,9 @@ func (c *AWCClient) evictCacheLocked(now time.Time, incomingKey string) {
 			found     bool
 		)
 		for k, e := range c.cache {
-			exp := entryExpiry(e)
-			if !found || exp.Before(oldestExp) {
+			if !found || e.expiresAt.Before(oldestExp) {
 				oldestKey = k
-				oldestExp = exp
+				oldestExp = e.expiresAt
 				found = true
 			}
 		}
@@ -319,17 +258,6 @@ func (c *AWCClient) evictCacheLocked(now time.Time, incomingKey string) {
 		}
 		delete(c.cache, oldestKey)
 	}
-}
-
-func entryExpiry(e cacheEntry) time.Time {
-	var exp time.Time
-	if e.hasResult {
-		exp = e.expiresAt
-	}
-	if e.failErr != nil && e.failUntil.After(exp) {
-		exp = e.failUntil
-	}
-	return exp
 }
 
 func (c *AWCClient) acquireSem(ctx context.Context) error {
@@ -597,14 +525,18 @@ func normalizeAWCConfig(cfg AWCConfig) AWCConfig {
 	if out.Timeout <= 0 {
 		out.Timeout = DefaultAWCTimeout
 	}
-	if out.MetarTTL <= 0 {
-		out.MetarTTL = DefaultMetarTTL
+	out.MetarCacheMargin = max(out.MetarCacheMargin, 0)
+	if out.MetarCacheMax <= 0 {
+		out.MetarCacheMax = DefaultMetarCacheMax
+	}
+	if out.MetarDefaultInterval <= 0 {
+		out.MetarDefaultInterval = DefaultMetarInterval
 	}
 	if out.TafTTL <= 0 {
 		out.TafTTL = DefaultTafTTL
 	}
-	if out.RefreshCooldown <= 0 {
-		out.RefreshCooldown = DefaultRefreshCooldown
+	if out.CacheRecheck <= 0 {
+		out.CacheRecheck = DefaultCacheRecheck
 	}
 	if out.RetryBackoff <= 0 {
 		out.RetryBackoff = DefaultRetryBackoff

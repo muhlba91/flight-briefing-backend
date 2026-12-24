@@ -48,7 +48,7 @@ func newTestHTTPClient(handler http.Handler, timeout time.Duration) *http.Client
 	}
 }
 
-func TestAWCClient_CacheSingleflightAndCooldown(t *testing.T) {
+func TestAWCClient_CacheAndSingleflight(t *testing.T) {
 	t.Parallel()
 
 	var hits atomic.Int32
@@ -87,11 +87,9 @@ func TestAWCClient_CacheSingleflightAndCooldown(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	metrics := weather.NewMetrics(reg)
 	client := weather.NewAWCClient(weather.AWCConfig{
-		BaseURL:         "https://awc.example.test",
-		HTTPClient:      newTestHTTPClient(handler, 5*time.Second),
-		MetarTTL:        5 * time.Minute,
-		RefreshCooldown: 20 * time.Second,
-		Now:             getNow,
+		BaseURL:    "https://awc.example.test",
+		HTTPClient: newTestHTTPClient(handler, 5*time.Second),
+		Now:        getNow,
 	}, metrics)
 
 	// coalesce concurrent requests via singleflight
@@ -103,7 +101,7 @@ func TestAWCClient_CacheSingleflightAndCooldown(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			results[idx], errs[idx] = client.FetchMetar(context.Background(), "LZA1", false)
+			results[idx], errs[idx] = client.FetchMetar(context.Background(), "LZA1")
 		}(i)
 	}
 	<-started
@@ -117,22 +115,14 @@ func TestAWCClient_CacheSingleflightAndCooldown(t *testing.T) {
 		assert.Equal(t, weather.FetchStatusOK, results[i].Status)
 	}
 
-	// cache hit within TTL
-	resHit, err := client.FetchMetar(context.Background(), "LZA1", false)
+	// cache hit while the report is current
+	resHit, err := client.FetchMetar(context.Background(), "LZA1")
 	require.NoError(t, err)
 	assert.True(t, resHit.CacheHit)
 	assert.Equal(t, int32(1), hits.Load())
 
-	// bypass within cooldown returns cached entry
-	advance(10 * time.Second)
-	resCooldown, err := client.FetchMetar(context.Background(), "LZA1", true)
-	require.NoError(t, err)
-	assert.True(t, resCooldown.CacheHit)
-	assert.Equal(t, int32(1), hits.Load())
-
-	// bypass after cooldown fetches fresh from upstream
-	advance(15 * time.Second)
-	resFresh, err := client.FetchMetar(context.Background(), "LZA1", true)
+	advance(time.Hour)
+	resFresh, err := client.FetchMetar(context.Background(), "LZA1")
 	require.NoError(t, err)
 	assert.False(t, resFresh.CacheHit)
 	assert.Equal(t, int32(2), hits.Load())
@@ -161,11 +151,11 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 			HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
 			RetryBackoff: time.Millisecond,
 		}, nil)
-		r1, err := client.FetchMetar(context.Background(), "LZA1", false)
+		r1, err := client.FetchMetar(context.Background(), "LZA1")
 		require.NoError(t, err)
 		assert.Equal(t, weather.FetchStatusEmpty, r1.Status)
 
-		r2, err := client.FetchTaf(context.Background(), "LZA2", false)
+		r2, err := client.FetchTaf(context.Background(), "LZA2")
 		require.NoError(t, err)
 		assert.Equal(t, weather.FetchStatusEmpty, r2.Status)
 	})
@@ -187,7 +177,7 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 			HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
 			RetryBackoff: time.Millisecond,
 		}, nil)
-		res, err := client.FetchTaf(context.Background(), "LZA9", false)
+		res, err := client.FetchTaf(context.Background(), "LZA9")
 		require.NoError(t, err)
 		assert.Equal(t, int32(2), attempts.Load())
 		assert.Equal(t, weather.FetchStatusOK, res.Status)
@@ -212,7 +202,7 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 			HTTPClient: hc,
 		}, nil)
 		assert.Nil(t, hc.CheckRedirect)
-		_, err := client.FetchMetar(context.Background(), "LZA1", false)
+		_, err := client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		require.ErrorIs(t, err, weather.ErrUpstreamStatus)
 		assert.Equal(t, int32(0), targetHits.Load())
@@ -241,7 +231,7 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 			BaseURL:    "https://awc.example.test",
 			HTTPClient: hc,
 		}, nil)
-		_, err := client.FetchMetar(context.Background(), "LZA1", false)
+		_, err := client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		require.ErrorIs(t, err, weather.ErrUpstreamStatus)
 		assert.Equal(t, int32(0), targetHits.Load())
@@ -261,7 +251,7 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 			HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
 			RetryBackoff: time.Millisecond,
 		}, nil)
-		_, err := client.FetchMetar(context.Background(), "LZA1", false)
+		_, err := client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		require.ErrorIs(t, err, weather.ErrUpstreamStatus)
 		assert.Equal(t, int32(1), attempts.Load())
@@ -280,7 +270,7 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 			HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
 			RetryBackoff: time.Millisecond,
 		}, nil)
-		_, err := client.FetchMetar(context.Background(), "LZA1", false)
+		_, err := client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		assert.ErrorIs(t, err, weather.ErrResponseTooLarge)
 	})
@@ -302,7 +292,7 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 			HTTPClient: newTestHTTPClient(handler, 30*time.Millisecond),
 			Timeout:    30 * time.Millisecond,
 		}, nil)
-		_, err := client.FetchMetar(context.Background(), "LZA1", false)
+		_, err := client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		assert.Equal(t, int32(1), attempts.Load())
 	})
@@ -310,7 +300,7 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 	t.Run("invalid station ICAO rejected before request", func(t *testing.T) {
 		t.Parallel()
 		client := weather.NewAWCClient(weather.AWCConfig{BaseURL: "https://awc.example.test"}, nil)
-		_, err := client.FetchMetar(context.Background(), "LZA1,LZA2", false)
+		_, err := client.FetchMetar(context.Background(), "LZA1,LZA2")
 		require.Error(t, err)
 		assert.ErrorIs(t, err, weather.ErrInvalidStation)
 	})
@@ -352,18 +342,13 @@ func TestAWCClient_BatchCooldownAndResilience(t *testing.T) {
 			{StationICAO: "LZA3", Kind: "metar"},
 			{StationICAO: "LZA4", Kind: "metar"},
 		}
-		results, errs := client.FetchBatch(context.Background(), reqs, false)
+		results, errs := client.FetchBatch(context.Background(), reqs)
 		assert.LessOrEqual(t, maxSeen.Load(), int32(2))
 		require.NoError(t, errs[0])
 		assert.Equal(t, weather.FetchStatusOK, results[0].Status)
 		require.Error(t, errs[1])
 		require.NoError(t, errs[2])
 		require.NoError(t, errs[3])
-	})
-
-	t.Run("default refresh cooldown is 15 seconds", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, 15*time.Second, weather.DefaultRefreshCooldown)
 	})
 
 	t.Run("singleflight caller cancellation does not poison peer waiter", func(t *testing.T) {
@@ -391,12 +376,12 @@ func TestAWCClient_BatchCooldownAndResilience(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, err1 = client.FetchMetar(ctx1, "LZA1", false)
+			_, err1 = client.FetchMetar(ctx1, "LZA1")
 		}()
 		<-started
 		go func() {
 			defer wg.Done()
-			res2, err2 = client.FetchMetar(context.Background(), "LZA1", false)
+			res2, err2 = client.FetchMetar(context.Background(), "LZA1")
 		}()
 		time.Sleep(20 * time.Millisecond)
 		cancel1()
@@ -431,25 +416,24 @@ func TestAWCClient_BatchCooldownAndResilience(t *testing.T) {
 		}
 
 		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:         "https://awc.example.test",
-			HTTPClient:      newTestHTTPClient(handler, 5*time.Second),
-			RefreshCooldown: 15 * time.Second,
-			Now:             getNow,
+			BaseURL:    "https://awc.example.test",
+			HTTPClient: newTestHTTPClient(handler, 5*time.Second),
+			Now:        getNow,
 		}, nil)
 
-		_, err := client.FetchMetar(context.Background(), "LZA1", true)
+		_, err := client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		assert.Equal(t, int32(1), hits.Load())
 
 		// within Retry-After window (5s < 10s), cached failure returned without hitting upstream
 		advance(5 * time.Second)
-		_, err = client.FetchMetar(context.Background(), "LZA1", true)
+		_, err = client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		assert.Equal(t, int32(1), hits.Load())
 
 		// after Retry-After window (11s >= 10s), upstream is retried
 		advance(6 * time.Second)
-		_, err = client.FetchMetar(context.Background(), "LZA1", true)
+		_, err = client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		assert.Equal(t, int32(2), hits.Load())
 	})
@@ -476,16 +460,16 @@ func TestAWCClient_BatchCooldownAndResilience(t *testing.T) {
 		}
 
 		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:    "https://awc.example.test",
-			HTTPClient: newTestHTTPClient(handler, 5*time.Second),
-			MetarTTL:   10 * time.Minute,
-			Now:        getNow,
+			BaseURL:       "https://awc.example.test",
+			HTTPClient:    newTestHTTPClient(handler, 5*time.Second),
+			MetarCacheMax: 10 * time.Minute,
+			Now:           getNow,
 		}, nil)
 
 		// fill 513 distinct stations (cap is 512) with advancing timestamps so the first entry expires earliest
 		for i := range 513 {
 			icao := stationCodeForIndex(i)
-			res, err := client.FetchMetar(context.Background(), icao, false)
+			res, err := client.FetchMetar(context.Background(), icao)
 			require.NoError(t, err)
 			assert.False(t, res.CacheHit)
 			advance(time.Millisecond)
@@ -493,7 +477,7 @@ func TestAWCClient_BatchCooldownAndResilience(t *testing.T) {
 		assert.Equal(t, int32(513), hits.Load())
 
 		// earliest-expiring entry (index 0) was evicted, so fetching it again misses the cache
-		resFirst, err := client.FetchMetar(context.Background(), stationCodeForIndex(0), false)
+		resFirst, err := client.FetchMetar(context.Background(), stationCodeForIndex(0))
 		require.NoError(t, err)
 		assert.False(t, resFirst.CacheHit)
 		assert.Equal(t, int32(514), hits.Load())
@@ -535,7 +519,7 @@ func TestAWCClient_HardeningConcurrencySemaphore(t *testing.T) {
 					{StationICAO: stationCodeForIndex(batch*2 + 10), Kind: "metar"},
 					{StationICAO: stationCodeForIndex(batch*2 + 11), Kind: "metar"},
 				}
-				_, errs := client.FetchBatch(context.Background(), reqs, false)
+				_, errs := client.FetchBatch(context.Background(), reqs)
 				for _, err := range errs {
 					assert.NoError(t, err)
 				}
@@ -549,7 +533,7 @@ func TestAWCClient_HardeningConcurrencySemaphore(t *testing.T) {
 func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 	t.Parallel()
 
-	t.Run("Retry-After up to 60s is honored without clipping to RefreshCooldown", func(t *testing.T) {
+	t.Run("Retry-After up to 60s replaces the failure cooldown", func(t *testing.T) {
 		t.Parallel()
 		var hits atomic.Int32
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -576,40 +560,39 @@ func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 		}
 
 		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:         "https://awc.example.test",
-			HTTPClient:      newTestHTTPClient(handler, 5*time.Second),
-			RefreshCooldown: 15 * time.Second,
-			Now:             getNow,
+			BaseURL:    "https://awc.example.test",
+			HTTPClient: newTestHTTPClient(handler, 5*time.Second),
+			Now:        getNow,
 		}, nil)
 
-		_, err := client.FetchMetar(context.Background(), "LZA1", true)
+		_, err := client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		assert.Equal(t, int32(1), hits.Load())
 
-		// past 15s RefreshCooldown but within 45s Retry-After must not hit upstream
+		// past the 5s failure cooldown but within 45s Retry-After must not hit upstream
 		advance(20 * time.Second)
-		_, err = client.FetchMetar(context.Background(), "LZA1", true)
+		_, err = client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		assert.Equal(t, int32(1), hits.Load())
 
 		// past 45s Retry-After retries upstream
 		advance(26 * time.Second)
-		_, err = client.FetchMetar(context.Background(), "LZA1", true)
+		_, err = client.FetchMetar(context.Background(), "LZA1")
 		require.Error(t, err)
 		assert.Equal(t, int32(2), hits.Load())
 
 		// Retry-After 120s is capped at 60s
-		_, err = client.FetchMetar(context.Background(), "LZA2", true)
+		_, err = client.FetchMetar(context.Background(), "LZA2")
 		require.Error(t, err)
 		assert.Equal(t, int32(3), hits.Load())
 
 		advance(59 * time.Second)
-		_, err = client.FetchMetar(context.Background(), "LZA2", true)
+		_, err = client.FetchMetar(context.Background(), "LZA2")
 		require.Error(t, err)
 		assert.Equal(t, int32(3), hits.Load())
 
 		advance(2 * time.Second)
-		_, err = client.FetchMetar(context.Background(), "LZA2", true)
+		_, err = client.FetchMetar(context.Background(), "LZA2")
 		require.Error(t, err)
 		assert.Equal(t, int32(4), hits.Load())
 	})
@@ -635,7 +618,7 @@ func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 			RetryBackoff: 35 * time.Millisecond,
 		}, nil)
 
-		res, err := client.FetchTaf(context.Background(), "LZA9", false)
+		res, err := client.FetchTaf(context.Background(), "LZA9")
 		require.NoError(t, err)
 		assert.Equal(t, weather.FetchStatusOK, res.Status)
 		assert.Equal(t, int32(2), attempts.Load())
@@ -659,7 +642,7 @@ func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 		defer cancel()
-		_, err := client.FetchTaf(ctx, "LZA9", false)
+		_, err := client.FetchTaf(ctx, "LZA9")
 		require.Error(t, err)
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
@@ -689,24 +672,24 @@ func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 		}, nil)
 
 		// multi-line METAR filters out mismatched station line and retains matching station line
-		resMixed, err := client.FetchMetar(context.Background(), "LZA1", false)
+		resMixed, err := client.FetchMetar(context.Background(), "LZA1")
 		require.NoError(t, err)
 		assert.Equal(t, weather.FetchStatusOK, resMixed.Status)
 		assert.NotContains(t, resMixed.RawText, "LZZ9")
 		assert.Contains(t, resMixed.RawText, "METAR LZA1 191250Z")
 
 		// METAR with zero matching station lines returns ErrStationMismatch
-		_, err = client.FetchMetar(context.Background(), "LZA2", false)
+		_, err = client.FetchMetar(context.Background(), "LZA2")
 		require.Error(t, err)
 		require.ErrorIs(t, err, weather.ErrStationMismatch)
 
 		// TAF with wrong station ICAO returns ErrStationMismatch
-		_, err = client.FetchTaf(context.Background(), "LZA3", false)
+		_, err = client.FetchTaf(context.Background(), "LZA3")
 		require.Error(t, err)
 		require.ErrorIs(t, err, weather.ErrStationMismatch)
 
 		// TAF AMD with matching station ICAO succeeds
-		resTaf, err := client.FetchTaf(context.Background(), "LZA4", false)
+		resTaf, err := client.FetchTaf(context.Background(), "LZA4")
 		require.NoError(t, err)
 		assert.Equal(t, weather.FetchStatusOK, resTaf.Status)
 	})
@@ -728,10 +711,10 @@ func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 			HTTPClient: newTestHTTPClient(handler, 5*time.Second),
 		}, nil)
 
-		_, err := client.FetchMetar(context.Background(), "LZA1", false)
+		_, err := client.FetchMetar(context.Background(), "LZA1")
 		require.ErrorIs(t, err, weather.ErrInvalidWeatherText)
 
-		_, err = client.FetchTaf(context.Background(), "LZA2", false)
+		_, err = client.FetchTaf(context.Background(), "LZA2")
 		require.ErrorIs(t, err, weather.ErrInvalidWeatherText)
 	})
 }
@@ -765,12 +748,12 @@ func TestAWCClient_SemaphoreWaitMetric(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, err1 = client.FetchMetar(context.Background(), "LZA1", false)
+		_, err1 = client.FetchMetar(context.Background(), "LZA1")
 	}()
 	<-started
 	go func() {
 		defer wg.Done()
-		_, err2 = client.FetchMetar(context.Background(), "LZA2", false)
+		_, err2 = client.FetchMetar(context.Background(), "LZA2")
 	}()
 	time.Sleep(40 * time.Millisecond)
 	close(release)
@@ -802,14 +785,14 @@ func TestAWCClient_SemaphoreWaitMetric(t *testing.T) {
 
 	doneHold := make(chan error, 1)
 	go func() {
-		_, err := client2.FetchMetar(context.Background(), "LZA3", false)
+		_, err := client2.FetchMetar(context.Background(), "LZA3")
 		doneHold <- err
 	}()
 	<-started2
 
 	cancelCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer cancel()
-	_, errCanceled := client2.FetchMetar(cancelCtx, "LZA4", false)
+	_, errCanceled := client2.FetchMetar(cancelCtx, "LZA4")
 	require.ErrorIs(t, errCanceled, context.DeadlineExceeded)
 	close(release2)
 	require.NoError(t, <-doneHold)

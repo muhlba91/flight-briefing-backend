@@ -436,7 +436,6 @@ func (s *Service) fetchAndParseStations(
 	ctx context.Context,
 	selected []weather.SelectedStation,
 	nowUTC time.Time,
-	bypassCache bool,
 ) []StationReportInput {
 	reports := make([]StationReportInput, len(selected))
 	for i, sel := range selected {
@@ -452,7 +451,11 @@ func (s *Service) fetchAndParseStations(
 
 	for i, sel := range selected {
 		if stationSupportsReport(sel.Station, sourceMetar) {
-			reqs = append(reqs, weather.FetchRequest{StationICAO: sel.Station.ICAO, Kind: weather.FetchKindMetar})
+			reqs = append(reqs, weather.FetchRequest{
+				StationICAO:   sel.Station.ICAO,
+				Kind:          weather.FetchKindMetar,
+				MetarInterval: metarInterval(sel.Station),
+			})
 			targets = append(targets, reqTarget{stationIdx: i, kind: sourceMetar})
 		}
 		if stationSupportsReport(sel.Station, sourceTaf) {
@@ -468,7 +471,7 @@ func (s *Service) fetchAndParseStations(
 	fetchCtx, cancelFetch := context.WithTimeout(ctx, s.effectiveFetchDeadline())
 	defer cancelFetch()
 
-	results, errs := s.weather.FetchBatch(fetchCtx, reqs, bypassCache)
+	results, errs := s.weather.FetchBatch(fetchCtx, reqs)
 	for i, target := range targets {
 		res := results[i]
 		fetchErr := errs[i]
@@ -481,6 +484,14 @@ func (s *Service) fetchAndParseStations(
 		}
 	}
 	return reports
+}
+
+// metarInterval is zero for a station without a schedule, which selects the default of the weather client.
+func metarInterval(station weather.Station) time.Duration {
+	if station.Hours.Metar == nil {
+		return 0
+	}
+	return time.Duration(station.Hours.Metar.IntervalMin) * time.Minute
 }
 
 func applyWeatherFetch[T any](

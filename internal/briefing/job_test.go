@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,17 +83,16 @@ type jobFetcher struct {
 	// empty holds the reports the source has none of, as kind:station
 	empty []string
 	// raw replaces the text of a report, by kind:station
-	raw    map[string]string
-	bypass []bool
+	raw   map[string]string
+	calls int
 }
 
 func (f *jobFetcher) FetchBatch(
 	ctx context.Context,
 	reqs []weather.FetchRequest,
-	bypassCache bool,
 ) ([]weather.FetchResult, []error) {
 	f.mu.Lock()
-	f.bypass = append(f.bypass, bypassCache)
+	f.calls++
 	hook := f.hook
 	hookErr, missing, empty, texts := f.down, f.missing, f.empty, f.raw
 	f.mu.Unlock()
@@ -635,11 +636,6 @@ func TestJobWorker_RunRatesQuickCheck(t *testing.T) {
 	stations := len(env.progress(t, queued.ID).Stations)
 	assert.Equal(t, before+int64(3+stations), env.sequence(t, flightID),
 		"claim, progress and snapshot each raise the sequence once")
-	bypassed := make([]bool, 2*stations)
-	for i := stations; i < len(bypassed); i++ {
-		bypassed[i] = true
-	}
-	assert.Equal(t, bypassed, env.fetcher.bypass, "only the refresh bypasses the cache")
 	assert.Contains(t, env.logs.String(), queued.ID.String())
 }
 
@@ -1381,28 +1377,6 @@ func TestJobWorker_FailingRuns(t *testing.T) {
 			"enqueue, then claim, progress and end of three attempts")
 	})
 
-	t.Run("a retried refresh reuses the cached weather", func(t *testing.T) {
-		env := newJobEnv(t)
-		var once sync.Once
-		env.fetcher.setHook(func(context.Context) error {
-			once.Do(func() { panic("first attempt") })
-			return nil
-		})
-		worker := env.worker(idleConfig())
-		job, _, err := worker.EnqueueJob(
-			context.Background(), env.userID, env.flight(t, "LZZ1", nil), briefing.TriggerRefresh)
-		require.NoError(t, err)
-		env.start(t, idleConfig())
-
-		assert.Equal(t, int32(2), env.awaitState(t, job.ID, briefing.JobStateSucceeded).Attempt)
-		stations := len(env.progress(t, job.ID).Stations)
-		env.fetcher.mu.Lock()
-		defer env.fetcher.mu.Unlock()
-		require.Len(t, env.fetcher.bypass, 2*stations)
-		assert.NotContains(t, env.fetcher.bypass[:stations], false)
-		assert.NotContains(t, env.fetcher.bypass[stations:], true)
-	})
-
 	t.Run("an overdue job expires instead of a retry", func(t *testing.T) {
 		env := newJobEnv(t)
 		var jobID atomic.Value
@@ -1433,7 +1407,7 @@ func TestJobWorker_FailingRuns(t *testing.T) {
 
 		require.ErrorIs(t, briefing.PrepareRunForTest(context.Background(), idle.JobWorker, job),
 			briefing.ErrInputsChangedForTest)
-		assert.Empty(t, env.fetcher.bypass, "no weather is fetched")
+		assert.Zero(t, env.fetcher.calls, "no weather is fetched")
 	})
 
 	t.Run("an aerodrome missing from the seed fails at once", func(t *testing.T) {
@@ -1694,4 +1668,72 @@ func TestJobWorker_FlightDeletedWhileRunFinishes(t *testing.T) {
 		(SELECT count(*) FROM app.briefing_snapshot) + (SELECT count(*) FROM app.flight_briefing_sequence)`))
 	assert.NotContains(t, env.logs.String(), `"level":"ERROR"`)
 	assert.NotContains(t, env.logs.String(), "deadlock")
+}
+
+// panicOnce panics after the first fetch of the target station, so that its run is retried.
+type panicOnce struct {
+	briefing.WeatherFetcher
+
+	done atomic.Bool
+}
+
+func (f *panicOnce) FetchBatch(
+	ctx context.Context,
+	reqs []weather.FetchRequest,
+) ([]weather.FetchResult, []error) {
+	results, errs := f.WeatherFetcher.FetchBatch(ctx, reqs)
+	if reqs[0].StationICAO == "LZZ1" && f.done.CompareAndSwap(false, true) {
+		panic("first attempt")
+	}
+	return results, errs
+}
+
+type upstreamFunc func(req *http.Request) string
+
+func (f upstreamFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(f(req))),
+		Request:    req,
+	}, nil
+}
+
+func TestJobWorker_RetryAndRefreshUseCachedWeather(t *testing.T) {
+	env := newJobEnv(t)
+
+	var mu sync.Mutex
+	hits := map[string]int{}
+	upstream := upstreamFunc(func(req *http.Request) string {
+		station := req.URL.Query().Get("ids")
+		mu.Lock()
+		defer mu.Unlock()
+		hits[req.URL.Path+":"+station]++
+		if strings.HasSuffix(req.URL.Path, "/taf") {
+			return fmt.Sprintf("TAF %s 260800Z 2609/2618 27007KT 9999 SCT045", station)
+		}
+		return fmt.Sprintf("METAR %s 260900Z 27006KT 9999 FEW045 04/M02 Q1022", station)
+	})
+	client := weather.NewAWCClient(weather.AWCConfig{
+		HTTPClient: &http.Client{Transport: upstream},
+		Now:        env.clock.Now,
+	}, nil)
+	env.service = briefing.NewService(
+		env.app, loadTestRules(t), &panicOnce{WeatherFetcher: client}, nil, "test", logging.New(env.logs),
+	).WithClock(env.clock.Now)
+
+	worker := env.start(t, idleConfig())
+	flightID := env.flight(t, "LZZ1", nil)
+	created := env.enqueue(t, worker, flightID)
+	assert.Equal(t, int32(2), env.awaitState(t, created.ID, briefing.JobStateSucceeded).Attempt)
+
+	refresh, _, err := worker.EnqueueJob(context.Background(), env.userID, flightID, briefing.TriggerRefresh)
+	require.NoError(t, err)
+	env.awaitState(t, refresh.ID, briefing.JobStateSucceeded)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, hits)
+	for report, count := range hits {
+		assert.Equal(t, 1, count, report)
+	}
 }

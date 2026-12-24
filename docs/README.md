@@ -19,3 +19,4 @@
   - `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`: briefing job cancellation, expiry and activity API; the station cap, route import, flight edits and offline cache settings it decides are planned
   - `adr/0011-refresh-only-deduplication-and-server-side-refresh-failure.md`: changes to 9 and 10 for deduplication, cooldown, refresh failures and the order of answers
   - `adr/0012-green-ends-two-hours-before-departure.md`: `green` of an early briefing ends 2 h before departure
+  - `adr/0013-weather-cache-by-report-schedule.md`: weather cache times by report schedule and no refresh bypass, replacing parts of 7 and 9

@@ -110,9 +110,7 @@ func (w *JobWorker) prepareRun(ctx context.Context, s *Service, job sqlc.AppBrie
 	if err != nil {
 		return preparedRun{}, err
 	}
-	// a retry reuses the reports which are still within their cache TTL
-	bypassCache := job.Trigger == TriggerRefresh && job.Attempt == 1
-	reports, err := w.fetchStations(ctx, s, job, inputs, bypassCache)
+	reports, err := w.fetchStations(ctx, s, job, inputs)
 	if err != nil {
 		return preparedRun{}, err
 	}
@@ -126,7 +124,6 @@ func (w *JobWorker) fetchStations(
 	s *Service,
 	job sqlc.AppBriefingJob,
 	inputs loadedEvalInputs,
-	bypassCache bool,
 ) ([]StationReportInput, error) {
 	type fetched struct {
 		index  int
@@ -155,8 +152,7 @@ func (w *JobWorker) fetchStations(
 				}
 				results <- result
 			}()
-			result.report = s.fetchAndParseStations(
-				ctx, []weather.SelectedStation{sel}, inputs.nowUTC, bypassCache)[0]
+			result.report = s.fetchAndParseStations(ctx, []weather.SelectedStation{sel}, inputs.nowUTC)[0]
 			result.ok = true
 		}()
 	}

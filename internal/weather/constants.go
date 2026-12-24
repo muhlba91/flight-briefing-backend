@@ -80,12 +80,14 @@ const (
 	DefaultAWCBaseURL = "https://aviationweather.gov"
 	// DefaultAWCTimeout is the per-request HTTP timeout for AWC requests.
 	DefaultAWCTimeout = 10 * time.Second
-	// DefaultMetarTTL is the default in-memory cache TTL for METAR responses.
-	DefaultMetarTTL = 5 * time.Minute
-	// DefaultTafTTL is the default in-memory cache TTL for TAF responses.
-	DefaultTafTTL = 10 * time.Minute
-	// DefaultRefreshCooldown is the minimum interval between manual cache-bypass fetches per source/station.
-	DefaultRefreshCooldown = 15 * time.Second
+	// DefaultMetarCacheMax is the longest a METAR is cached after its fetch.
+	DefaultMetarCacheMax = 20 * time.Minute
+	// DefaultMetarInterval is the report interval of a station without a known one.
+	DefaultMetarInterval = 30 * time.Minute
+	// DefaultTafTTL is the longest a TAF is cached after its fetch.
+	DefaultTafTTL = 40 * time.Minute
+	// DefaultCacheRecheck is the shortest a fetched answer is cached.
+	DefaultCacheRecheck = time.Minute
 	// DefaultRetryBackoff is the default wait duration before a retryable 5xx or network retry.
 	DefaultRetryBackoff = 250 * time.Millisecond
 	// DefaultMaxRetryAttempts is the total number of outbound HTTP attempts per AWC fetch (initial + retries).
@@ -102,11 +104,11 @@ const (
 
 	defaultFailureCooldown = 5 * time.Second
 	maxRetryAfter          = 60 * time.Second
+	tafEndMargin           = time.Minute
 	maxCacheEntries        = 512
 	cacheEventMiss         = "miss"
 	cacheEventHit          = "hit"
 	cacheEventCooldown     = "cooldown"
-	cacheEventBypass       = "bypass"
 
 	// Exact physical and aeronautical unit conversion constants.
 	mpsToKnots          = 3600.0 / 1852.0

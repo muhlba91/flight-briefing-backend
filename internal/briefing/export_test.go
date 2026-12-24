@@ -16,15 +16,13 @@ import (
 // s: Briefing service under test.
 // selected: Selected weather stations to fetch.
 // nowUTC: Injected UTC evaluation timestamp.
-// bypassCache: Whether to request upstream refresh.
 func FetchAndParseStationsForTest(
 	ctx context.Context,
 	s *Service,
 	selected []weather.SelectedStation,
 	nowUTC time.Time,
-	bypassCache bool,
 ) []StationReportInput {
-	return s.fetchAndParseStations(ctx, selected, nowUTC, bypassCache)
+	return s.fetchAndParseStations(ctx, selected, nowUTC)
 }
 
 // IntervalsOverlapOutOfValidityForTest exposes intervalsOverlapOutOfValidity to external tests.
