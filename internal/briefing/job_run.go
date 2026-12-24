@@ -96,15 +96,17 @@ func (w *JobWorker) execute(
 }
 
 func (w *JobWorker) prepareRun(ctx context.Context, s *Service, job sqlc.AppBriefingJob) (preparedRun, error) {
+	loadCtx, cancel := context.WithTimeout(ctx, w.txLimit)
+	defer cancel()
 	q := sqlc.New(s.pool)
-	flight, err := q.GetFlightByID(ctx, sqlc.GetFlightByIDParams{ID: job.FlightID, UserID: job.UserID})
+	flight, err := q.GetFlightByID(loadCtx, sqlc.GetFlightByIDParams{ID: job.FlightID, UserID: job.UserID})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return preparedRun{}, ErrFlightNotFound
 		}
 		return preparedRun{}, fmt.Errorf("failed to load flight: %w", err)
 	}
-	inputs, err := loadFlightInputs(ctx, s, q, s.loadSeedAerodromeBundleTx, flight)
+	inputs, err := loadFlightInputs(loadCtx, s, q, s.loadSeedAerodromeBundleTx, flight)
 	if err != nil {
 		return preparedRun{}, err
 	}
