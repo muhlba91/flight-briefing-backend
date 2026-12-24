@@ -799,6 +799,42 @@ paths:
           $ref: "#/components/responses/ValidationErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
+    patch:
+      operationId: updateFlight
+      summary: Change the name and the description of a flight
+      description: >-
+        Works at any time, also while a briefing run is active. It starts no run and changes no snapshot, rating,
+        `briefed_at` or `briefing_sequence`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FlightPatch"
+      responses:
+        "200":
+          description: changed flight
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlightDetail"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
     delete:
       operationId: deleteFlight
       summary: Delete a flight and all of its briefing snapshots
@@ -3272,7 +3308,8 @@ components:
           format: int64
           description: >-
             rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two
-            answers about a flight, the one with the lower value is outdated
+            answers about a flight, the one with the lower value is outdated. A new name or
+            description does not raise it
         briefing_job:
           nullable: true
           allOf:
@@ -3348,17 +3385,17 @@ components:
     ChangedProfiles:
       type: array
       description: >-
-        Profiles which differ from those of the latest snapshot, in the order personal_minima, aircraft; empty without
-        a change or without a snapshot. Clients must not show a green of the flight while the list is not empty, also
-        while a refresh runs. The list can change without a new briefing_sequence.
+        Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty
+        without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not
+        empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
       items:
         $ref: "#/components/schemas/ChangedProfile"
 
     ChangedProfile:
       type: string
       description: >-
-        personal_minima: other minima than the snapshot used, also minima first saved after a briefing on the default
-        values. aircraft: other data or another verification state of the aircraft type or registration; never set for
+        `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default
+        values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for
         a flight without a registration.
       enum:
         - personal_minima
@@ -3476,7 +3513,7 @@ components:
           format: int64
           description: >-
             rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two
-            answers about a flight, the one with the lower value is outdated
+            answers about a flight, the one with the lower value is outdated. A new name does not raise it
 
     FlightList:
       type: object
@@ -3509,6 +3546,9 @@ components:
           type: string
           format: uuid
         title:
+          type: string
+          nullable: true
+        description:
           type: string
           nullable: true
         route_id:
@@ -3582,7 +3622,8 @@ components:
           format: int64
           description: >-
             rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two
-            answers about a flight, the one with the lower value is outdated
+            answers about a flight, the one with the lower value is outdated. A new name or
+            description does not raise it
 
     QuickCheckDefaults:
       type: object
@@ -3651,6 +3692,40 @@ components:
         title:
           type: string
           nullable: true
+          description: >-
+            one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty.
+            Control and text direction characters are refused, and a text without a visible character counts as empty
+        description:
+          type: string
+          nullable: true
+          description: >-
+            at most 500 characters after trimming. Control characters other than line breaks and tabs are refused, and a
+            text without a visible character counts as empty
+
+    FlightPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: a missing field stays as it is
+      properties:
+        title:
+          type: string
+          nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            one line of at most 80 characters after trimming; `null` or an empty text brings back the automatic name.
+            Control and text direction characters are refused, and a text without a visible character counts as empty
+        description:
+          type: string
+          nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            at most 500 characters after trimming; `null` or an empty text removes it. Control characters other than line
+            breaks and tabs are refused, and a text without a visible character counts as empty
 
     MarkFlightRequest:
       type: object

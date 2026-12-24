@@ -13,7 +13,7 @@ The initial schema migration fails if `flight_briefing_app` does not already exi
 
 - `USAGE` on `public` and `SELECT` on `public.goose_db_version` (for `/readyz`)
 - Read-only `SELECT` on `reference.*`
-- Scoped DML on `app.*` with column-level `UPDATE` on `app.app_user`, `app.session`, `app.aircraft_type_revision`, `app.registration_revision`, `app.briefing_job` and `app.flight_briefing_sequence`
+- Scoped DML on `app.*` with column-level `UPDATE` on `app.app_user`, `app.session`, `app.aircraft_type_revision`, `app.registration_revision`, `app.briefing_job` and `app.flight_briefing_sequence`, and `DELETE` on `app.session` for the cleanup of expired sessions
 - No DDL privileges and no `UPDATE` privilege on the five immutable snapshot tables
 
 ## Ports and Network Exposure

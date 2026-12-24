@@ -14,13 +14,14 @@ import (
 
 const createQuickCheckFlight = `-- name: CreateQuickCheckFlight :one
 INSERT INTO app.flight (
-    id, user_id, title, target_aerodrome, etd_utc, etd_before_min, etd_after_min, registration_id
+    id, user_id, title, target_aerodrome, etd_utc, etd_before_min, etd_after_min, registration_id,
+    description
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
 `
 
 type CreateQuickCheckFlightParams struct {
@@ -32,6 +33,7 @@ type CreateQuickCheckFlightParams struct {
 	EtdBeforeMin    *int32     `json:"etd_before_min"`
 	EtdAfterMin     *int32     `json:"etd_after_min"`
 	RegistrationID  *uuid.UUID `json:"registration_id"`
+	Description     *string    `json:"description"`
 }
 
 func (q *Queries) CreateQuickCheckFlight(ctx context.Context, arg CreateQuickCheckFlightParams) (AppFlight, error) {
@@ -44,6 +46,7 @@ func (q *Queries) CreateQuickCheckFlight(ctx context.Context, arg CreateQuickChe
 		arg.EtdBeforeMin,
 		arg.EtdAfterMin,
 		arg.RegistrationID,
+		arg.Description,
 	)
 	var i AppFlight
 	err := row.Scan(
@@ -63,6 +66,7 @@ func (q *Queries) CreateQuickCheckFlight(ctx context.Context, arg CreateQuickChe
 		&i.BriefedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -174,7 +178,7 @@ const getFlightByID = `-- name: GetFlightByID :one
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 `
@@ -204,6 +208,7 @@ func (q *Queries) GetFlightByID(ctx context.Context, arg GetFlightByIDParams) (A
 		&i.BriefedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -212,7 +217,7 @@ const getFlightByIDForUpdate = `-- name: GetFlightByIDForUpdate :one
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 FOR UPDATE
@@ -243,6 +248,7 @@ func (q *Queries) GetFlightByIDForUpdate(ctx context.Context, arg GetFlightByIDF
 		&i.BriefedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -524,7 +530,7 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
 `
 
 type MarkFlightBriefedParams struct {
@@ -559,6 +565,7 @@ func (q *Queries) MarkFlightBriefed(ctx context.Context, arg MarkFlightBriefedPa
 		&i.BriefedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -572,7 +579,7 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
 `
 
 type UnmarkFlightBriefedParams struct {
@@ -600,6 +607,56 @@ func (q *Queries) UnmarkFlightBriefed(ctx context.Context, arg UnmarkFlightBrief
 		&i.BriefedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
+	)
+	return i, err
+}
+
+const updateFlightTexts = `-- name: UpdateFlightTexts :one
+UPDATE app.flight
+SET title = $3,
+    description = $4,
+    updated_at = now()
+WHERE id = $1 AND user_id = $2
+RETURNING
+    id, user_id, title, route_id, target_aerodrome, etd_utc,
+    etd_before_min, etd_after_min, alternate_icao, registration_id,
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+`
+
+type UpdateFlightTextsParams struct {
+	ID          uuid.UUID `json:"id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Title       *string   `json:"title"`
+	Description *string   `json:"description"`
+}
+
+func (q *Queries) UpdateFlightTexts(ctx context.Context, arg UpdateFlightTextsParams) (AppFlight, error) {
+	row := q.db.QueryRow(ctx, updateFlightTexts,
+		arg.ID,
+		arg.UserID,
+		arg.Title,
+		arg.Description,
+	)
+	var i AppFlight
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.RouteID,
+		&i.TargetAerodrome,
+		&i.EtdUtc,
+		&i.EtdBeforeMin,
+		&i.EtdAfterMin,
+		&i.AlternateIcao,
+		&i.RegistrationID,
+		&i.Keep,
+		&i.KeepUntil,
+		&i.BriefedSnapshotID,
+		&i.BriefedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }

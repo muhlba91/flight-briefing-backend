@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -1023,6 +1024,7 @@ func loadFlightDetailInTx(
 		Flight:          summary,
 		LatestSnapshot:  latestSnap,
 		ChangeSinceMark: changes,
+		Description:     flight.Description,
 	}, nil
 }
 
@@ -1453,14 +1455,27 @@ func validateCreateQuickCheckParams(params CreateQuickCheckParams) (CreateQuickC
 	msgs = appendETDValidation(msgs, params.ETDUTC)
 	msgs = appendETDWindowValidation(msgs, fieldETDBeforeMin, params.ETDBeforeMin)
 	msgs = appendETDWindowValidation(msgs, fieldETDAfterMin, params.ETDAfterMin)
-	title, titleMsgs := validateQuickCheckTitle(params.Title, icao)
-	msgs = append(msgs, titleMsgs...)
+	title := quickCheckTitle(icao)
+	if params.Title != nil {
+		custom, titleMsgs := validateFlightTitle(*params.Title)
+		msgs = append(msgs, titleMsgs...)
+		if custom != "" {
+			title = custom
+		}
+	}
+	var description *string
+	if params.Description != nil {
+		var descriptionMsgs []profiles.Message
+		description, descriptionMsgs = validateFlightDescription(*params.Description)
+		msgs = append(msgs, descriptionMsgs...)
+	}
 	if len(msgs) > 0 {
 		return CreateQuickCheckParams{}, &ValidationError{Messages: msgs}
 	}
 	out := params
 	out.TargetAerodrome = icao
-	out.Title = title
+	out.Title = &title
+	out.Description = description
 	return out, nil
 }
 
@@ -1489,35 +1504,69 @@ func appendETDValidation(msgs []profiles.Message, etd time.Time) []profiles.Mess
 	return msgs
 }
 
-func validateQuickCheckTitle(rawTitle *string, icao string) (*string, []profiles.Message) {
-	if rawTitle == nil {
-		def := "Quick check: " + icao
-		return &def, nil
+func quickCheckTitle(icao string) string {
+	return "Quick check: " + icao
+}
+
+// titleOrAutomatic returns the title to store, which is nil when it is empty and no automatic one exists.
+func titleOrAutomatic(title string, targetAerodrome *string) *string {
+	if title == "" && targetAerodrome != nil {
+		title = quickCheckTitle(*targetAerodrome)
 	}
-	if strings.ContainsRune(*rawTitle, '\x00') {
-		f := "title"
-		return nil, []profiles.Message{{
-			Severity: profiles.SeverityError,
-			Code:     "invalid_characters",
-			Field:    &f,
-			Message:  "title must not contain NUL characters",
-		}}
+	if title == "" {
+		return nil
 	}
-	trimmed := strings.TrimSpace(*rawTitle)
-	if utf8.RuneCountInString(trimmed) > maxFlightTitleLen {
-		f := "title"
-		return nil, []profiles.Message{{
-			Severity: profiles.SeverityError,
-			Code:     "text_too_long",
-			Field:    &f,
-			Message:  fmt.Sprintf("title must be at most %d characters", maxFlightTitleLen),
-		}}
+	return &title
+}
+
+// validateFlightTitle returns the trimmed title, which is empty when the automatic one applies.
+func validateFlightTitle(raw string) (string, []profiles.Message) {
+	// direction controls would reorder the text next to the title
+	isForbidden := func(r rune) bool {
+		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r)
 	}
-	if trimmed == "" {
-		def := "Quick check: " + icao
-		return &def, nil
+	if strings.ContainsFunc(raw, isForbidden) {
+		return "", invalidText("title", "invalid_characters",
+			"name must not contain line breaks, control characters or text direction characters")
 	}
-	return &trimmed, nil
+	title := strings.TrimSpace(raw)
+	if !strings.ContainsFunc(title, isVisible) {
+		return "", nil
+	}
+	if utf8.RuneCountInString(title) > maxFlightTitleLen {
+		return "", invalidText("title", "text_too_long",
+			fmt.Sprintf("name must be at most %d characters", maxFlightTitleLen))
+	}
+	return title, nil
+}
+
+// validateFlightDescription returns the trimmed description with line feeds as line breaks, or nil when it is empty.
+func validateFlightDescription(raw string) (*string, []profiles.Message) {
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
+	if strings.ContainsFunc(text, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
+		return nil, invalidText("description", "invalid_characters",
+			"description must not contain control characters")
+	}
+	text = strings.TrimSpace(text)
+	if !strings.ContainsFunc(text, isVisible) {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(text) > maxFlightDescriptionLen {
+		return nil, invalidText("description", "text_too_long",
+			fmt.Sprintf("description must be at most %d characters", maxFlightDescriptionLen))
+	}
+	return &text, nil
+}
+
+// isVisible reports whether a character leaves a mark: some letters and symbols are blank.
+func isVisible(r rune) bool {
+	const blankBraille = '\u2800'
+	return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) && r != blankBraille &&
+		!unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+}
+
+func invalidText(field, code, message string) []profiles.Message {
+	return []profiles.Message{{Severity: profiles.SeverityError, Code: code, Field: &field, Message: message}}
 }
 
 func mapSeedRunways(rows []sqlc.ReferenceRunway) []crosswind.Runway {

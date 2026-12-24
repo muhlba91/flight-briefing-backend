@@ -217,7 +217,8 @@ const (
 	dayOfFlightPhaseMaxLead   = 12 * time.Hour
 	defaultTafLeadHorizon     = 24 * time.Hour
 	minETDRoundLead           = 15 * time.Minute
-	maxFlightTitleLen         = 128
+	maxFlightTitleLen         = 80
+	maxFlightDescriptionLen   = 500
 	maxETDWindowMinutes       = 1440
 	defaultFlightsListLimit   = 50
 	maxFlightsListLimit       = 200

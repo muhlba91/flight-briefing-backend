@@ -1,6 +1,6 @@
 # Flight Briefing Backend
 
-> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; implements PostgreSQL storage, generic OIDC sessions, reference aerodrome data, revisioned pilot, minima and aircraft profiles, NOAA AWC METAR/TAF ingestion, deterministic weather, crosswind and daylight evaluation, and quick-check flight briefings. Route planning, winds aloft, fuel, W&B, airspace/terrain and NOTAM checks are planned.
+> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; implements PostgreSQL storage, generic OIDC sessions, reference aerodrome data, revisioned pilot, minima and aircraft profiles, NOAA AWC METAR/TAF ingestion, deterministic weather, crosswind and daylight evaluation, and quick-check flight briefings with editable names and descriptions. Route planning, winds aloft, fuel, W&B, airspace/terrain and NOTAM checks are planned.
 
 ## Start Here
 

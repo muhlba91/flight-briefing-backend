@@ -2443,6 +2443,14 @@ func TestFlightNamesMigration_DownAndUpOnExistingData(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, findings, 1)
 	assert.Nil(t, findings[0].SubjectRole)
+	flight, err := env.queries.GetFlightByID(ctx, sqlc.GetFlightByIDParams{ID: flightID, UserID: env.userID})
+	require.NoError(t, err)
+	assert.Nil(t, flight.Description)
+	assert.Equal(t, longName, *flight.Title)
+	for _, description := range []string{"", strings.Repeat("n", 501)} {
+		_, err = env.appPool.Exec(ctx, `UPDATE app.flight SET description = $1`, description)
+		assertPGCode(t, err, "23514")
+	}
 	_, err = env.ownerPool.Exec(ctx, `
 		INSERT INTO app.finding (id, snapshot_id, kind, check_code, subject, rating, reason, subject_role)
 		VALUES (uuidv7(), $1, 'check', 'ceiling', 'LZZ1', 'green', 'ok', 'target')`, snapshotID)
