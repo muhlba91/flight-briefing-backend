@@ -979,7 +979,7 @@ func TestEvaluate_AlternatesInSeedAndOutOfSeed(t *testing.T) {
 		t.Parallel()
 
 		res, err := evaluateChecked(t, briefing.EvalInput{
-			NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etd, ETA: &etaDest, ETAAlt: &etaAlt,
+			NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etd, ETA: &etaDest,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{

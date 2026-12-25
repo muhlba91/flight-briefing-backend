@@ -298,8 +298,6 @@ type EvalInput struct {
 	PastDepartureWindow bool
 	// ETA is the optional destination arrival timestamp in UTC for route flights.
 	ETA *time.Time
-	// ETAAlt is the optional alternate arrival timestamp in UTC for route flights.
-	ETAAlt *time.Time
 	// TimeDisplay is utc or local.
 	TimeDisplay string
 	// Seed holds the active reference seed version metadata.

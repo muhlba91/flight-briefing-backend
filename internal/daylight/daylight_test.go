@@ -123,7 +123,6 @@ func TestEvaluate_GoldenCases(t *testing.T) {
 	bravo := daylight.Aerodrome{ICAO: "LZA2", Lat: 47.2000, Lon: 14.0000}
 	charlie := daylight.Aerodrome{ICAO: "LZA3", Lat: 47.8000, Lon: 13.5000}
 	delta := daylight.Aerodrome{ICAO: "LZA4", Lat: 47.6000, Lon: 14.2000}
-	echo := daylight.Aerodrome{ICAO: "LZA5", Lat: 47.6000, Lon: 14.8000}
 
 	t.Run("winter solstice landing within 30m of sunset yields amber", func(t *testing.T) {
 		t.Parallel()
@@ -247,20 +246,17 @@ func TestEvaluate_GoldenCases(t *testing.T) {
 		assert.Equal(t, "Landing 1442Z is 29 min before sunset (1511Z)", resAmber.Reason)
 	})
 
-	t.Run("route alternate daylight and seed stale_at", func(t *testing.T) {
+	t.Run("route daylight and seed stale_at", func(t *testing.T) {
 		t.Parallel()
 		eta := time.Date(2026, 12, 26, 14, 46, 0, 0, time.UTC)
-		etaAlt := time.Date(2026, 12, 26, 14, 48, 0, 0, time.UTC)
 		seedValidTo := time.Date(2027, 1, 20, 0, 0, 0, 0, time.UTC)
 
 		res := daylight.Evaluate(daylight.EvalInput{
 			FlightKind:           daylight.FlightKindRoute,
 			Dep:                  alpha,
 			Arr:                  &delta,
-			Alt:                  &echo,
 			ETD:                  time.Date(2026, 12, 26, 13, 50, 0, 0, time.UTC),
 			ETA:                  &eta,
-			ETAAlt:               &etaAlt,
 			SunsetGreenMarginMin: sunsetMargin,
 			SeedValidTo:          &seedValidTo,
 			TimeDisplay:          daylight.TimeDisplayUTC,
@@ -270,13 +266,6 @@ func TestEvaluate_GoldenCases(t *testing.T) {
 		assert.Equal(t, 31, res.MarginBeforeSunsetMin)
 		require.NotNil(t, res.StaleAt)
 		assert.Equal(t, wantStale, *res.StaleAt)
-
-		require.NotNil(t, res.Alternate)
-		assert.Equal(t, daylight.RatingAmber, res.Alternate.Rating)
-		assert.Equal(t, 26, res.Alternate.MarginBeforeSunsetMin)
-		assert.Equal(t, "Landing 1448Z is 26 min before sunset (1514Z)", res.Alternate.Reason)
-		require.NotNil(t, res.Alternate.StaleAt)
-		assert.Equal(t, wantStale, *res.Alternate.StaleAt)
 	})
 }
 

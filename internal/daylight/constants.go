@@ -1,7 +1,7 @@
 package daylight
 
 const (
-	// FlightKindRoute evaluates departure, destination, and optional alternate times.
+	// FlightKindRoute evaluates departure and destination times.
 	FlightKindRoute = "route"
 	// FlightKindQuickCheck evaluates an ETD window around a single target aerodrome.
 	FlightKindQuickCheck = "quick_check"

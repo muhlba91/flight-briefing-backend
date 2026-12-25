@@ -24,14 +24,10 @@ type EvalInput struct {
 	Dep Aerodrome
 	// Arr is the destination aerodrome for route flights; ignored for quick checks.
 	Arr *Aerodrome
-	// Alt is an optional in-seed alternate aerodrome for route flights.
-	Alt *Aerodrome
 	// ETD is the planned departure timestamp in UTC.
 	ETD time.Time
 	// ETA is the planned destination arrival timestamp in UTC for route flights.
 	ETA *time.Time
-	// ETAAlt is the planned alternate arrival timestamp in UTC when Alt is set.
-	ETAAlt *time.Time
 	// ETDBeforeMin is the minutes before ETD checked in quick-check mode.
 	ETDBeforeMin int
 	// ETDAfterMin is the minutes after ETD checked in quick-check mode.
@@ -46,7 +42,7 @@ type EvalInput struct {
 	LocalLocation *time.Location
 }
 
-// EvalResult holds the deterministic daylight evaluation for the primary leg and optional alternate.
+// EvalResult holds the deterministic daylight evaluation for the primary leg.
 type EvalResult struct {
 	// Rating is green, amber, red, or unknown.
 	Rating string
@@ -76,8 +72,6 @@ type EvalResult struct {
 	InCivilTwilight bool
 	// StaleAt is seed ValidTo at 23:59:59Z when SeedValidTo is provided.
 	StaleAt *time.Time
-	// Alternate holds the independent daylight evaluation for the alternate aerodrome when provided.
-	Alternate *EvalResult
 	// MissingReason is non-empty when Rating is unknown due to missing or invalid inputs.
 	MissingReason string
 }
@@ -100,21 +94,7 @@ func Evaluate(in EvalInput) EvalResult {
 		return unknownResult(errReason, staleAt)
 	}
 
-	primary := evaluatePair(in.Dep, arrAD, depTime, arrTime, marginMin, staleAt, in.TimeDisplay, in.LocalLocation)
-	if in.FlightKind == FlightKindRoute && in.Alt != nil && in.ETAAlt != nil {
-		alt := evaluatePair(
-			in.Dep,
-			*in.Alt,
-			depTime,
-			in.ETAAlt.UTC(),
-			marginMin,
-			staleAt,
-			in.TimeDisplay,
-			in.LocalLocation,
-		)
-		primary.Alternate = &alt
-	}
-	return primary
+	return evaluatePair(in.Dep, arrAD, depTime, arrTime, marginMin, staleAt, in.TimeDisplay, in.LocalLocation)
 }
 
 func resolveCheckedTimes(in EvalInput) (time.Time, time.Time, Aerodrome, string) {
