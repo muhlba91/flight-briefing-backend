@@ -23,6 +23,8 @@ Three data files and one dev-only verification toolset govern briefing accuracy 
 | --- | --- | --- |
 | `etd_before_min` | min | Default minutes before ETD checked for quick checks and departures (`> 0` and `<= 1440`) |
 | `etd_after_min` | min | Default minutes after ETD checked for quick checks and departures (`> 0` and `<= 1440`) |
+| `eta_window_min` | min | Minutes either side of an arrival time rated at destination and alternate (`> 0` and `<= 1440`) |
+| `core_eta_window_min` | min | Minutes either side of an arrival time which form the core window (`> 0` and `<= eta_window_min`) |
 | `reference_max_distance_nm` | NM | Maximum great-circle distance for classifying a station as `reference` (`> 0` and `<= 500`) |
 | `reference_max_elev_diff_ft` | ft | Maximum absolute elevation difference for classifying a station as `reference` (`> 0` and `<= 20000`) |
 | `aircraft_crosswind_red_margin_kt` | kt | Margin subtracted from POH maximum demonstrated crosswind for the red boundary (`> 0` and `<= 30`) |

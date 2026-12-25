@@ -380,7 +380,11 @@ func (s *Service) UpdateFlight(
 			ID: flightID, UserID: userID, Title: flight.Title, Description: flight.Description,
 		}
 		if params.Title != nil {
-			texts.Title = titleOrAutomatic(title, flight.TargetAerodrome)
+			routeName, loadErr := automaticRouteName(txCtx, q, userID, title, flight.RouteID)
+			if loadErr != nil {
+				return loadErr
+			}
+			texts.Title = titleOrAutomatic(title, routeName, flight.TargetAerodrome)
 		}
 		if params.Description != nil {
 			texts.Description = description
@@ -398,7 +402,8 @@ func (s *Service) UpdateFlight(
 	return detail, nil
 }
 
-// DeleteFlight deletes a flight and all of its immutable snapshots inside a single guarded transaction.
+// DeleteFlight deletes a flight, all of its immutable snapshots and of a route flight its route and files inside a
+// single guarded transaction.
 // ctx: Request context.
 // userID: Authenticated user UUID.
 // flightID: Target flight UUID.
@@ -409,10 +414,11 @@ func (s *Service) DeleteFlight(ctx context.Context, userID, flightID uuid.UUID) 
 
 	return db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
-		if _, err := q.GetFlightByIDForUpdate(txCtx, sqlc.GetFlightByIDForUpdateParams{
+		flight, err := q.GetFlightByIDForUpdate(txCtx, sqlc.GetFlightByIDForUpdateParams{
 			ID:     flightID,
 			UserID: userID,
-		}); err != nil {
+		})
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrFlightNotFound
 			}
@@ -420,34 +426,34 @@ func (s *Service) DeleteFlight(ctx context.Context, userID, flightID uuid.UUID) 
 		}
 
 		// the cascade has no guaranteed order, and the job must be locked before the sequence
-		if err := q.DeleteBriefingJobsByFlightID(txCtx, sqlc.DeleteBriefingJobsByFlightIDParams{
+		if deleteErr := q.DeleteBriefingJobsByFlightID(txCtx, sqlc.DeleteBriefingJobsByFlightIDParams{
 			FlightID: flightID,
 			UserID:   userID,
-		}); err != nil {
-			return fmt.Errorf("failed to delete flight briefing jobs: %w", err)
+		}); deleteErr != nil {
+			return fmt.Errorf("failed to delete flight briefing jobs: %w", deleteErr)
 		}
-		if err := q.SetDeleteReason(txCtx, deleteReasonFlight); err != nil {
-			return fmt.Errorf("failed to set snapshot delete reason: %w", err)
+		if reasonErr := q.SetDeleteReason(txCtx, deleteReasonFlight); reasonErr != nil {
+			return fmt.Errorf("failed to set snapshot delete reason: %w", reasonErr)
 		}
-		if _, err := q.UnmarkFlightBriefed(txCtx, sqlc.UnmarkFlightBriefedParams{
+		if _, unmarkErr := q.UnmarkFlightBriefed(txCtx, sqlc.UnmarkFlightBriefedParams{
 			ID:     flightID,
 			UserID: userID,
-		}); err != nil {
-			return fmt.Errorf("failed to clear flight briefed mark: %w", err)
+		}); unmarkErr != nil {
+			return fmt.Errorf("failed to clear flight briefed mark: %w", unmarkErr)
 		}
-		if _, err := q.DeleteSnapshotsByFlightID(txCtx, sqlc.DeleteSnapshotsByFlightIDParams{
+		if _, deleteErr := q.DeleteSnapshotsByFlightID(txCtx, sqlc.DeleteSnapshotsByFlightIDParams{
 			FlightID: flightID,
 			UserID:   userID,
-		}); err != nil {
-			return fmt.Errorf("failed to delete flight snapshots: %w", err)
+		}); deleteErr != nil {
+			return fmt.Errorf("failed to delete flight snapshots: %w", deleteErr)
 		}
-		if _, err := q.DeleteFlightByID(txCtx, sqlc.DeleteFlightByIDParams{
+		if _, deleteErr := q.DeleteFlightByID(txCtx, sqlc.DeleteFlightByIDParams{
 			ID:     flightID,
 			UserID: userID,
-		}); err != nil {
-			return fmt.Errorf("failed to delete flight: %w", err)
+		}); deleteErr != nil {
+			return fmt.Errorf("failed to delete flight: %w", deleteErr)
 		}
-		return nil
+		return deleteRouteTx(txCtx, q, userID, flight.RouteID)
 	})
 }
 

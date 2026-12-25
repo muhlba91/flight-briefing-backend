@@ -57,7 +57,8 @@ Evaluation phase depends on `lead = etd_utc - now_utc`:
 
 - Planning (`lead > 12 h`): TAFs covering the target window provide the primary weather evidence; METARs are recorded for context without being rated.
 - Day of flight (`2 h <= lead <= 12 h`): TAFs are primary; when `lead <= 3 h`, current METARs can escalate `red`, `amber` or `purple` `incomplete` conditions without downgrading a worse TAF or shortening TAF `stale_at` on clear checks.
-- Departure (`lead < 2 h`): departure and quick-check aerodromes evaluate current METARs and overlapping TAF groups together and require at least one current `own` or `reference` METAR to rate `green`. Destination and alternate aerodromes include an available `own` or `reference` METAR when target ETA is under 2 h, but do not require a METAR to stay `green` when a covering `own` or `reference` TAF exists.
+- Departure (`lead < 2 h`): departure and quick-check aerodromes evaluate current METARs and overlapping TAF groups together and require at least one current `own` or `reference` METAR to rate `green`.
+- Destination and alternate: a METAR counts by the time until the arrival instead. Under 2 h it counts together with the TAF, up to 3 h it can escalate when `lead <= 12 h`, else it is context only. Neither needs a METAR to rate `green` when an `own` or `reference` TAF covers its window.
 
 TAF fallback walks `own` first, then `reference` stations from nearest to furthest; the first TAF covering the full evaluation window `[W_start, W_end]` satisfies forecast coverage and states any station substitution in the reason line.
 
@@ -110,7 +111,7 @@ Runway wind evaluation filters the aerodrome's seed runways to `status: open` an
 
 ## Solar Ephemeris Daylight Rules
 
-`internal/daylight` computes BCMT, sunrise, sunset and ECET directly from WGS-84 aerodrome coordinates and the UTC flight date using the Meeus/NOAA ephemeris equations. Civil morning and evening twilight use solar zenith 96.0 degrees; sunrise and sunset use zenith 90.833 degrees. Quick checks evaluate window start `etd_utc - etd_before_min` against BCMT and ECET, and window end `etd_utc + etd_after_min` against sunset minus 30 min and ECET. Display strings round conservatively (`ceil` to whole minute for BCMT and sunrise, `floor` for sunset and ECET).
+`internal/daylight` computes BCMT, sunrise, sunset and ECET directly from WGS-84 aerodrome coordinates and the UTC flight date using the Meeus/NOAA ephemeris equations. Civil morning and evening twilight use solar zenith 96.0 degrees; sunrise and sunset use zenith 90.833 degrees. Quick checks evaluate window start `etd_utc - etd_before_min` against BCMT and ECET, and window end `etd_utc + etd_after_min` against sunset minus 30 min and ECET. The departure of a route flight is checked over its departure window in the same way, and its reason names the window end as `Departure window ends`. Destination and alternate are checked at their arrival time alone, not over the hour either side, and against the departure point at `etd_utc`, with or without data of the departure. Display strings round conservatively (`ceil` to whole minute for BCMT and sunrise, `floor` for sunset and ECET).
 
 ## Staleness and Reference Seed Validity
 
@@ -134,6 +135,19 @@ A snapshot is rated with the personal minima and aircraft data of its time. Flig
 - `aircraft`: the hash or the `unverified` state of the current aircraft type or registration revision differs from the snapshot. It is never set without a registration. Deleted registrations and types are resolved as in a refresh.
 
 Without a snapshot the list is empty.
+
+## Route Briefing
+
+A route flight rates its departure, destination and alternate, not the way between them ([`adr/0015-the-worst-aerodrome-sets-the-rating.md`](adr/0015-the-worst-aerodrome-sets-the-rating.md)). The points along the route are not rated, and `not_checked` always lists `Weather between the aerodromes` (`later_phase`).
+
+- The departure is rated over the departure window, by default `etd_utc - 15 min` to `etd_utc + 60 min`. Destination and alternate are rated over `eta_window_min` (60) either side of their arrival time, with a core window of `core_eta_window_min` (30) either side.
+- Arrival times are still air times from the current aircraft data, as in the route preview, computed for every briefing. The snapshot keeps the times it used in `aerodromes`.
+- The worst aerodrome sets `overall`, and `deciding` names it with its role. With equal ratings the first of departure, destination and alternate is named.
+- An aerodrome has data when the reference data has its code within 0.5 NM of its point. An alternate of which only the code is known matches by its code. Without data or without an arrival time it gets no findings, is listed in `not_checked` and counts so: departure and destination as `unknown`, which only `red` outranks, and the alternate as `purple` `incomplete`, which bars `green` and keeps every worse rating. No arrival time means that the aircraft has no usable cruise speed anymore.
+- Without an alternate nothing changes. An alternate which is the destination (same code or within 0.1 NM) is not rated again and is listed in `not_checked` without any effect on the rating.
+- A round trip rates its aerodrome twice, with findings, inputs and unchecked items of their own, told apart by `subject_role`. Stations are selected per aerodrome, `BRIEFING_MAX_STATIONS` applies to all of them together, and a shared station is fetched once.
+- After the departure window has ended, every `green` of all aerodromes is capped as for a quick check, also while the arrival is still ahead.
+- Changes since the mark compare by aerodrome, role and check.
 
 ## Route Preview
 

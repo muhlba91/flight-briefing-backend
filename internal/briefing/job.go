@@ -161,7 +161,7 @@ func (w *JobWorker) RefreshFlight(ctx context.Context, userID, flightID uuid.UUI
 	}
 
 	admit := func(txCtx context.Context, q *sqlc.Queries, flight sqlc.AppFlight) error {
-		if flight.TargetAerodrome == nil {
+		if flight.TargetAerodrome == nil && flight.RouteID == nil {
 			return ErrAerodromeNotFound
 		}
 		seed, _, err := loadSeedInfo(txCtx, q)

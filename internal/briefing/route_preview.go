@@ -126,7 +126,7 @@ type RouteWarning struct {
 	Message string
 }
 
-// RoutePreview is a route with its distances and times. Nothing of it is stored.
+// RoutePreview is a route with its distances and times, of a preview or of a stored flight.
 type RoutePreview struct {
 	// Name is the name of the .gpx file, else built from departure and destination.
 	Name string
@@ -188,7 +188,7 @@ func (s *Service) PreviewRoute(ctx context.Context, userID uuid.UUID, params Rou
 		return RoutePreview{}, err
 	}
 	b.preview.FileRegistration = b.text(b.plan.Registration, "the registration in the .flightplan file")
-	data, err := s.loadRouteData(ctx, userID, params.RegistrationID, b.preview.FileRegistration)
+	data, err := s.loadRouteData(ctx, userID, params.RegistrationID, b.preview.FileRegistration, false)
 	if err != nil {
 		return RoutePreview{}, err
 	}
@@ -269,6 +269,7 @@ func (s *Service) loadRouteData(
 	userID uuid.UUID,
 	requested *uuid.UUID,
 	fileRegistration *string,
+	requireSeed bool,
 ) (routeData, error) {
 	var data routeData
 	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
@@ -280,6 +281,9 @@ func (s *Service) loadRouteData(
 		var err error
 		if data.seed, _, err = loadSeedInfo(txCtx, q); err != nil {
 			return err
+		}
+		if requireSeed && data.seed.ID == nil {
+			return ErrNoReferenceData
 		}
 		if data.aerodromes, err = q.ListCurrentSeedAerodromes(txCtx, nil); err != nil {
 			return fmt.Errorf("failed to list seed aerodromes: %w", err)
@@ -508,16 +512,19 @@ func (b *routeBuilder) alternate(chosen *string) {
 	b.preview.Alternate = alternate
 
 	destination := b.preview.Points[len(b.preview.Points)-1]
-	same := alternate.ICAO != nil && destination.ICAO != nil && *alternate.ICAO == *destination.ICAO
-	if alternate.Lat != nil {
-		same = same || weather.GreatCircleDistanceNM(
-			destination.Lat, destination.Lon, *alternate.Lat, *alternate.Lon) <= sameAerodromeNM
-	}
-	if same {
+	if sameAerodrome(destination, *alternate) {
 		b.warn("alternate_equals_destination", fmt.Sprintf(
 			"the alternate is the destination (%s), so no other aerodrome is planned for a diversion",
 			routeLabel(destination.ICAO, destination.Lat, destination.Lon)))
 	}
+}
+
+func sameAerodrome(destination RoutePoint, alternate RouteAlternate) bool {
+	if alternate.ICAO != nil && destination.ICAO != nil && *alternate.ICAO == *destination.ICAO {
+		return true
+	}
+	return alternate.Lat != nil && alternate.Lon != nil && weather.GreatCircleDistanceNM(
+		destination.Lat, destination.Lon, *alternate.Lat, *alternate.Lon) <= sameAerodromeNM
 }
 
 func (b *routeBuilder) matchAlternate(point *RoutePoint) *RouteAlternate {

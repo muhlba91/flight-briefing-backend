@@ -87,6 +87,10 @@ type JobFlight struct {
 	Title *string
 	// TargetAerodrome is the ICAO code of the quick-check aerodrome, or nil.
 	TargetAerodrome *string
+	// Departure is where a route flight starts, or nil.
+	Departure *RouteEnd
+	// Destination is where a route flight ends, or nil.
+	Destination *RouteEnd
 	// ETDUTC is the estimated time of departure.
 	ETDUTC time.Time
 }
@@ -135,7 +139,11 @@ func (s *Service) ListBriefingJobs(ctx context.Context, userID uuid.UUID, limit 
 				ID:              r.FlightID,
 				Title:           r.Title,
 				TargetAerodrome: r.TargetAerodrome,
-				ETDUTC:          r.EtdUtc,
+				Departure:       routeEnd(r.DepartureIcao, r.DepartureName, r.DepartureLat, r.DepartureLon),
+				Destination: routeEnd(
+					r.DestinationIcao, r.DestinationName, r.DestinationLat, r.DestinationLon,
+				),
+				ETDUTC: r.EtdUtc,
 			},
 			Job:         *job,
 			Attempt:     int(r.Attempt),

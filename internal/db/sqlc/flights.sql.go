@@ -21,7 +21,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
 `
 
 type CreateQuickCheckFlightParams struct {
@@ -67,8 +68,127 @@ func (q *Queries) CreateQuickCheckFlight(ctx context.Context, arg CreateQuickChe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Description,
+		&i.AlternateLat,
+		&i.AlternateLon,
+		&i.VersionFloor,
 	)
 	return i, err
+}
+
+const createRoute = `-- name: CreateRoute :exec
+INSERT INTO app.route (
+    id, user_id, name, source_format, plan_meta, source_file, source_sha256, gpx_file, gpx_sha256
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+`
+
+type CreateRouteParams struct {
+	ID           uuid.UUID `json:"id"`
+	UserID       uuid.UUID `json:"user_id"`
+	Name         string    `json:"name"`
+	SourceFormat string    `json:"source_format"`
+	PlanMeta     []byte    `json:"plan_meta"`
+	SourceFile   []byte    `json:"source_file"`
+	SourceSha256 string    `json:"source_sha256"`
+	GpxFile      []byte    `json:"gpx_file"`
+	GpxSha256    *string   `json:"gpx_sha256"`
+}
+
+func (q *Queries) CreateRoute(ctx context.Context, arg CreateRouteParams) error {
+	_, err := q.db.Exec(ctx, createRoute,
+		arg.ID,
+		arg.UserID,
+		arg.Name,
+		arg.SourceFormat,
+		arg.PlanMeta,
+		arg.SourceFile,
+		arg.SourceSha256,
+		arg.GpxFile,
+		arg.GpxSha256,
+	)
+	return err
+}
+
+const createRouteFlight = `-- name: CreateRouteFlight :one
+INSERT INTO app.flight (
+    id, user_id, title, route_id, etd_utc, etd_before_min, etd_after_min, registration_id,
+    description, alternate_icao, alternate_lat, alternate_lon
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING
+    id, user_id, title, route_id, target_aerodrome, etd_utc,
+    etd_before_min, etd_after_min, alternate_icao, registration_id,
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
+`
+
+type CreateRouteFlightParams struct {
+	ID             uuid.UUID  `json:"id"`
+	UserID         uuid.UUID  `json:"user_id"`
+	Title          *string    `json:"title"`
+	RouteID        *uuid.UUID `json:"route_id"`
+	EtdUtc         time.Time  `json:"etd_utc"`
+	EtdBeforeMin   *int32     `json:"etd_before_min"`
+	EtdAfterMin    *int32     `json:"etd_after_min"`
+	RegistrationID *uuid.UUID `json:"registration_id"`
+	Description    *string    `json:"description"`
+	AlternateIcao  *string    `json:"alternate_icao"`
+	AlternateLat   *float64   `json:"alternate_lat"`
+	AlternateLon   *float64   `json:"alternate_lon"`
+}
+
+func (q *Queries) CreateRouteFlight(ctx context.Context, arg CreateRouteFlightParams) (AppFlight, error) {
+	row := q.db.QueryRow(ctx, createRouteFlight,
+		arg.ID,
+		arg.UserID,
+		arg.Title,
+		arg.RouteID,
+		arg.EtdUtc,
+		arg.EtdBeforeMin,
+		arg.EtdAfterMin,
+		arg.RegistrationID,
+		arg.Description,
+		arg.AlternateIcao,
+		arg.AlternateLat,
+		arg.AlternateLon,
+	)
+	var i AppFlight
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.RouteID,
+		&i.TargetAerodrome,
+		&i.EtdUtc,
+		&i.EtdBeforeMin,
+		&i.EtdAfterMin,
+		&i.AlternateIcao,
+		&i.RegistrationID,
+		&i.Keep,
+		&i.KeepUntil,
+		&i.BriefedSnapshotID,
+		&i.BriefedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+		&i.AlternateLat,
+		&i.AlternateLon,
+		&i.VersionFloor,
+	)
+	return i, err
+}
+
+type CreateRouteWaypointsParams struct {
+	ID          uuid.UUID `json:"id"`
+	RouteID     uuid.UUID `json:"route_id"`
+	Seq         int32     `json:"seq"`
+	Name        *string   `json:"name"`
+	Icao        *string   `json:"icao"`
+	Lat         float64   `json:"lat"`
+	Lon         float64   `json:"lon"`
+	AltitudeFt  *int32    `json:"altitude_ft"`
+	AltitudeRef *string   `json:"altitude_ref"`
+	Kind        string    `json:"kind"`
 }
 
 const deleteFlightByID = `-- name: DeleteFlightByID :execrows
@@ -83,6 +203,24 @@ type DeleteFlightByIDParams struct {
 
 func (q *Queries) DeleteFlightByID(ctx context.Context, arg DeleteFlightByIDParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteFlightByID, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteRoute = `-- name: DeleteRoute :execrows
+DELETE FROM app.route
+WHERE id = $1 AND user_id = $2
+`
+
+type DeleteRouteParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteRoute(ctx context.Context, arg DeleteRouteParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteRoute, arg.ID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
@@ -178,7 +316,8 @@ const getFlightByID = `-- name: GetFlightByID :one
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 `
@@ -209,6 +348,9 @@ func (q *Queries) GetFlightByID(ctx context.Context, arg GetFlightByIDParams) (A
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Description,
+		&i.AlternateLat,
+		&i.AlternateLon,
+		&i.VersionFloor,
 	)
 	return i, err
 }
@@ -217,7 +359,8 @@ const getFlightByIDForUpdate = `-- name: GetFlightByIDForUpdate :one
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 FOR UPDATE
@@ -249,7 +392,34 @@ func (q *Queries) GetFlightByIDForUpdate(ctx context.Context, arg GetFlightByIDF
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Description,
+		&i.AlternateLat,
+		&i.AlternateLon,
+		&i.VersionFloor,
 	)
+	return i, err
+}
+
+const getRoute = `-- name: GetRoute :one
+SELECT name, plan_meta
+FROM app.route
+WHERE id = $1 AND user_id = $2
+`
+
+type GetRouteParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type GetRouteRow struct {
+	Name     string `json:"name"`
+	PlanMeta []byte `json:"plan_meta"`
+}
+
+// the files are not read: no answer and no briefing needs their content
+func (q *Queries) GetRoute(ctx context.Context, arg GetRouteParams) (GetRouteRow, error) {
+	row := q.db.QueryRow(ctx, getRoute, arg.ID, arg.UserID)
+	var i GetRouteRow
+	err := row.Scan(&i.Name, &i.PlanMeta)
 	return i, err
 }
 
@@ -271,6 +441,15 @@ SELECT
     f.briefed_at,
     f.created_at,
     f.updated_at,
+    -- null for quick checks; of an end of a route only code and name can be null
+    departure.icao AS departure_icao,
+    departure.name AS departure_name,
+    departure.lat AS departure_lat,
+    departure.lon AS departure_lon,
+    destination.icao AS destination_icao,
+    destination.name AS destination_name,
+    destination.lat AS destination_lat,
+    destination.lon AS destination_lon,
     latest.id AS latest_snapshot_id,
     latest.version_no AS latest_snapshot_version_no,
     latest.created_at AS latest_snapshot_created_at,
@@ -381,6 +560,10 @@ LEFT JOIN app.briefing_job job
         LIMIT 1
     )
 LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
+LEFT JOIN app.route_waypoint departure ON departure.route_id = f.route_id AND departure.seq = 0
+LEFT JOIN app.route_waypoint destination
+    ON destination.route_id = f.route_id
+   AND destination.seq = (SELECT MAX(w.seq) FROM app.route_waypoint w WHERE w.route_id = f.route_id)
 WHERE f.user_id = $1
   AND ($3::uuid IS NULL OR f.id = $3)
 ORDER BY f.etd_utc DESC, f.created_at DESC, f.id DESC
@@ -410,6 +593,14 @@ type ListFlightsByUserRow struct {
 	BriefedAt                   *time.Time `json:"briefed_at"`
 	CreatedAt                   time.Time  `json:"created_at"`
 	UpdatedAt                   time.Time  `json:"updated_at"`
+	DepartureIcao               *string    `json:"departure_icao"`
+	DepartureName               *string    `json:"departure_name"`
+	DepartureLat                *float64   `json:"departure_lat"`
+	DepartureLon                *float64   `json:"departure_lon"`
+	DestinationIcao             *string    `json:"destination_icao"`
+	DestinationName             *string    `json:"destination_name"`
+	DestinationLat              *float64   `json:"destination_lat"`
+	DestinationLon              *float64   `json:"destination_lon"`
 	LatestSnapshotID            *uuid.UUID `json:"latest_snapshot_id"`
 	LatestSnapshotVersionNo     *int32     `json:"latest_snapshot_version_no"`
 	LatestSnapshotCreatedAt     *time.Time `json:"latest_snapshot_created_at"`
@@ -460,6 +651,14 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.BriefedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DepartureIcao,
+			&i.DepartureName,
+			&i.DepartureLat,
+			&i.DepartureLon,
+			&i.DestinationIcao,
+			&i.DestinationName,
+			&i.DestinationLat,
+			&i.DestinationLon,
 			&i.LatestSnapshotID,
 			&i.LatestSnapshotVersionNo,
 			&i.LatestSnapshotCreatedAt,
@@ -521,6 +720,59 @@ func (q *Queries) ListRecentFlightAerodromes(ctx context.Context, userID uuid.UU
 	return items, nil
 }
 
+const listRouteWaypoints = `-- name: ListRouteWaypoints :many
+SELECT w.seq, w.name, w.icao, w.lat, w.lon, w.altitude_ft, w.altitude_ref, w.kind
+FROM app.route_waypoint w
+JOIN app.route r ON r.id = w.route_id
+WHERE w.route_id = $1 AND r.user_id = $2
+ORDER BY w.seq
+`
+
+type ListRouteWaypointsParams struct {
+	RouteID uuid.UUID `json:"route_id"`
+	UserID  uuid.UUID `json:"user_id"`
+}
+
+type ListRouteWaypointsRow struct {
+	Seq         int32   `json:"seq"`
+	Name        *string `json:"name"`
+	Icao        *string `json:"icao"`
+	Lat         float64 `json:"lat"`
+	Lon         float64 `json:"lon"`
+	AltitudeFt  *int32  `json:"altitude_ft"`
+	AltitudeRef *string `json:"altitude_ref"`
+	Kind        string  `json:"kind"`
+}
+
+func (q *Queries) ListRouteWaypoints(ctx context.Context, arg ListRouteWaypointsParams) ([]ListRouteWaypointsRow, error) {
+	rows, err := q.db.Query(ctx, listRouteWaypoints, arg.RouteID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRouteWaypointsRow{}
+	for rows.Next() {
+		var i ListRouteWaypointsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Name,
+			&i.Icao,
+			&i.Lat,
+			&i.Lon,
+			&i.AltitudeFt,
+			&i.AltitudeRef,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markFlightBriefed = `-- name: MarkFlightBriefed :one
 UPDATE app.flight
 SET briefed_snapshot_id = $3::uuid,
@@ -530,7 +782,8 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
 `
 
 type MarkFlightBriefedParams struct {
@@ -566,6 +819,9 @@ func (q *Queries) MarkFlightBriefed(ctx context.Context, arg MarkFlightBriefedPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Description,
+		&i.AlternateLat,
+		&i.AlternateLon,
+		&i.VersionFloor,
 	)
 	return i, err
 }
@@ -579,7 +835,8 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
 `
 
 type UnmarkFlightBriefedParams struct {
@@ -608,6 +865,9 @@ func (q *Queries) UnmarkFlightBriefed(ctx context.Context, arg UnmarkFlightBrief
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Description,
+		&i.AlternateLat,
+		&i.AlternateLon,
+		&i.VersionFloor,
 	)
 	return i, err
 }
@@ -621,7 +881,8 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
 `
 
 type UpdateFlightTextsParams struct {
@@ -657,6 +918,9 @@ func (q *Queries) UpdateFlightTexts(ctx context.Context, arg UpdateFlightTextsPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Description,
+		&i.AlternateLat,
+		&i.AlternateLon,
+		&i.VersionFloor,
 	)
 	return i, err
 }

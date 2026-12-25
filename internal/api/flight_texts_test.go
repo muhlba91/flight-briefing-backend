@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/api"
 	"github.com/muhlba91/flight-briefing-backend/internal/auth"
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
-	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/transport"
 )
 
@@ -38,7 +36,7 @@ func (e jobsEnv) signIn(ctx context.Context, t *testing.T, token string) sender 
 		ExpiresAt: time.Now().Add(time.Hour), HardExpiresAt: time.Now().Add(time.Hour),
 	})
 	require.NoError(t, err)
-	logger := logging.New(io.Discard)
+	logger := e.logger
 	config := auth.Config{AuthRateLimit: 100, AllowedSubs: []string{user.OIDCSub}}
 	servers := transport.New(logger, e.h, transport.WithAuth(auth.NewService(config, store, logger, nil)))
 

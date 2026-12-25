@@ -20,6 +20,7 @@ import (
 )
 
 const (
+	apiFlightsPath          = "/api/flights"
 	apiImportsPath          = "/api/imports"
 	apiRoutePreviewPath     = "/api/routes/preview"
 	nulPercentEncoded       = "%00"
@@ -230,7 +231,8 @@ func requestBodyLimit(method, route string) int64 {
 	switch route {
 	case apiImportsPath:
 		return importBodyLimit
-	case apiRoutePreviewPath:
+	// a route flight is created with the files of a preview
+	case apiRoutePreviewPath, apiFlightsPath:
 		return routeBodyLimit
 	default:
 		return bodyLimit

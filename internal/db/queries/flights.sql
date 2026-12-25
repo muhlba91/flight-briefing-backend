@@ -7,13 +7,15 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description;
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor;
 
 -- name: GetFlightByID :one
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
 FROM app.flight
 WHERE id = $1 AND user_id = $2;
 
@@ -21,7 +23,8 @@ WHERE id = $1 AND user_id = $2;
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 FOR UPDATE;
@@ -45,6 +48,15 @@ SELECT
     f.briefed_at,
     f.created_at,
     f.updated_at,
+    -- null for quick checks; of an end of a route only code and name can be null
+    departure.icao AS departure_icao,
+    departure.name AS departure_name,
+    departure.lat AS departure_lat,
+    departure.lon AS departure_lon,
+    destination.icao AS destination_icao,
+    destination.name AS destination_name,
+    destination.lat AS destination_lat,
+    destination.lon AS destination_lon,
     latest.id AS latest_snapshot_id,
     latest.version_no AS latest_snapshot_version_no,
     latest.created_at AS latest_snapshot_created_at,
@@ -155,6 +167,10 @@ LEFT JOIN app.briefing_job job
         LIMIT 1
     )
 LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
+LEFT JOIN app.route_waypoint departure ON departure.route_id = f.route_id AND departure.seq = 0
+LEFT JOIN app.route_waypoint destination
+    ON destination.route_id = f.route_id
+   AND destination.seq = (SELECT MAX(w.seq) FROM app.route_waypoint w WHERE w.route_id = f.route_id)
 WHERE f.user_id = $1
   AND (sqlc.narg('flight_id')::uuid IS NULL OR f.id = sqlc.narg('flight_id'))
 ORDER BY f.etd_utc DESC, f.created_at DESC, f.id DESC
@@ -219,7 +235,8 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description;
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor;
 
 -- name: UnmarkFlightBriefed :one
 UPDATE app.flight
@@ -230,7 +247,8 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description;
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor;
 
 -- name: UpdateFlightTexts :one
 UPDATE app.flight
@@ -241,8 +259,48 @@ WHERE id = $1 AND user_id = $2
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
-    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description;
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor;
 
 -- name: DeleteFlightByID :execrows
 DELETE FROM app.flight
+WHERE id = $1 AND user_id = $2;
+
+-- name: CreateRoute :exec
+INSERT INTO app.route (
+    id, user_id, name, source_format, plan_meta, source_file, source_sha256, gpx_file, gpx_sha256
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+
+-- name: CreateRouteWaypoints :copyfrom
+INSERT INTO app.route_waypoint (id, route_id, seq, name, icao, lat, lon, altitude_ft, altitude_ref, kind)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+
+-- name: CreateRouteFlight :one
+INSERT INTO app.flight (
+    id, user_id, title, route_id, etd_utc, etd_before_min, etd_after_min, registration_id,
+    description, alternate_icao, alternate_lat, alternate_lon
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING
+    id, user_id, title, route_id, target_aerodrome, etd_utc,
+    etd_before_min, etd_after_min, alternate_icao, registration_id,
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor;
+
+-- name: GetRoute :one
+-- the files are not read: no answer and no briefing needs their content
+SELECT name, plan_meta
+FROM app.route
+WHERE id = $1 AND user_id = $2;
+
+-- name: ListRouteWaypoints :many
+SELECT w.seq, w.name, w.icao, w.lat, w.lon, w.altitude_ft, w.altitude_ref, w.kind
+FROM app.route_waypoint w
+JOIN app.route r ON r.id = w.route_id
+WHERE w.route_id = $1 AND r.user_id = $2
+ORDER BY w.seq;
+
+-- name: DeleteRoute :execrows
+DELETE FROM app.route
 WHERE id = $1 AND user_id = $2;

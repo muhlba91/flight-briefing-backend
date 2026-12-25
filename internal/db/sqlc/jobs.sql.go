@@ -71,12 +71,9 @@ const claimNextBriefingJob = `-- name: ClaimNextBriefingJob :one
 WITH next AS MATERIALIZED (
     SELECT c.id
     FROM app.briefing_job c
-    JOIN app.flight f ON f.id = c.flight_id
     WHERE c.state = 'queued'
       AND c.expires_at > statement_timestamp()
       AND c.attempt < $1::integer
-      AND f.route_id IS NULL
-      AND f.alternate_icao IS NULL
     ORDER BY c.enqueued_at, c.id
     LIMIT 1
     FOR UPDATE OF c SKIP LOCKED
@@ -101,7 +98,6 @@ type ClaimNextBriefingJobParams struct {
 	LeaseSeconds float64 `json:"lease_seconds"`
 }
 
-// this build cannot evaluate routes or alternates, and an instance of it can still run during an upgrade
 func (q *Queries) ClaimNextBriefingJob(ctx context.Context, arg ClaimNextBriefingJobParams) (AppBriefingJob, error) {
 	row := q.db.QueryRow(ctx, claimNextBriefingJob, arg.MaxAttempts, arg.ClaimedBy, arg.LeaseSeconds)
 	var i AppBriefingJob
@@ -463,9 +459,17 @@ func (q *Queries) HasBriefingJob(ctx context.Context, arg HasBriefingJobParams) 
 const listBriefingJobsByUser = `-- name: ListBriefingJobsByUser :many
 SELECT
     j.id, j.trigger, j.state, j.attempt, j.error_code, j.progress, j.enqueued_at, j.started_at, j.finished_at,
-    j.expires_at, j.retain_until, f.id AS flight_id, f.title, f.target_aerodrome, f.etd_utc
+    j.expires_at, j.retain_until, f.id AS flight_id, f.title, f.target_aerodrome, f.etd_utc,
+    departure.icao AS departure_icao, departure.name AS departure_name,
+    departure.lat AS departure_lat, departure.lon AS departure_lon,
+    destination.icao AS destination_icao, destination.name AS destination_name,
+    destination.lat AS destination_lat, destination.lon AS destination_lon
 FROM app.briefing_job j
 JOIN app.flight f ON f.id = j.flight_id AND f.user_id = j.user_id
+LEFT JOIN app.route_waypoint departure ON departure.route_id = f.route_id AND departure.seq = 0
+LEFT JOIN app.route_waypoint destination
+    ON destination.route_id = f.route_id
+   AND destination.seq = (SELECT MAX(w.seq) FROM app.route_waypoint w WHERE w.route_id = f.route_id)
 WHERE j.user_id = $1
 ORDER BY j.enqueued_at DESC, j.id DESC
 LIMIT $2
@@ -492,6 +496,14 @@ type ListBriefingJobsByUserRow struct {
 	Title           *string    `json:"title"`
 	TargetAerodrome *string    `json:"target_aerodrome"`
 	EtdUtc          time.Time  `json:"etd_utc"`
+	DepartureIcao   *string    `json:"departure_icao"`
+	DepartureName   *string    `json:"departure_name"`
+	DepartureLat    *float64   `json:"departure_lat"`
+	DepartureLon    *float64   `json:"departure_lon"`
+	DestinationIcao *string    `json:"destination_icao"`
+	DestinationName *string    `json:"destination_name"`
+	DestinationLat  *float64   `json:"destination_lat"`
+	DestinationLon  *float64   `json:"destination_lon"`
 }
 
 // the claim of a job (claimed_by, lease_until) is not selected, so that it cannot reach a client
@@ -520,6 +532,14 @@ func (q *Queries) ListBriefingJobsByUser(ctx context.Context, arg ListBriefingJo
 			&i.Title,
 			&i.TargetAerodrome,
 			&i.EtdUtc,
+			&i.DepartureIcao,
+			&i.DepartureName,
+			&i.DepartureLat,
+			&i.DepartureLon,
+			&i.DestinationIcao,
+			&i.DestinationName,
+			&i.DestinationLat,
+			&i.DestinationLon,
 		); err != nil {
 			return nil, err
 		}

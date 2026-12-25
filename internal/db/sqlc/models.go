@@ -113,6 +113,9 @@ type AppFlight struct {
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 	Description       *string    `json:"description"`
+	AlternateLat      *float64   `json:"alternate_lat"`
+	AlternateLon      *float64   `json:"alternate_lon"`
+	VersionFloor      *int32     `json:"version_floor"`
 }
 
 type AppFlightBriefingSequence struct {
@@ -132,11 +135,13 @@ type AppImport struct {
 }
 
 type AppNotCheckedItem struct {
-	ID         uuid.UUID  `json:"id"`
-	SnapshotID uuid.UUID  `json:"snapshot_id"`
-	Item       string     `json:"item"`
-	Reason     string     `json:"reason"`
-	ResolvesAt *time.Time `json:"resolves_at"`
+	ID          uuid.UUID  `json:"id"`
+	SnapshotID  uuid.UUID  `json:"snapshot_id"`
+	Item        string     `json:"item"`
+	Reason      string     `json:"reason"`
+	ResolvesAt  *time.Time `json:"resolves_at"`
+	Subject     *string    `json:"subject"`
+	SubjectRole *string    `json:"subject_role"`
 }
 
 type AppPersonalMinimaRevision struct {
@@ -253,6 +258,7 @@ type AppSnapshotInput struct {
 	BearingDeg      *int32     `json:"bearing_deg"`
 	ElevDiffFt      *int32     `json:"elev_diff_ft"`
 	StationCategory *string    `json:"station_category"`
+	SubjectRole     *string    `json:"subject_role"`
 }
 
 type AppSnapshotReference struct {

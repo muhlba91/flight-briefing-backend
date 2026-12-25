@@ -798,10 +798,22 @@ func TestNew_StrictJSONValidationAndImportBodyLimit(t *testing.T) {
 		assert.Equal(t, http.StatusRequestEntityTooLarge, w2.Code)
 	})
 
+	t.Run("POST /api/flights allows the two files of a route", func(t *testing.T) {
+		t.Parallel()
+
+		body := `{"flightplan_xml":"` + strings.Repeat("a", 4<<20) + `","etd_utc":"2026-12-26T10:00:00Z"}`
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/flights",
+			strings.NewReader(body))
+		r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+		servers.API.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
 	t.Run("a declared length above the limit is refused before the body is read", func(t *testing.T) {
 		t.Parallel()
 
-		for _, path := range []string{"/api/imports", "/api/routes/preview"} {
+		for _, path := range []string{"/api/imports", "/api/routes/preview", "/api/flights"} {
 			body := strings.NewReader("{}")
 			r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, body)
 			r.ContentLength = 100 << 20
@@ -816,7 +828,7 @@ func TestNew_StrictJSONValidationAndImportBodyLimit(t *testing.T) {
 	t.Run("a method which is not allowed has the usual limit", func(t *testing.T) {
 		t.Parallel()
 
-		for _, path := range []string{"/api/imports", "/api/routes/preview"} {
+		for _, path := range []string{"/api/imports", "/api/routes/preview", "/api/flights"} {
 			r := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, path,
 				strings.NewReader(strings.Repeat(" ", bodyLimit+1)))
 			r.ContentLength = -1

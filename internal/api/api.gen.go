@@ -1310,6 +1310,11 @@ type BriefingJobErrorCode string
 
 // BriefingJobFlight defines model for BriefingJobFlight.
 type BriefingJobFlight struct {
+	// Departure departure of a route flight, null for a quick check
+	Departure *RouteEnd `json:"departure"`
+
+	// Destination destination of a route flight, null for a quick check
+	Destination     *RouteEnd          `json:"destination"`
 	EtdUtc          time.Time          `json:"etd_utc"`
 	Id              openapi_types.UUID `json:"id"`
 	TargetAerodrome *string            `json:"target_aerodrome"`
@@ -1355,9 +1360,14 @@ type BriefingRunAccepted struct {
 
 // BriefingSnapshotDetail defines model for BriefingSnapshotDetail.
 type BriefingSnapshotDetail struct {
-	AutoDirection Direction           `json:"auto_direction"`
-	Computed      *map[string]any     `json:"computed"`
-	CreatedAt     time.Time           `json:"created_at"`
+	// Aerodromes departure, destination and alternate of a route briefing; missing for a quick check. An alternate which is the destination is not rated again and is left out
+	Aerodromes    *[]SnapshotAerodrome `json:"aerodromes,omitempty"`
+	AutoDirection Direction            `json:"auto_direction"`
+	Computed      *map[string]any      `json:"computed"`
+	CreatedAt     time.Time            `json:"created_at"`
+
+	// Deciding the aerodrome which sets the overall rating of a route briefing; null for a quick check
+	Deciding      *DecidingAerodrome  `json:"deciding"`
 	Findings      []Finding           `json:"findings"`
 	FlightParams  *map[string]any     `json:"flight_params"`
 	Id            openapi_types.UUID  `json:"id"`
@@ -1406,18 +1416,34 @@ type ChangedProfiles = []ChangedProfile
 
 // CreateFlightRequest defines model for CreateFlightRequest.
 type CreateFlightRequest struct {
+	// AlternateIcao the alternate of a route flight, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate. A quick check takes no code
+	AlternateIcao TextPatch `json:"alternate_icao,omitempty"`
+
 	// Description at most 500 characters after trimming. Control characters other than line breaks and tabs are refused, and a text without a visible character counts as empty
-	Description    *string             `json:"description"`
-	EtdAfterMin    *int                `json:"etd_after_min"`
-	EtdBeforeMin   *int                `json:"etd_before_min"`
-	EtdUtc         time.Time           `json:"etd_utc"`
+	Description  *string   `json:"description"`
+	EtdAfterMin  *int      `json:"etd_after_min"`
+	EtdBeforeMin *int      `json:"etd_before_min"`
+	EtdUtc       time.Time `json:"etd_utc"`
+
+	// FlightplanXml content of the SkyDemon `.flightplan` file of a route flight; with it `registration_id` is required and `target_aerodrome` is refused
+	FlightplanXml *string `json:"flightplan_xml"`
+
+	// GpxXml content of the `.gpx` file of the same route, which adds names and codes
+	GpxXml         *string             `json:"gpx_xml"`
 	RegistrationId *openapi_types.UUID `json:"registration_id"`
 
-	// TargetAerodrome 4-character ICAO code of the target aerodrome in the active reference seed
-	TargetAerodrome string `json:"target_aerodrome"`
+	// TargetAerodrome 4-character ICAO code of the target aerodrome in the active reference seed, of a quick check; missing for a route flight
+	TargetAerodrome string `json:"target_aerodrome,omitempty"`
 
-	// Title one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. Control and text direction characters are refused, and a text without a visible character counts as empty
+	// Title one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in `LOAV → LOLW`, or `LOAV local` for a round trip. Control and text direction characters are refused, and a text without a visible character counts as empty
 	Title *string `json:"title"`
+}
+
+// DecidingAerodrome the aerodrome which sets the overall rating
+type DecidingAerodrome struct {
+	// Role what an aerodrome is to the flight, of findings, inputs, unchecked items, changes and the aerodromes of a route
+	Role    SubjectRole `json:"role"`
+	Subject string      `json:"subject"`
 }
 
 // DeclaredDistances defines model for DeclaredDistances.
@@ -1506,24 +1532,33 @@ type FlightDetail struct {
 	ChangeSinceMark  []SnapshotChangeItem `json:"change_since_mark"`
 
 	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
-	ChangedProfiles ChangedProfiles         `json:"changed_profiles"`
-	CreatedAt       time.Time               `json:"created_at"`
-	Description     *string                 `json:"description"`
-	EtdAfterMin     *int                    `json:"etd_after_min"`
-	EtdBeforeMin    *int                    `json:"etd_before_min"`
-	EtdUtc          time.Time               `json:"etd_utc"`
-	Id              openapi_types.UUID      `json:"id"`
-	Keep            bool                    `json:"keep"`
-	KeepUntil       *time.Time              `json:"keep_until"`
-	LatestSnapshot  *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
+	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
+	CreatedAt       time.Time       `json:"created_at"`
+
+	// Departure departure of a route flight, null for a quick check
+	Departure   *RouteEnd `json:"departure"`
+	Description *string   `json:"description"`
+
+	// Destination destination of a route flight, null for a quick check
+	Destination    *RouteEnd               `json:"destination"`
+	EtdAfterMin    *int                    `json:"etd_after_min"`
+	EtdBeforeMin   *int                    `json:"etd_before_min"`
+	EtdUtc         time.Time               `json:"etd_utc"`
+	Id             openapi_types.UUID      `json:"id"`
+	Keep           bool                    `json:"keep"`
+	KeepUntil      *time.Time              `json:"keep_until"`
+	LatestSnapshot *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
 
 	// RefreshFailed true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
 	RefreshFailed bool `json:"refresh_failed"`
 
 	// Refreshing true while a run is queued or running and the flight already has a snapshot
-	Refreshing      bool                `json:"refreshing"`
-	Registration    *string             `json:"registration"`
-	RegistrationId  *openapi_types.UUID `json:"registration_id"`
+	Refreshing     bool                `json:"refreshing"`
+	Registration   *string             `json:"registration"`
+	RegistrationId *openapi_types.UUID `json:"registration_id"`
+
+	// Route the route of a route flight, also before its first briefing; null for a quick check
+	Route           *FlightRoute        `json:"route"`
 	RouteId         *openapi_types.UUID `json:"route_id"`
 	TargetAerodrome *string             `json:"target_aerodrome"`
 	Title           *string             `json:"title"`
@@ -1546,6 +1581,17 @@ type FlightPatch struct {
 	Title TextPatch `json:"title,omitempty"`
 }
 
+// FlightRoute The stored route with still air times of the current aircraft data. A briefing keeps the times it used in its `aerodromes`.
+type FlightRoute struct {
+	Alternate *RouteAlternate `json:"alternate"`
+	Legs      []RouteLeg      `json:"legs"`
+	Name      string          `json:"name"`
+
+	// Points departure, points along the route and destination
+	Points []RoutePoint `json:"points"`
+	Totals RouteTotals  `json:"totals"`
+}
+
 // FlightSummary defines model for FlightSummary.
 type FlightSummary struct {
 	AlternateIcao     *string             `json:"alternate_icao"`
@@ -1562,6 +1608,12 @@ type FlightSummary struct {
 	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
 	CreatedAt       time.Time       `json:"created_at"`
+
+	// Departure departure of a route flight, null for a quick check
+	Departure *RouteEnd `json:"departure"`
+
+	// Destination destination of a route flight, null for a quick check
+	Destination *RouteEnd `json:"destination"`
 
 	// EarliestGreenStaleAt earliest `stale_at` of the `green` check findings in the latest snapshot
 	EarliestGreenStaleAt    *time.Time          `json:"earliest_green_stale_at"`
@@ -1698,6 +1750,12 @@ type NotCheckedItem struct {
 	Reason     NotCheckedReason `json:"reason"`
 	ResolvesAt *time.Time       `json:"resolves_at"`
 	Scope      *string          `json:"scope"`
+
+	// Subject the aerodrome of the item, its coordinates without a code; null for the whole flight and in older briefings
+	Subject *string `json:"subject"`
+
+	// SubjectRole what the aerodrome of `subject` is to the flight; null without `subject`
+	SubjectRole *SubjectRole `json:"subject_role"`
 }
 
 // NotCheckedReason defines model for NotCheckedReason.
@@ -1937,6 +1995,14 @@ type RouteAlternate struct {
 // RouteAltitudeRef `fl` is a flight level, with `altitude_ft` as its number times 100
 type RouteAltitudeRef string
 
+// RouteEnd defines model for RouteEnd.
+type RouteEnd struct {
+	Icao *string `json:"icao"`
+	Lat  float64 `json:"lat"`
+	Lon  float64 `json:"lon"`
+	Name *string `json:"name"`
+}
+
 // RouteLeg defines model for RouteLeg.
 type RouteLeg struct {
 	AltitudeFt int `json:"altitude_ft"`
@@ -2118,13 +2184,34 @@ type SettingsPatch struct {
 	Units                   *Units              `json:"units,omitempty"`
 }
 
+// SnapshotAerodrome an aerodrome of a route briefing with the times it used
+type SnapshotAerodrome struct {
+	Name          *string   `json:"name"`
+	Rating        Direction `json:"rating"`
+	ReferenceData bool      `json:"reference_data"`
+
+	// Role what an aerodrome is to the flight, of findings, inputs, unchecked items, changes and the aerodromes of a route
+	Role SubjectRole `json:"role"`
+
+	// Subject ICAO code, or coordinates of an aerodrome without one
+	Subject string `json:"subject"`
+
+	// TimeUtc ETD of the departure, else still air arrival time; null without one
+	TimeUtc     *time.Time `json:"time_utc"`
+	WindowEnd   *time.Time `json:"window_end"`
+	WindowStart *time.Time `json:"window_start"`
+}
+
 // SnapshotChangeItem defines model for SnapshotChangeItem.
 type SnapshotChangeItem struct {
 	CheckCode *string `json:"check_code"`
 	From      string  `json:"from"`
 	Label     string  `json:"label"`
 	Subject   string  `json:"subject"`
-	To        string  `json:"to"`
+
+	// SubjectRole what the aerodrome of `subject` is to the flight; null for a change of the flight
+	SubjectRole *SubjectRole `json:"subject_role"`
+	To          string       `json:"to"`
 }
 
 // SnapshotInput defines model for SnapshotInput.
@@ -2144,8 +2231,11 @@ type SnapshotInput struct {
 	StationIcao     *string            `json:"station_icao"`
 	Status          InputStatus        `json:"status"`
 	Subject         string             `json:"subject"`
-	ValidFrom       *time.Time         `json:"valid_from"`
-	ValidTo         *time.Time         `json:"valid_to"`
+
+	// SubjectRole what the aerodrome of `subject` is to the flight; null in older briefings
+	SubjectRole *SubjectRole `json:"subject_role"`
+	ValidFrom   *time.Time   `json:"valid_from"`
+	ValidTo     *time.Time   `json:"valid_to"`
 }
 
 // SnapshotReference defines model for SnapshotReference.
@@ -2203,7 +2293,7 @@ type StationPinList struct {
 // StationPinRole defines model for StationPinRole.
 type StationPinRole string
 
-// SubjectRole what the aerodrome of a finding is to the flight
+// SubjectRole what an aerodrome is to the flight, of findings, inputs, unchecked items, changes and the aerodromes of a route
 type SubjectRole string
 
 // SystemStatusResponse defines model for SystemStatusResponse.
@@ -2464,10 +2554,10 @@ type ServerInterface interface {
 	// ListFlights List the authenticated user's flights with latest snapshot summary
 	// (GET /api/flights)
 	ListFlights(ctx *echo.Context, params ListFlightsParams) error
-	// CreateFlight Create a single-aerodrome quick-check flight and queue its first briefing run
+	// CreateFlight Create a flight and queue its first briefing run
 	// (POST /api/flights)
 	CreateFlight(ctx *echo.Context) error
-	// DeleteFlight Delete a flight and all of its briefing snapshots
+	// DeleteFlight Delete a flight, all of its briefing snapshots and of a route flight its route and files
 	// (DELETE /api/flights/{id})
 	DeleteFlight(ctx *echo.Context, id openapi_types.UUID) error
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
@@ -4845,6 +4935,20 @@ func (response CreateFlight404JSONResponse) VisitCreateFlightResponse(w http.Res
 	return err
 }
 
+type CreateFlight413JSONResponse Error
+
+func (response CreateFlight413JSONResponse) VisitCreateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateFlight422JSONResponse struct {
 	ValidationErrorResponseJSONResponse
 }
@@ -6750,10 +6854,10 @@ type StrictServerInterface interface {
 	// ListFlights List the authenticated user's flights with latest snapshot summary
 	// (GET /api/flights)
 	ListFlights(ctx context.Context, request ListFlightsRequestObject) (ListFlightsResponseObject, error)
-	// CreateFlight Create a single-aerodrome quick-check flight and queue its first briefing run
+	// CreateFlight Create a flight and queue its first briefing run
 	// (POST /api/flights)
 	CreateFlight(ctx context.Context, request CreateFlightRequestObject) (CreateFlightResponseObject, error)
-	// DeleteFlight Delete a flight and all of its briefing snapshots
+	// DeleteFlight Delete a flight, all of its briefing snapshots and of a route flight its route and files
 	// (DELETE /api/flights/{id})
 	DeleteFlight(ctx context.Context, request DeleteFlightRequestObject) (DeleteFlightResponseObject, error)
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff

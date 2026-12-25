@@ -63,9 +63,9 @@ func (h Handler) PreviewRoute(
 	return PreviewRoute200JSONResponse(mapAPIRoutePreview(preview)), nil
 }
 
-func mapAPIRoutePreview(p briefing.RoutePreview) RoutePreview {
-	points := make([]RoutePoint, 0, len(p.Points))
-	for _, point := range p.Points {
+func mapAPIRoutePoints(src []briefing.RoutePoint) []RoutePoint {
+	points := make([]RoutePoint, 0, len(src))
+	for _, point := range src {
 		points = append(points, RoutePoint{
 			Seq:           point.Seq,
 			Name:          point.Name,
@@ -77,8 +77,12 @@ func mapAPIRoutePreview(p briefing.RoutePreview) RoutePreview {
 			ReferenceData: point.ReferenceData,
 		})
 	}
-	legs := make([]RouteLeg, 0, len(p.Legs))
-	for _, leg := range p.Legs {
+	return points
+}
+
+func mapAPIRouteLegs(src []briefing.RouteLeg) []RouteLeg {
+	legs := make([]RouteLeg, 0, len(src))
+	for _, leg := range src {
 		var source *RouteTASSource
 		if leg.TASSource != nil {
 			s := RouteTASSource(*leg.TASSource)
@@ -95,37 +99,69 @@ func mapAPIRoutePreview(p briefing.RoutePreview) RoutePreview {
 			EteMin:      leg.ETEMin,
 		})
 	}
+	return legs
+}
+
+func mapAPIRouteTotals(t briefing.RouteTotals) RouteTotals {
+	return RouteTotals{
+		DistanceNm:          t.DistanceNM,
+		EteMin:              t.ETEMin,
+		EtaUtc:              t.ETAUTC,
+		EtaBasis:            RouteEtaBasisStillAir,
+		AlternateDistanceNm: t.AlternateDistanceNM,
+		AlternateEteMin:     t.AlternateETEMin,
+		AlternateEtaUtc:     t.AlternateETAUTC,
+	}
+}
+
+func mapAPIRouteAlternate(a *briefing.RouteAlternate) *RouteAlternate {
+	if a == nil {
+		return nil
+	}
+	return &RouteAlternate{Name: a.Name, Icao: a.ICAO, Lat: a.Lat, Lon: a.Lon, ReferenceData: a.ReferenceData}
+}
+
+func mapAPIFlightRoute(r *briefing.RoutePreview) *FlightRoute {
+	if r == nil {
+		return nil
+	}
+	return &FlightRoute{
+		Name:      r.Name,
+		Points:    mapAPIRoutePoints(r.Points),
+		Legs:      mapAPIRouteLegs(r.Legs),
+		Totals:    mapAPIRouteTotals(r.Totals),
+		Alternate: mapAPIRouteAlternate(r.Alternate),
+	}
+}
+
+func mapAPIRouteEnd(e *briefing.RouteEnd) *RouteEnd {
+	if e == nil {
+		return nil
+	}
+	return &RouteEnd{Icao: e.ICAO, Name: e.Name, Lat: e.Lat, Lon: e.Lon}
+}
+
+func mapAPIRoutePreview(p briefing.RoutePreview) RoutePreview {
+	points := mapAPIRoutePoints(p.Points)
 	warnings := make([]RouteWarning, 0, len(p.Warnings))
 	for _, w := range p.Warnings {
 		warnings = append(warnings, RouteWarning{Code: RouteWarningCode(w.Code), Message: w.Message})
 	}
 
 	out := RoutePreview{
-		Name:         p.Name,
-		NameFromFile: p.NameFromFile,
-		Points:       points,
-		Legs:         legs,
-		Departure:    points[0],
-		Destination:  points[len(points)-1],
-		Totals: RouteTotals{
-			DistanceNm:          p.Totals.DistanceNM,
-			EteMin:              p.Totals.ETEMin,
-			EtaUtc:              p.Totals.ETAUTC,
-			EtaBasis:            RouteEtaBasisStillAir,
-			AlternateDistanceNm: p.Totals.AlternateDistanceNM,
-			AlternateEteMin:     p.Totals.AlternateETEMin,
-			AlternateEtaUtc:     p.Totals.AlternateETAUTC,
-		},
+		Name:              p.Name,
+		NameFromFile:      p.NameFromFile,
+		Points:            points,
+		Legs:              mapAPIRouteLegs(p.Legs),
+		Departure:         points[0],
+		Destination:       points[len(points)-1],
+		Totals:            mapAPIRouteTotals(p.Totals),
+		Alternate:         mapAPIRouteAlternate(p.Alternate),
 		EtdUtc:            p.ETDUTC,
 		FileEtdUtc:        p.FileETDUTC,
 		FileRegistration:  p.FileRegistration,
 		FileCruiseSetting: p.FileCruiseSetting,
 		Warnings:          warnings,
-	}
-	if a := p.Alternate; a != nil {
-		out.Alternate = &RouteAlternate{
-			Name: a.Name, Icao: a.ICAO, Lat: a.Lat, Lon: a.Lon, ReferenceData: a.ReferenceData,
-		}
 	}
 	if a := p.Aircraft; a != nil {
 		out.Aircraft = &RouteAircraft{

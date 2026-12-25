@@ -745,7 +745,11 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
     post:
       operationId: createFlight
-      summary: Create a single-aerodrome quick-check flight and queue its first briefing run
+      summary: Create a flight and queue its first briefing run
+      description: >-
+        Either `target_aerodrome` creates a quick check of one aerodrome, or the route files of SkyDemon create a route
+        flight, which needs an aircraft with a cruise speed. The route is read like by `/api/routes/preview`, with the
+        same error codes. The request body is at most 5 MiB and each file at most 2 MiB.
       requestBody:
         required: true
         content:
@@ -766,6 +770,8 @@ paths:
         "401":
           $ref: "#/components/responses/ErrorResponse"
         "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "413":
           $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
@@ -871,7 +877,7 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
     delete:
       operationId: deleteFlight
-      summary: Delete a flight and all of its briefing snapshots
+      summary: Delete a flight, all of its briefing snapshots and of a route flight its route and files
       parameters:
         - name: id
           in: path
@@ -1546,6 +1552,54 @@ components:
           $ref: "#/components/schemas/RouteWarningCode"
         message:
           type: string
+
+    RouteEnd:
+      type: object
+      required:
+        - lat
+        - lon
+      properties:
+        icao:
+          type: string
+          nullable: true
+        name:
+          type: string
+          nullable: true
+        lat:
+          type: number
+          format: double
+        lon:
+          type: number
+          format: double
+
+    FlightRoute:
+      type: object
+      description: >-
+        The stored route with still air times of the current aircraft data. A briefing keeps the times it used in its
+        `aerodromes`.
+      required:
+        - name
+        - points
+        - legs
+        - totals
+      properties:
+        name:
+          type: string
+        points:
+          type: array
+          description: departure, points along the route and destination
+          items:
+            $ref: "#/components/schemas/RoutePoint"
+        legs:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouteLeg"
+        totals:
+          $ref: "#/components/schemas/RouteTotals"
+        alternate:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RouteAlternate"
 
     RoutePreview:
       type: object
@@ -3287,7 +3341,8 @@ components:
 
     SubjectRole:
       type: string
-      description: what the aerodrome of a finding is to the flight
+      description: >-
+        what an aerodrome is to the flight, of findings, inputs, unchecked items, changes and the aerodromes of a route
       enum:
         - quick_check
         - departure
@@ -3373,6 +3428,11 @@ components:
           type: string
         subject:
           type: string
+        subject_role:
+          nullable: true
+          description: "what the aerodrome of `subject` is to the flight; null in older briefings"
+          allOf:
+            - $ref: "#/components/schemas/SubjectRole"
         station_icao:
           type: string
           nullable: true
@@ -3426,6 +3486,16 @@ components:
       properties:
         item:
           type: string
+        subject:
+          type: string
+          nullable: true
+          description: >-
+            the aerodrome of the item, its coordinates without a code; null for the whole flight and in older briefings
+        subject_role:
+          nullable: true
+          description: "what the aerodrome of `subject` is to the flight; null without `subject`"
+          allOf:
+            - $ref: "#/components/schemas/SubjectRole"
         reason:
           $ref: "#/components/schemas/NotCheckedReason"
         scope:
@@ -3514,6 +3584,53 @@ components:
         summary:
           type: string
 
+    SnapshotAerodrome:
+      type: object
+      description: an aerodrome of a route briefing with the times it used
+      required:
+        - role
+        - subject
+        - reference_data
+        - rating
+      properties:
+        role:
+          $ref: "#/components/schemas/SubjectRole"
+        subject:
+          type: string
+          description: ICAO code, or coordinates of an aerodrome without one
+        name:
+          type: string
+          nullable: true
+        reference_data:
+          type: boolean
+        time_utc:
+          type: string
+          format: date-time
+          nullable: true
+          description: ETD of the departure, else still air arrival time; null without one
+        window_start:
+          type: string
+          format: date-time
+          nullable: true
+        window_end:
+          type: string
+          format: date-time
+          nullable: true
+        rating:
+          $ref: "#/components/schemas/Direction"
+
+    DecidingAerodrome:
+      type: object
+      description: the aerodrome which sets the overall rating
+      required:
+        - role
+        - subject
+      properties:
+        role:
+          $ref: "#/components/schemas/SubjectRole"
+        subject:
+          type: string
+
     BriefingSnapshotDetail:
       type: object
       required:
@@ -3540,6 +3657,18 @@ components:
           $ref: "#/components/schemas/Direction"
         auto_direction:
           $ref: "#/components/schemas/Direction"
+        aerodromes:
+          type: array
+          description: >-
+            departure, destination and alternate of a route briefing; missing for a quick check. An alternate which is
+            the destination is not rated again and is left out
+          items:
+            $ref: "#/components/schemas/SnapshotAerodrome"
+        deciding:
+          nullable: true
+          description: the aerodrome which sets the overall rating of a route briefing; null for a quick check
+          allOf:
+            - $ref: "#/components/schemas/DecidingAerodrome"
         inputs_status:
           $ref: "#/components/schemas/InputsStatus"
         flight_params:
@@ -3581,6 +3710,11 @@ components:
       properties:
         subject:
           type: string
+        subject_role:
+          nullable: true
+          description: "what the aerodrome of `subject` is to the flight; null for a change of the flight"
+          allOf:
+            - $ref: "#/components/schemas/SubjectRole"
         check_code:
           type: string
           nullable: true
@@ -3778,6 +3912,8 @@ components:
         - id
         - title
         - target_aerodrome
+        - departure
+        - destination
         - etd_utc
       properties:
         id:
@@ -3789,6 +3925,16 @@ components:
         target_aerodrome:
           type: string
           nullable: true
+        departure:
+          nullable: true
+          description: departure of a route flight, null for a quick check
+          allOf:
+            - $ref: "#/components/schemas/RouteEnd"
+        destination:
+          nullable: true
+          description: destination of a route flight, null for a quick check
+          allOf:
+            - $ref: "#/components/schemas/RouteEnd"
         etd_utc:
           type: string
           format: date-time
@@ -3854,6 +4000,16 @@ components:
         target_aerodrome:
           type: string
           nullable: true
+        departure:
+          nullable: true
+          description: departure of a route flight, null for a quick check
+          allOf:
+            - $ref: "#/components/schemas/RouteEnd"
+        destination:
+          nullable: true
+          description: destination of a route flight, null for a quick check
+          allOf:
+            - $ref: "#/components/schemas/RouteEnd"
         etd_utc:
           type: string
           format: date-time
@@ -3985,6 +4141,21 @@ components:
         target_aerodrome:
           type: string
           nullable: true
+        departure:
+          nullable: true
+          description: departure of a route flight, null for a quick check
+          allOf:
+            - $ref: "#/components/schemas/RouteEnd"
+        destination:
+          nullable: true
+          description: destination of a route flight, null for a quick check
+          allOf:
+            - $ref: "#/components/schemas/RouteEnd"
+        route:
+          nullable: true
+          description: the route of a route flight, also before its first briefing; null for a quick check
+          allOf:
+            - $ref: "#/components/schemas/FlightRoute"
         etd_utc:
           type: string
           format: date-time
@@ -4093,12 +4264,34 @@ components:
       type: object
       additionalProperties: false
       required:
-        - target_aerodrome
         - etd_utc
       properties:
         target_aerodrome:
           type: string
-          description: 4-character ICAO code of the target aerodrome in the active reference seed
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            4-character ICAO code of the target aerodrome in the active reference seed, of a quick check; missing for a
+            route flight
+        flightplan_xml:
+          type: string
+          nullable: true
+          description: >-
+            content of the SkyDemon `.flightplan` file of a route flight; with it `registration_id` is required and
+            `target_aerodrome` is refused
+        gpx_xml:
+          type: string
+          nullable: true
+          description: content of the `.gpx` file of the same route, which adds names and codes
+        alternate_icao:
+          type: string
+          nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            the alternate of a route flight, instead of the one of the file. A missing field keeps the one of the file,
+            `null` or an empty text means no alternate. A quick check takes no code
         etd_utc:
           type: string
           format: date-time
@@ -4121,6 +4314,8 @@ components:
           nullable: true
           description: >-
             one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty.
+            The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in
+            `LOAV → LOLW`, or `LOAV local` for a round trip.
             Control and text direction characters are refused, and a text without a visible character counts as empty
         description:
           type: string

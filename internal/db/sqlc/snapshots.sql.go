@@ -143,18 +143,20 @@ func (q *Queries) CreateFinding(ctx context.Context, arg CreateFindingParams) (A
 
 const createNotCheckedItem = `-- name: CreateNotCheckedItem :one
 INSERT INTO app.not_checked_item (
-    id, snapshot_id, item, reason, resolves_at
+    id, snapshot_id, item, reason, resolves_at, subject, subject_role
 )
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, snapshot_id, item, reason, resolves_at
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, snapshot_id, item, reason, resolves_at, subject, subject_role
 `
 
 type CreateNotCheckedItemParams struct {
-	ID         uuid.UUID  `json:"id"`
-	SnapshotID uuid.UUID  `json:"snapshot_id"`
-	Item       string     `json:"item"`
-	Reason     string     `json:"reason"`
-	ResolvesAt *time.Time `json:"resolves_at"`
+	ID          uuid.UUID  `json:"id"`
+	SnapshotID  uuid.UUID  `json:"snapshot_id"`
+	Item        string     `json:"item"`
+	Reason      string     `json:"reason"`
+	ResolvesAt  *time.Time `json:"resolves_at"`
+	Subject     *string    `json:"subject"`
+	SubjectRole *string    `json:"subject_role"`
 }
 
 func (q *Queries) CreateNotCheckedItem(ctx context.Context, arg CreateNotCheckedItemParams) (AppNotCheckedItem, error) {
@@ -164,6 +166,8 @@ func (q *Queries) CreateNotCheckedItem(ctx context.Context, arg CreateNotChecked
 		arg.Item,
 		arg.Reason,
 		arg.ResolvesAt,
+		arg.Subject,
+		arg.SubjectRole,
 	)
 	var i AppNotCheckedItem
 	err := row.Scan(
@@ -172,6 +176,8 @@ func (q *Queries) CreateNotCheckedItem(ctx context.Context, arg CreateNotChecked
 		&i.Item,
 		&i.Reason,
 		&i.ResolvesAt,
+		&i.Subject,
+		&i.SubjectRole,
 	)
 	return i, err
 }
@@ -179,12 +185,12 @@ func (q *Queries) CreateNotCheckedItem(ctx context.Context, arg CreateNotChecked
 const createSnapshotInput = `-- name: CreateSnapshotInput :one
 INSERT INTO app.snapshot_input (
     id, snapshot_id, source, subject, issued_at, valid_from, valid_to, fetched_at,
-    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category
+    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category, subject_role
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 RETURNING
     id, snapshot_id, source, subject, issued_at, valid_from, valid_to, fetched_at,
-    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category
+    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category, subject_role
 `
 
 type CreateSnapshotInputParams struct {
@@ -203,6 +209,7 @@ type CreateSnapshotInputParams struct {
 	BearingDeg      *int32     `json:"bearing_deg"`
 	ElevDiffFt      *int32     `json:"elev_diff_ft"`
 	StationCategory *string    `json:"station_category"`
+	SubjectRole     *string    `json:"subject_role"`
 }
 
 func (q *Queries) CreateSnapshotInput(ctx context.Context, arg CreateSnapshotInputParams) (AppSnapshotInput, error) {
@@ -222,6 +229,7 @@ func (q *Queries) CreateSnapshotInput(ctx context.Context, arg CreateSnapshotInp
 		arg.BearingDeg,
 		arg.ElevDiffFt,
 		arg.StationCategory,
+		arg.SubjectRole,
 	)
 	var i AppSnapshotInput
 	err := row.Scan(
@@ -240,6 +248,7 @@ func (q *Queries) CreateSnapshotInput(ctx context.Context, arg CreateSnapshotInp
 		&i.BearingDeg,
 		&i.ElevDiffFt,
 		&i.StationCategory,
+		&i.SubjectRole,
 	)
 	return i, err
 }
@@ -455,7 +464,8 @@ func (q *Queries) ListSnapshotFindings(ctx context.Context, arg ListSnapshotFind
 const listSnapshotInputs = `-- name: ListSnapshotInputs :many
 SELECT
     i.id, i.snapshot_id, i.source, i.subject, i.issued_at, i.valid_from, i.valid_to, i.fetched_at,
-    i.status, i.expected_at, i.payload, i.distance_nm, i.bearing_deg, i.elev_diff_ft, i.station_category
+    i.status, i.expected_at, i.payload, i.distance_nm, i.bearing_deg, i.elev_diff_ft, i.station_category,
+    i.subject_role
 FROM app.snapshot_input i
 JOIN app.briefing_snapshot s ON s.id = i.snapshot_id
 JOIN app.flight f ON f.id = s.flight_id
@@ -493,6 +503,7 @@ func (q *Queries) ListSnapshotInputs(ctx context.Context, arg ListSnapshotInputs
 			&i.BearingDeg,
 			&i.ElevDiffFt,
 			&i.StationCategory,
+			&i.SubjectRole,
 		); err != nil {
 			return nil, err
 		}
@@ -506,7 +517,7 @@ func (q *Queries) ListSnapshotInputs(ctx context.Context, arg ListSnapshotInputs
 
 const listSnapshotNotCheckedItems = `-- name: ListSnapshotNotCheckedItems :many
 SELECT
-    nc.id, nc.snapshot_id, nc.item, nc.reason, nc.resolves_at
+    nc.id, nc.snapshot_id, nc.item, nc.reason, nc.resolves_at, nc.subject, nc.subject_role
 FROM app.not_checked_item nc
 JOIN app.briefing_snapshot s ON s.id = nc.snapshot_id
 JOIN app.flight f ON f.id = s.flight_id
@@ -534,6 +545,8 @@ func (q *Queries) ListSnapshotNotCheckedItems(ctx context.Context, arg ListSnaps
 			&i.Item,
 			&i.Reason,
 			&i.ResolvesAt,
+			&i.Subject,
+			&i.SubjectRole,
 		); err != nil {
 			return nil, err
 		}
