@@ -167,9 +167,9 @@ func TestUpdateFlight_LeavesTheBriefingAlone(t *testing.T) {
 	assert.Equal(t, before, after)
 
 	queueRefresh(e.ctx, t, e.h, flight.Id)
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		return briefingStatus(e.ctx, t, e.h, flight.Id).BriefingJob.State == api.BriefingJobStateRunning
-	}, runWait, runPoll)
+	})
 	during := decodeFlight(t, send(http.MethodPatch, path, `{"title": "Renamed"}`))
 	assert.True(t, during.Refreshing)
 	e.release <- struct{}{}

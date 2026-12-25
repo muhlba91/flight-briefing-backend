@@ -43,8 +43,9 @@ SET last_seen_at = now(),
 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL;
 
 -- name: RevokeSession :exec
+-- the cleanup deletes by expires_at, so a revoked session expires with it
 UPDATE app.session
-SET revoked_at = now()
+SET revoked_at = now(), expires_at = LEAST(expires_at, now())
 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL;
 
 -- name: DeleteExpiredSessions :execrows

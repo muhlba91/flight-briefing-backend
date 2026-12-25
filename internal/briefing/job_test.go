@@ -250,6 +250,21 @@ func newJobEnv(t *testing.T) *jobEnv {
 	return env
 }
 
+// testingT is the test itself, or the collector of an eventually condition, which runs in its own goroutine.
+type testingT interface {
+	require.TestingT
+	Helper()
+}
+
+// eventually waits for a condition. The condition gets its own testingT, so that a helper in it does not end the
+// test from another goroutine.
+func eventually(t *testing.T, condition func(t testingT) bool, msgAndArgs ...any) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.True(c, condition(c))
+	}, jobWait, jobPoll, msgAndArgs...)
+}
+
 func (e *jobEnv) exec(t *testing.T, sql string, args ...any) {
 	t.Helper()
 	_, err := e.owner.Exec(context.Background(), sql, args...)
@@ -312,7 +327,7 @@ func startWorker(t *testing.T, worker testWorker) testWorker {
 }
 
 // metric sums the counters or gauges of a name whose labels include all of the given ones.
-func (w testWorker) metric(t *testing.T, name string, labels map[string]string) float64 {
+func (w testWorker) metric(t testingT, name string, labels map[string]string) float64 {
 	t.Helper()
 
 	families, err := w.registry.Gather()
@@ -339,9 +354,9 @@ func (w testWorker) metric(t *testing.T, name string, labels map[string]string) 
 
 func (w testWorker) awaitDiscarded(t *testing.T) {
 	t.Helper()
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		return w.metric(t, "briefing_job_outcomes_total", map[string]string{"outcome": "discarded"}) > 0
-	}, jobWait, jobPoll)
+	})
 }
 
 func (e *jobEnv) aircraft(t *testing.T) uuid.UUID {
@@ -393,7 +408,7 @@ func (e *jobEnv) enqueue(t *testing.T, w testWorker, flightID uuid.UUID) sqlc.Ap
 	return job
 }
 
-func (e *jobEnv) job(t *testing.T, id uuid.UUID) sqlc.AppBriefingJob {
+func (e *jobEnv) job(t testingT, id uuid.UUID) sqlc.AppBriefingJob {
 	t.Helper()
 
 	job := sqlc.AppBriefingJob{ID: id}
@@ -407,12 +422,12 @@ func (e *jobEnv) job(t *testing.T, id uuid.UUID) sqlc.AppBriefingJob {
 func (e *jobEnv) awaitState(t *testing.T, id uuid.UUID, state string) sqlc.AppBriefingJob {
 	t.Helper()
 
-	require.Eventually(t, func() bool { return e.job(t, id).State == state }, jobWait, jobPoll,
+	eventually(t, func(t testingT) bool { return e.job(t, id).State == state },
 		"job never reached %s", state)
 	return e.job(t, id)
 }
 
-func (e *jobEnv) count(t *testing.T, sql string, args ...any) int64 {
+func (e *jobEnv) count(t testingT, sql string, args ...any) int64 {
 	t.Helper()
 
 	var n int64
@@ -475,7 +490,7 @@ func TestService_BriefingSequenceFollowsSnapshots(t *testing.T) {
 	assert.Zero(t, sequences(flightID))
 }
 
-func (e *jobEnv) progress(t *testing.T, id uuid.UUID) briefing.JobProgress {
+func (e *jobEnv) progress(t testingT, id uuid.UUID) briefing.JobProgress {
 	t.Helper()
 
 	progress, err := e.loadProgress(context.Background(), id)
@@ -498,7 +513,7 @@ func (e *jobEnv) awaitHeldTarget(t *testing.T, id uuid.UUID) briefing.JobProgres
 	t.Helper()
 
 	var progress briefing.JobProgress
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		progress = e.progress(t, id)
 		pending := 0
 		for _, station := range progress.Stations {
@@ -507,7 +522,7 @@ func (e *jobEnv) awaitHeldTarget(t *testing.T, id uuid.UUID) briefing.JobProgres
 			}
 		}
 		return pending == 1
-	}, jobWait, jobPoll)
+	})
 	return progress
 }
 
@@ -594,9 +609,9 @@ func TestJobWorker_TransactionLimit(t *testing.T) {
 			VALUES ($1, $2, 1, 'create', '{}', '{}', 'test')`, uuid.Must(uuid.NewV7()), flightID)
 		require.NoError(t, err)
 		// the process does nothing more, like a paused one: only the database can end the transaction
-		require.Eventually(t, func() bool {
+		eventually(t, func(t testingT) bool {
 			return env.count(t, `SELECT count(*) FROM pg_stat_activity WHERE pid = $1`, pid) == 0
-		}, jobWait, jobPoll)
+		})
 		return nil
 	})
 
@@ -711,10 +726,10 @@ func TestJobWorker_RenewalExtendsTheLease(t *testing.T) {
 		`UPDATE app.briefing_job SET lease_until = clock_timestamp() + interval '1 minute' WHERE id = $1`,
 		job.ID,
 	)
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		return env.count(t, `SELECT count(*) FROM app.briefing_job
 			WHERE id = $1 AND lease_until > clock_timestamp() + interval '30 minutes'`, job.ID) == 1
-	}, jobWait, jobPoll)
+	})
 
 	close(fetch.open)
 	assert.Equal(t, int32(1), env.awaitState(t, job.ID, briefing.JobStateSucceeded).Attempt)
@@ -739,9 +754,9 @@ func TestJobWorker_BlockedStatementsEndAtTheLimit(t *testing.T) {
 		defer func() { _ = blocker.Rollback(ctx) }()
 		_, err = blocker.Exec(ctx, `SELECT id FROM app.briefing_job WHERE id = $1 FOR UPDATE`, job.ID)
 		require.NoError(t, err)
-		require.Eventually(t, func() bool {
+		eventually(t, func(testingT) bool {
 			return strings.Contains(env.logs.String(), "failed to renew briefing job lease")
-		}, jobWait, jobPoll)
+		})
 		require.NoError(t, blocker.Rollback(ctx))
 
 		close(held.open)
@@ -1403,7 +1418,10 @@ func TestJobWorker_FailingRuns(t *testing.T) {
 		env := newJobEnv(t)
 		var jobID atomic.Value
 		env.fetcher.setHook(func(context.Context) error {
-			env.exec(t, `UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, jobID.Load())
+			// this runs in the worker, which may not end the test
+			_, err := env.owner.Exec(context.Background(),
+				`UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, jobID.Load())
+			assert.NoError(t, err) //nolint:testifylint // require may not end the test from here
 			panic("after the limit")
 		})
 		worker := env.worker(idleConfig())
@@ -1414,10 +1432,10 @@ func TestJobWorker_FailingRuns(t *testing.T) {
 		done := env.awaitState(t, job.ID, briefing.JobStateExpired)
 		assert.Nil(t, done.ErrorCode)
 		assert.NotEmpty(t, env.progress(t, job.ID).Stations)
-		require.Eventually(t, func() bool {
+		eventually(t, func(t testingT) bool {
 			return running.metric(t, "briefing_job_outcomes_total",
 				map[string]string{"outcome": briefing.JobStateExpired}) == 1
-		}, jobWait, jobPoll)
+		})
 	})
 
 	t.Run("a flight which gained an alternate after the claim is not evaluated", func(t *testing.T) {
@@ -1525,10 +1543,10 @@ func TestJobWorker_SweepFailsTheLastAttempt(t *testing.T) {
 	require.NotNil(t, failed.ErrorCode)
 	assert.Equal(t, briefing.JobErrorLeaseExpired, *failed.ErrorCode)
 	assert.Equal(t, before+1, env.sequence(t, flightID))
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		return other.metric(t, "briefing_job_outcomes_total",
 			map[string]string{"outcome": briefing.JobStateFailed}) == 1
-	}, jobWait, jobPoll)
+	})
 	assert.Zero(t, env.snapshots(t, flightID))
 }
 
@@ -1544,7 +1562,7 @@ func TestJobWorker_CleanupKeepsTheLastFailure(t *testing.T) {
 			retain_until = clock_timestamp() WHERE id = $1`, job.ID)
 		return job.ID
 	}
-	remaining := func(ids ...uuid.UUID) int64 {
+	remaining := func(t testingT, ids ...uuid.UUID) int64 {
 		return env.count(t, `SELECT count(*) FROM app.briefing_job WHERE id = ANY($1)`, ids)
 	}
 	cfg := idleConfig()
@@ -1554,9 +1572,9 @@ func TestJobWorker_CleanupKeepsTheLastFailure(t *testing.T) {
 	failed := end(`state = 'failed', error_code = 'internal_error'`)
 	canceled := end(`state = 'canceled', cancel_reason = 'user'`)
 	worker := env.start(t, cfg)
-	require.Eventually(t, func() bool { return remaining(older, canceled) == 0 }, jobWait, jobPoll)
+	eventually(t, func(t testingT) bool { return remaining(t, older, canceled) == 0 })
 	worker.stop()
-	assert.Equal(t, int64(1), remaining(failed))
+	assert.Equal(t, int64(1), remaining(t, failed))
 
 	status, err := env.service.GetBriefingStatus(ctx, env.userID, flightID)
 	require.NoError(t, err)
@@ -1565,7 +1583,7 @@ func TestJobWorker_CleanupKeepsTheLastFailure(t *testing.T) {
 
 	end(`state = 'succeeded'`)
 	env.start(t, cfg)
-	require.Eventually(t, func() bool { return remaining(failed) == 0 }, jobWait, jobPoll)
+	eventually(t, func(t testingT) bool { return remaining(t, failed) == 0 })
 }
 
 func TestJobWorker_SweeperCleansUpAndMeasures(t *testing.T) {
@@ -1585,11 +1603,11 @@ func TestJobWorker_SweeperCleansUpAndMeasures(t *testing.T) {
 	cfg.SweepInterval = 10 * time.Millisecond
 	worker := env.start(t, cfg)
 
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		return env.count(t, `SELECT count(*) FROM app.briefing_job WHERE id = $1`, old.ID) == 0 &&
 			worker.metric(t, "briefing_job_queue_depth", nil) == 1 &&
 			worker.metric(t, "briefing_job_oldest_queued_age_seconds", nil) > 0
-	}, jobWait, jobPoll)
+	})
 	assert.Equal(t, briefing.JobStateCanceled, env.job(t, kept.ID).State)
 	assert.Equal(t, briefing.JobStateQueued, env.job(t, waiting.ID).State)
 }
@@ -1603,7 +1621,7 @@ func TestJobWorker_DeletesExpiredSessions(t *testing.T) {
 				CASE WHEN $5 THEN now() END
 			FROM generate_series(1, $4::integer) n`, env.userID, name, expiresIn, count, isRevoked)
 	}
-	remaining := func(name string) int64 {
+	remaining := func(t testingT, name string) int64 {
 		return env.count(t, `SELECT count(*) FROM app.session WHERE starts_with(token_hash, $1)`, name)
 	}
 	// more than one batch
@@ -1614,11 +1632,11 @@ func TestJobWorker_DeletesExpiredSessions(t *testing.T) {
 
 	env.start(t, idleConfig())
 
-	require.Eventually(t, func() bool {
-		return remaining("expired-") == 0 && remaining("signed-out-expired-") == 0
-	}, jobWait, jobPoll)
-	assert.Equal(t, int64(1), remaining("signed-out-"))
-	assert.Equal(t, int64(1), remaining("active-"))
+	eventually(t, func(t testingT) bool {
+		return remaining(t, "expired-") == 0 && remaining(t, "signed-out-expired-") == 0
+	})
+	assert.Equal(t, int64(1), remaining(t, "signed-out-"))
+	assert.Equal(t, int64(1), remaining(t, "active-"))
 }
 
 func TestJobWorker_FlightDeletedWhileRunFinishes(t *testing.T) {
@@ -1690,7 +1708,7 @@ func TestJobWorker_FlightDeletedWhileRunFinishes(t *testing.T) {
 	require.NoError(t, blocker.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID))
 	_, err = blocker.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, db.SeedAdvisoryLockKey)
 	require.NoError(t, err)
-	blockedBy := func(pid int32) int32 {
+	blockedBy := func(t testingT, pid int32) int32 {
 		var blocked int32
 		require.NoError(t, env.owner.QueryRow(ctx, `SELECT COALESCE(min(pid), 0) FROM pg_stat_activity
 			WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&blocked))
@@ -1699,19 +1717,19 @@ func TestJobWorker_FlightDeletedWhileRunFinishes(t *testing.T) {
 
 	release()
 	var finalPID int32
-	require.Eventually(t, func() bool {
-		finalPID = blockedBy(blockerPID)
+	eventually(t, func(t testingT) bool {
+		finalPID = blockedBy(t, blockerPID)
 		return finalPID != 0
-	}, jobWait, jobPoll)
+	})
 	go remove(flightID)
-	require.Eventually(t, func() bool { return blockedBy(finalPID) != 0 }, jobWait, jobPoll)
+	eventually(t, func(t testingT) bool { return blockedBy(t, finalPID) != 0 })
 	require.NoError(t, blocker.Rollback(ctx))
 	awaitDeletion()
 
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		return worker.metric(t, "briefing_job_outcomes_total", map[string]string{"outcome": "discarded"})+
 			worker.metric(t, "briefing_job_outcomes_total", map[string]string{"outcome": "succeeded"}) == rounds+1
-	}, jobWait, jobPoll)
+	})
 	worker.stop()
 	assert.Zero(t, env.count(t, `SELECT (SELECT count(*) FROM app.briefing_job) +
 		(SELECT count(*) FROM app.briefing_snapshot) + (SELECT count(*) FROM app.flight_briefing_sequence)`))

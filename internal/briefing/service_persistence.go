@@ -1514,7 +1514,8 @@ func quickCheckTitle(icao string) string {
 	return "Quick check: " + icao
 }
 
-// titleOrAutomatic returns the title to store, which is nil when it is empty and no automatic one exists.
+// titleOrAutomatic returns the title to store: the given one, for an empty one the automatic one of the
+// aerodrome, else nil.
 func titleOrAutomatic(title string, targetAerodrome *string) *string {
 	if title == "" && targetAerodrome != nil {
 		title = quickCheckTitle(*targetAerodrome)
