@@ -128,3 +128,18 @@ A snapshot is rated with the personal minima and aircraft data of its time. Flig
 - `aircraft`: the hash or the `unverified` state of the current aircraft type or registration revision differs from the snapshot. It is never set without a registration. Deleted registrations and types are resolved as in a refresh.
 
 Without a snapshot the list is empty.
+
+## Route Preview
+
+A preview of a SkyDemon route rates nothing. It gives distances and times, and says in `warnings` what it could not determine.
+
+- The `.flightplan` file alone decides positions, legs and levels. Aircraft, departure time and alternate of the request replace those of the file. A file with invalid XML, a DTD, another root element, no route, a duplicate element, a missing or invalid position, level or point type, an unknown leg type, no leg, more than 500 legs, 10,000 elements, 32 levels of nesting or 100 attributes on an element, rules other than VFR or a departure time before 2000-01-01 or after 2100-01-01 00:00 UTC is rejected with HTTP 422 and a code for the reason, as is a file above 2 MiB. Rejections name no content of the file.
+- The `.gpx` file adds names and codes only. Its points must be within 0.002 degrees of latitude and longitude of those of the `.flightplan` file. It may have one more point for the alternate, which is not a leg. A file with other points or another number of them is rejected with HTTP 422, and the limits on XML and size apply to it as well.
+- Departure, destination, alternate and the aerodromes along the route are taken from the reference data within 0.5 NM, and the one which the `.gpx` file names goes first. Aerodromes along the route are not landings.
+- A departure, destination or alternate without data keeps the code which the `.gpx` file gives an aerodrome, or else its coordinates, with a warning. When the reference data has that code at another place, the code is not used, also with a warning. An alternate chosen by its code takes the position of the reference data. Without data it takes the one of the file when the `.gpx` file gives that code to an aerodrome and the reference data has no aerodrome there. Otherwise only its code is known, without distance and time.
+- Warnings also cover a code which differs from the aerodrome at the point, more than one aerodrome within 0.5 NM of a departure, destination or alternate for which the `.gpx` file gives no aerodrome code, an alternate with the code of the destination or within 0.1 NM of it, and reference data which is not current at the departure time, or now when that time is missing or in the past.
+- Names, codes, the registration and the cruise setting of the files follow the rules of a flight title; others are left out with a warning.
+- The aircraft is the requested one, else the active one which the file names, the preferred or the last used one, with a warning when the file names none of the user's. An unverified profile gives a warning, as does a preview without any aircraft, which has no times.
+- The speed of a leg comes from the cruise table of the cruise setting of the file, interpolated by the level of the leg, with the level taken as pressure altitude. Above the table the speed of its highest point is used with a warning, below it the one of its lowest point. Without a single usable table the default cruise speed applies, with a warning. Speeds below 10 kt are not used; without any other speed there are no times, with a warning.
+- Distances are great circles and courses are initial true courses. Times assume still air: wind is not included. The total and the alternate time round up to whole minutes; the alternate is flown at the speed of the last leg.
+- A departure time which is missing or in the past gives a warning and no arrival times.

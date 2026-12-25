@@ -131,6 +131,7 @@ The frontend and backend share one public HTTPS origin behind the ingress or gat
 - **TLS termination:** terminate TLS at the gateway and keep `COOKIE_SECURE=true` on `serve`.
 - **Forwarded client IP:** forward `X-Forwarded-For` from trusted private, link-local or loopback proxy addresses only. Echo ignores `X-Forwarded-For` from untrusted peers when enforcing per-IP `/api/auth/*` rate limits.
 - **Upstream timeouts:** configure upstream read and write timeouts to at least `65 s` so `60 s` backend responses are not truncated by the gateway.
+- **Request body size:** allow request bodies of at least 5 MiB on `/api/routes/preview` and 2 MiB on `/api/imports`.
 
 ## Deployment Order
 

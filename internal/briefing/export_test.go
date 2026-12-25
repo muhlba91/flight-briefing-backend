@@ -88,3 +88,12 @@ func ResolveDefaultETDForTest(nowUTC time.Time, rule *string) time.Time {
 func EndGreenAtDeparturePhaseForTest(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
 	endGreenAtDeparturePhase(findings, ad, in)
 }
+
+// CruiseSpeedForTest exposes cruiseTable and cruiseSpeed for tests.
+// aircraft: Cruise data of the type.
+// setting: Cruise setting of a route file.
+// altitudeFt: Level of a leg in feet.
+func CruiseSpeedForTest(aircraft *AircraftInput, setting string, altitudeFt int) (float64, string, bool) {
+	speed := cruiseSpeed(cruiseTable(aircraft, setting), aircraft.CruiseDefault.TASKt, altitudeFt)
+	return speed.tasKt, speed.source, speed.aboveTable
+}

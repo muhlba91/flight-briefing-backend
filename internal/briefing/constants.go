@@ -166,6 +166,25 @@ const (
 	// ResolutionSourceNone indicates no active aircraft could be pre-filled.
 	ResolutionSourceNone = "none"
 
+	// RouteAircraftRequested marks the aircraft which the request names.
+	RouteAircraftRequested = "requested"
+	// RouteAircraftFile marks the aircraft of the .flightplan file.
+	RouteAircraftFile = "flightplan"
+
+	// TASSourceProfile marks a speed of the cruise table.
+	TASSourceProfile = "cruise_profile"
+	// TASSourceClamped marks the speed of the lowest or highest point of the cruise table.
+	TASSourceClamped = "cruise_profile_clamped"
+	// TASSourceDefault marks the default cruise speed of the aircraft type.
+	TASSourceDefault = "aircraft_cruise_default"
+
+	// an aerodrome this close to a point is the aerodrome of the point.
+	aerodromeMatchNM = 0.5
+	// an alternate this close to the destination is the destination.
+	sameAerodromeNM = 0.1
+	// profiles accept any speed above zero; the times of a much lower one do not fit into a time.Duration.
+	minCruiseKt = 10
+
 	// DefaultFetchDeadline is the maximum total time spent fetching weather reports for one briefing evaluation.
 	DefaultFetchDeadline = 40 * time.Second
 
@@ -191,6 +210,7 @@ const (
 	reasonPastDepWindow       = "departure window has already ended"
 	fieldTargetAerodrome      = "target_aerodrome"
 	fieldETDUTC               = "etd_utc"
+	fieldAlternateICAO        = "alternate_icao"
 	fieldETDBeforeMin         = "etd_before_min"
 	fieldETDAfterMin          = "etd_after_min"
 	minValidETDYear           = 1970
@@ -225,6 +245,7 @@ const (
 	defaultJobsListLimit      = 50
 	maxJobsListLimit          = 200
 	metersPerKilometer        = 1000.0
+	minutesPerHour            = 60
 	reciprocalHalfCircle      = 180
 	reciprocalModRunway       = 36
 	reciprocalRunwayShift     = 18

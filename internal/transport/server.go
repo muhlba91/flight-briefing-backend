@@ -31,6 +31,7 @@ const (
 	idleTimeout       = 2 * time.Minute
 	bodyLimit         = 1 << 20 // bytes
 	importBodyLimit   = 2 << 20 // bytes; accommodates a 1 MiB YAML document inside JSON
+	routeBodyLimit    = 5 << 20 // bytes; accommodates a .flightplan and a .gpx file of 2 MiB each
 )
 
 // StatusFunc returns the reference seed manifest status reported on internal /status.
@@ -103,12 +104,7 @@ func New(logger *slog.Logger, handler api.StrictServerInterface, opts ...Option)
 		middleware.Recover(),
 		securityHeaders(),
 		noStoreMiddleware(),
-		middleware.BodyLimitWithConfig(middleware.BodyLimitConfig{
-			LimitBytes: bodyLimit,
-			Skipper: func(c *echo.Context) bool {
-				return c.Request().URL.Path == apiImportsPath
-			},
-		}),
+		limitRequestBody(),
 	)
 
 	serverInterface := api.NewStrictHandler(handler, nil)
@@ -123,10 +119,7 @@ func New(logger *slog.Logger, handler api.StrictServerInterface, opts ...Option)
 		}
 	}
 	public.Use(requireJSONContentType(), rejectNULBytes())
-	regOpts := api.RegisterHandlersOptions{
-		OperationMiddlewares: authOperationMiddlewares(middleware.BodyLimit(importBodyLimit)),
-	}
-	api.RegisterHandlersWithOptions(public, serverInterface, regOpts)
+	api.RegisterHandlers(public, serverInterface)
 
 	internal := newEcho(logger)
 	internal.Use(requestLogger(logger, true), middleware.Recover())

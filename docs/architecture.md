@@ -61,6 +61,7 @@ flowchart TD
     api --> briefing
     api --> db
     api --> profiles["internal/profiles"]
+    briefing --> skydemon["internal/skydemon"]
     api --> logging
     briefing --> db
     briefing --> profiles
@@ -86,12 +87,17 @@ flowchart TD
 - `internal/rules`: embedded `limits.yaml` thresholds, startup validator and canonical planned unchecked items
 - `internal/daylight`: Meeus/NOAA solar ephemeris for BCMT, sunrise, sunset, ECET and daylight margin checks
 - `internal/crosswind`: runway filtering, analytical worst-case wind sweeps, conservative rounding and tie-breaking
+- `internal/skydemon`: strict readers of the SkyDemon `.flightplan` and `.gpx` route files
 - `internal/weather`: NOAA AWC single-station HTTP client with a cache which follows the report schedule, strict METAR/TAF parsers, station selector and TAF timeline evaluator
-- `internal/briefing`: deterministic minima engine, quick-check/flight orchestration, snapshot persistence, change-since-mark diffing and the briefing job worker
+- `internal/briefing`: deterministic minima engine, quick-check/flight orchestration, snapshot persistence, change-since-mark diffing, the route preview and the briefing job worker
 - `internal/auth`: generic OIDC PKCE login with lazy discovery, server-side sessions, CSRF protection, per-IP auth rate limiting and auth metrics
 - `internal/profiles`: YAML and JSON import parser, plausibility and raise-only validation, canonical hashing and revision diffing
 - `internal/api`: server code generated from `api/openapi.yaml` and its handlers
 - `internal/transport`: [Echo](https://echo.labstack.com) servers, middleware, error handler, internal `/status` and graceful shutdown
+
+## Route Preview
+
+`POST /api/routes/preview` takes the content of a SkyDemon `.flightplan` file and optionally of the `.gpx` file of the same route as JSON text, as `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md` decides, and returns the route with its distances and still air times. It stores nothing and fetches nothing: the files are parsed, and the reference aerodromes and the user's aircraft are read in one transaction. [`rules.md`](rules.md#route-preview) specifies the values.
 
 ## Data Model
 
@@ -186,7 +192,7 @@ stateDiagram-v2
 - Each API request gets an ID in `X-Request-Id`. A client value of up to 64 letters, digits, `.`, `_` or `-` is kept. Handlers read it from the request context with `logging.RequestID`.
 - One `log/slog` JSON line per API request holds the ID, method, path, route, status, latency and error; the query string, cookies, tokens and personal data are never logged. Statuses below 500 are logged at `DEBUG` so routine traffic stays quiet at the default `INFO` level (`LOG_LEVEL`), while statuses of 500 or above are logged at `ERROR`. The internal port logs failures only.
 - API error responses carry the HTTP status text, and a `code` from the `ErrorCode` list of the contract on every 409 and where a client can act on a 429 or 503 (cooldown, rate limit, full queue). A 503 without a code can come from a gateway. Only validation messages on 422 responses and blocking registration names on 409 aircraft type delete conflicts are added; a failed `/metrics` scrape answers with a fixed message, while the error and any panic stack go to the log.
-- Request bodies are limited to 1 MiB at the Echo layer (2 MiB on `/api/imports` so a 1 MiB YAML or JSON document fits inside the JSON envelope), and profile import documents are capped at 1 MiB with YAML nesting depth and alias limits enforced.
+- Request bodies are limited to 1 MiB at the Echo layer (2 MiB on `POST /api/imports` so a 1 MiB YAML or JSON document fits inside the JSON envelope, and 5 MiB on `POST /api/routes/preview` for two route files of at most 2 MiB each), and profile import documents are capped at 1 MiB with YAML nesting depth and alias limits enforced.
 - Centralized transport middleware rejects NUL bytes (raw, percent-encoded and JSON-escaped `\u0000` or `\U0000`) and invalid UTF-8 in URL paths, query strings and request bodies, and rejects unpaired JSON UTF-16 surrogates in request bodies, with HTTP 422 (`ValidationError` on standard routes and `ImportResponse` with `result: "rejected"` on `POST /api/imports`). Bodyless methods (`GET`, `HEAD`, `OPTIONS`) skip body inspection so malformed bodies do not break read endpoints or `GET /api/health`; unreadable or truncated bodies on body-bearing methods return HTTP 400. `POST /api/imports` also rejects YAML `!!binary` tags and runs a recursive post-decode check on all decoded strings so NUL bytes or invalid UTF-8 cannot reach PostgreSQL. Upstream weather responses containing NUL bytes or invalid UTF-8 fail at fetch with no raw text kept and record the rejection in `not_checked`, rather than returning HTTP 500.
 - All matched routes on the API listener are protected by a default-deny auth middleware except the explicit public allow-list (`GET /api/health`, `GET /api/auth/login`, `GET /api/auth/callback`). Authenticated routes require a valid `fb_session` cookie backed by `app.session` (`revoked_at IS NULL`, sliding and hard expiration checks) and re-check `OIDC_ALLOWED_SUBS` on every request. Mutating calls (`POST`, `PUT`, `PATCH`, `DELETE`) also require a matching `X-CSRF-Token` header verified in constant time. `/api/auth/*` and `/api/me` set `Cache-Control: no-store`, and the API listener sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` on responses. Echo trusts `X-Forwarded-For` only from loopback, link-local and private networks and applies its built-in per-IP rate limiter on `/api/auth/*`.
 - Revisioned profile and aircraft updates require `base_rev_no` optimistic locking (409 on stale revision); aircraft confirmation targets named revisions at `POST /api/aircraft/types/{id}/revisions/{rev}/confirm` and `POST /api/aircraft/registrations/{id}/revisions/{rev}/confirm` (409 if not the latest revision); deleting an unused aircraft type or registration removes its row and cascades revisions, while deleting one referenced by flights sets `deleted_at` and keeps revisions.

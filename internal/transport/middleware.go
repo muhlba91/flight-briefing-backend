@@ -21,6 +21,7 @@ import (
 
 const (
 	apiImportsPath          = "/api/imports"
+	apiRoutePreviewPath     = "/api/routes/preview"
 	nulPercentEncoded       = "%00"
 	codeInvalidNULByte      = "invalid_nul_byte"
 	codeInvalidUTF8         = "invalid_utf8"
@@ -191,19 +192,12 @@ func validateRequestBodyNUL(req *http.Request) error {
 	if isBodylessMethod(req.Method) || req.Body == nil || req.Body == http.NoBody {
 		return nil
 	}
-	maxBytes := bodyLimit
-	if req.URL.Path == apiImportsPath {
-		maxBytes = importBodyLimit
-	}
-	body, err := io.ReadAll(io.LimitReader(req.Body, int64(maxBytes)+1))
+	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		if echo.StatusCode(err) != 0 {
 			return err
 		}
 		return echo.ErrBadRequest
-	}
-	if len(body) > maxBytes {
-		return echo.ErrStatusRequestEntityTooLarge
 	}
 	if bodyContainsNUL(body) {
 		return newRequestValidationError(codeInvalidNULByte, "body", msgInvalidNULByte, body)
@@ -216,6 +210,34 @@ func validateRequestBodyNUL(req *http.Request) error {
 	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	return nil
+}
+
+// limitRequestBody refuses a declared length above the limit of the operation before anything is read.
+func limitRequestBody() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		limited := map[int64]echo.HandlerFunc{}
+		for _, limit := range []int64{bodyLimit, importBodyLimit, routeBodyLimit} {
+			limited[limit] = middleware.BodyLimit(limit)(next)
+		}
+		return func(c *echo.Context) error {
+			return limited[requestBodyLimit(c.Request().Method, c.Path())](c)
+		}
+	}
+}
+
+// requestBodyLimit takes the matched route, as another spelling of a path is not found.
+func requestBodyLimit(method, route string) int64 {
+	if method != http.MethodPost {
+		return bodyLimit
+	}
+	switch route {
+	case apiImportsPath:
+		return importBodyLimit
+	case apiRoutePreviewPath:
+		return routeBodyLimit
+	default:
+		return bodyLimit
+	}
 }
 
 func urlContainsNUL(u *url.URL, requestURI string) bool {

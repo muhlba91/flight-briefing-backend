@@ -773,6 +773,39 @@ paths:
         default:
           $ref: "#/components/responses/ErrorResponse"
 
+  /api/routes/preview:
+    post:
+      operationId: previewRoute
+      summary: Read a SkyDemon route and return its distances and still air times without storing anything
+      description: >-
+        The request body is at most 5 MiB and each file at most 2 MiB. `registration_id`, `etd_utc` and
+        `alternate_icao` replace the values of the `.flightplan` file; when one is missing, the file counts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoutePreviewRequest"
+      responses:
+        "200":
+          description: the route with its distances and times
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutePreview"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "413":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
   /api/flights/{id}:
     get:
       operationId: getFlight
@@ -1204,6 +1237,353 @@ components:
           nullable: true
         message:
           type: string
+
+    RoutePreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - flightplan_xml
+      properties:
+        flightplan_xml:
+          type: string
+          description: content of the SkyDemon `.flightplan` file
+        gpx_xml:
+          type: string
+          nullable: true
+          description: content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
+        registration_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: the aircraft of the times, instead of the one of the file; `null` keeps the one of the file
+        etd_utc:
+          type: string
+          format: date-time
+          nullable: true
+          description: the departure time, instead of the one of the file; `null` keeps the one of the file
+        alternate_icao:
+          type: string
+          nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty
+            text means no alternate
+
+    RoutePointKind:
+      type: string
+      enum:
+        - aerodrome
+        - reporting_point
+        - town
+        - unknown
+      x-enum-varnames:
+        - RoutePointKindAerodrome
+        - RoutePointKindReportingPoint
+        - RoutePointKindTown
+        - RoutePointKindUnknown
+
+    RouteAltitudeRef:
+      type: string
+      description: >-
+        `fl` is a flight level, with `altitude_ft` as its number times 100
+      enum:
+        - amsl
+        - fl
+      x-enum-varnames:
+        - RouteAltitudeRefAmsl
+        - RouteAltitudeRefFl
+
+    RouteTASSource:
+      type: string
+      enum:
+        - cruise_profile
+        - cruise_profile_clamped
+        - aircraft_cruise_default
+      x-enum-varnames:
+        - RouteTASSourceCruiseProfile
+        - RouteTASSourceCruiseProfileClamped
+        - RouteTASSourceAircraftCruiseDefault
+
+    RouteAircraftSource:
+      type: string
+      enum:
+        - requested
+        - flightplan
+        - preferred
+        - last_used
+      x-enum-varnames:
+        - RouteAircraftSourceRequested
+        - RouteAircraftSourceFlightplan
+        - RouteAircraftSourcePreferred
+        - RouteAircraftSourceLastUsed
+
+    RouteWarningCode:
+      type: string
+      enum:
+        - missing_etd
+        - etd_in_past
+        - unmatched_registration
+        - no_aircraft
+        - aircraft_unverified
+        - cruise_profile_fallback
+        - altitude_outside_cruise_table
+        - no_cruise_speed
+        - unknown_aerodrome
+        - aerodrome_code_mismatch
+        - alternate_equals_destination
+        - invalid_name
+        - reference_data_not_current
+        - ambiguous_aerodrome
+      x-enum-varnames:
+        - RouteWarningCodeMissingEtd
+        - RouteWarningCodeEtdInPast
+        - RouteWarningCodeUnmatchedRegistration
+        - RouteWarningCodeNoAircraft
+        - RouteWarningCodeAircraftUnverified
+        - RouteWarningCodeCruiseProfileFallback
+        - RouteWarningCodeAltitudeOutsideCruiseTable
+        - RouteWarningCodeNoCruiseSpeed
+        - RouteWarningCodeUnknownAerodrome
+        - RouteWarningCodeAerodromeCodeMismatch
+        - RouteWarningCodeAlternateEqualsDestination
+        - RouteWarningCodeInvalidName
+        - RouteWarningCodeReferenceDataNotCurrent
+        - RouteWarningCodeAmbiguousAerodrome
+
+    RoutePoint:
+      type: object
+      required:
+        - seq
+        - lat
+        - lon
+        - kind
+        - reference_data
+      properties:
+        seq:
+          type: integer
+          description: 0 for the departure
+        name:
+          type: string
+          nullable: true
+        code:
+          type: string
+          nullable: true
+          description: designator of the `.gpx` file
+        icao:
+          type: string
+          nullable: true
+          description: >-
+            aerodrome code of the reference data; a departure or destination without data keeps the code which the
+            `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+        lat:
+          type: number
+          format: double
+        lon:
+          type: number
+          format: double
+        kind:
+          $ref: "#/components/schemas/RoutePointKind"
+        reference_data:
+          type: boolean
+          description: the point is an aerodrome of the reference data
+
+    RouteAlternate:
+      type: object
+      required:
+        - reference_data
+      properties:
+        name:
+          type: string
+          nullable: true
+        icao:
+          type: string
+          nullable: true
+          description: >-
+            the chosen code, else the aerodrome code of the reference data; without data the code which the `.gpx`
+            file gives an aerodrome, unless the reference data has that code at another place
+        lat:
+          type: number
+          format: double
+          nullable: true
+          description: null when only the code is known
+        lon:
+          type: number
+          format: double
+          nullable: true
+        reference_data:
+          type: boolean
+
+    RouteLeg:
+      type: object
+      required:
+        - seq
+        - altitude_ft
+        - altitude_ref
+        - distance_nm
+        - course_deg
+      properties:
+        seq:
+          type: integer
+          description: 1 for the first leg; the leg runs from point `seq - 1` to point `seq`
+        altitude_ft:
+          type: integer
+        altitude_ref:
+          $ref: "#/components/schemas/RouteAltitudeRef"
+        distance_nm:
+          type: number
+          format: double
+          description: great circle distance, not rounded
+        course_deg:
+          type: integer
+          description: initial true course
+        tas_kt:
+          type: number
+          format: double
+          nullable: true
+        tas_source:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RouteTASSource"
+        ete_min:
+          type: number
+          format: double
+          nullable: true
+          description: still air time, not rounded
+
+    RouteTotals:
+      type: object
+      required:
+        - distance_nm
+        - eta_basis
+      properties:
+        distance_nm:
+          type: number
+          format: double
+          description: departure to destination, not rounded
+        ete_min:
+          type: integer
+          nullable: true
+          description: still air time, rounded up to whole minutes
+        eta_utc:
+          type: string
+          format: date-time
+          nullable: true
+        eta_basis:
+          type: string
+          enum:
+            - still_air
+          x-enum-varnames:
+            - RouteEtaBasisStillAir
+          description: wind is not included
+        alternate_distance_nm:
+          type: number
+          format: double
+          nullable: true
+          description: destination to alternate
+        alternate_ete_min:
+          type: integer
+          nullable: true
+        alternate_eta_utc:
+          type: string
+          format: date-time
+          nullable: true
+
+    RouteAircraft:
+      type: object
+      required:
+        - registration_id
+        - registration
+        - type_code
+        - source
+        - unverified
+      properties:
+        registration_id:
+          type: string
+          format: uuid
+        registration:
+          type: string
+        type_code:
+          type: string
+        source:
+          $ref: "#/components/schemas/RouteAircraftSource"
+        unverified:
+          type: boolean
+
+    RouteWarning:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          $ref: "#/components/schemas/RouteWarningCode"
+        message:
+          type: string
+
+    RoutePreview:
+      type: object
+      required:
+        - name
+        - name_from_file
+        - points
+        - legs
+        - totals
+        - departure
+        - destination
+        - warnings
+      properties:
+        name:
+          type: string
+        name_from_file:
+          type: boolean
+          description: the name is the one of the `.gpx` file, not built from departure and destination
+        points:
+          type: array
+          description: departure, points along the route and destination
+          items:
+            $ref: "#/components/schemas/RoutePoint"
+        legs:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouteLeg"
+        totals:
+          $ref: "#/components/schemas/RouteTotals"
+        departure:
+          $ref: "#/components/schemas/RoutePoint"
+        destination:
+          $ref: "#/components/schemas/RoutePoint"
+        alternate:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RouteAlternate"
+        etd_utc:
+          type: string
+          format: date-time
+          nullable: true
+          description: the departure time of the arrival times
+        file_etd_utc:
+          type: string
+          format: date-time
+          nullable: true
+          description: departure time of the file
+        file_registration:
+          type: string
+          nullable: true
+          description: aircraft of the file
+        file_cruise_setting:
+          type: string
+          nullable: true
+          description: cruise setting of the file
+        aircraft:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RouteAircraft"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouteWarning"
 
     ValidationError:
       type: object

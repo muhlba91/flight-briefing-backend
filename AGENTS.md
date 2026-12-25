@@ -1,6 +1,6 @@
 # Flight Briefing Backend (Read Me First)
 
-The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. It implements PostgreSQL 19 storage with embedded SQL migrations and `sqlc`, generic OIDC PKCE authentication with server-side sessions, a reference aerodrome seed loader with a synthetic dev fixture, settings, station pins, revisioned pilot, minima and aircraft profiles, NOAA AWC METAR/TAF ingestion and parsing, deterministic weather, crosswind and solar daylight evaluation, and single-aerodrome quick-check flights with editable names and descriptions and immutable briefing snapshots written by background jobs, which clients can list, poll and cancel; route flight planning, winds aloft, fuel, W&B, airspace/terrain and NOTAM checks are planned.
+The backend of a briefing assistant for VFR (visual flight rules) flights. The repository is public. It implements PostgreSQL 19 storage with embedded SQL migrations and `sqlc`, generic OIDC PKCE authentication with server-side sessions, a reference aerodrome seed loader with a synthetic dev fixture, settings, station pins, revisioned pilot, minima and aircraft profiles, NOAA AWC METAR/TAF ingestion and parsing, deterministic weather, crosswind and solar daylight evaluation, single-aerodrome quick-check flights with editable names and descriptions and immutable briefing snapshots written by background jobs, which clients can list, poll and cancel, and a preview of SkyDemon routes; route briefings, winds aloft, fuel, W&B, airspace/terrain and NOTAM checks are planned.
 
 ## Layout
 
@@ -11,7 +11,7 @@ The backend of a briefing assistant for VFR (visual flight rules) flights. The r
 - `api/openapi.yaml`: the API contract; `make generate` writes `internal/api/api.gen.go`
 - `internal/db/`: PostgreSQL pool, embedded `goose` SQL migrations, reference seed loader, SQL queries and generated `sqlc` code
 - `deploy/dev/`: local PostgreSQL init SQL, Dex config and synthetic reference seed fixture (`seed-fixture.yaml`)
-- `cmd/`, `internal/`: the Go service (`rules`, `daylight`, `crosswind`, `weather`, `briefing`, `auth`, `profiles`, `api`, `transport`, `configuration`, `logging`)
+- `cmd/`, `internal/`: the Go service (`rules`, `daylight`, `crosswind`, `weather`, `skydemon`, `briefing`, `auth`, `profiles`, `api`, `transport`, `configuration`, `logging`)
 - `Containerfile`, `compose.yaml`: local Podman setup (PostgreSQL, Dex and smoke-test container profile)
 - `Makefile`, `mise.toml`: build and check targets, pinned tools
 - `.github/workflows/`: checks, security scans and release-please
