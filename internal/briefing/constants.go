@@ -202,6 +202,12 @@ const (
 	sourceMetar               = "metar"
 	sourceTaf                 = "taf"
 	sourceReference           = "reference"
+	sourceAircraft            = "aircraft"
+	computedAerodromes        = "aerodromes"
+	computedDeciding          = "deciding"
+	fieldRegistrationID       = "registration_id"
+	minRoutePoints            = 2
+	itemBetweenAerodromes     = "Weather between the aerodromes"
 	seedSourceName            = "seed"
 	seedStatusRunning         = "running"
 	reasonSeedOutsideValidity = "reference seed outside validity"

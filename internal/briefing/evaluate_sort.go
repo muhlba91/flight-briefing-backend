@@ -29,18 +29,22 @@ func SortFindings(findings []Finding) {
 // Notes (kind = "note" or nil rating) are excluded. Fails closed to purple incomplete when no checks exist.
 // findings: The evaluated findings across all aerodromes of the snapshot.
 func AggregateDirection(findings []Finding) Direction {
+	_, direction := worstCheck(findings)
+	return direction
+}
+
+// worstCheck returns the worst direction of the checks with its rank, which keeps exceeds_red apart.
+func worstCheck(findings []Finding) (int, Direction) {
 	bestRank := -1
 	var (
 		bestRating  string
 		bestSubType *string
-		hasCheck    bool
 	)
 
 	for _, f := range findings {
 		if f.Kind != KindCheck || f.Rating == nil {
 			continue
 		}
-		hasCheck = true
 		rank, rating, sub := directionRank(*f.Rating, f.SubType, f.ExceedsRed)
 		if rank > bestRank {
 			bestRank = rank
@@ -48,14 +52,14 @@ func AggregateDirection(findings []Finding) Direction {
 			bestSubType = sub
 		}
 	}
-	if !hasCheck {
+	if bestRank < 0 {
 		sub := SubTypeIncomplete
-		return Direction{
+		return dirRankIncomplete, Direction{
 			Rating:  RatingPurple,
 			SubType: &sub,
 		}
 	}
-	return Direction{
+	return bestRank, Direction{
 		Rating:  bestRating,
 		SubType: bestSubType,
 	}
@@ -177,7 +181,35 @@ func formatFindingLabel(f Finding) string {
 
 type findingKey struct {
 	subject   string
+	role      string
 	checkCode string
+}
+
+// keyOfFinding reads a finding older than the roles as the one of a quick check, the only flights there were.
+func keyOfFinding(f Finding) findingKey {
+	role := RoleQuickCheck
+	if f.SubjectRole != nil {
+		role = *f.SubjectRole
+	}
+	return findingKey{subject: f.Subject, role: role, checkCode: *f.CheckCode}
+}
+
+func findingChange(f Finding, from, to string) SnapshotChangeItem {
+	code := *f.CheckCode
+	label := fmt.Sprintf("%s %s", f.Subject, strings.ReplaceAll(code, "_", " "))
+	role := keyOfFinding(f).role
+	// the two ends of a round trip share their code
+	if role != RoleQuickCheck {
+		label += " (" + role + ")"
+	}
+	return SnapshotChangeItem{
+		Subject:     f.Subject,
+		SubjectRole: &role,
+		CheckCode:   &code,
+		Label:       label,
+		From:        from,
+		To:          to,
+	}
 }
 
 func diffFindingsSinceMark(marked, latest []Finding) []SnapshotChangeItem {
@@ -186,7 +218,7 @@ func diffFindingsSinceMark(marked, latest []Finding) []SnapshotChangeItem {
 		if f.Kind != KindCheck || f.CheckCode == nil {
 			continue
 		}
-		markedMap[findingKey{subject: f.Subject, checkCode: *f.CheckCode}] = f
+		markedMap[keyOfFinding(f)] = f
 	}
 
 	seen := make(map[findingKey]struct{}, len(latest))
@@ -195,31 +227,17 @@ func diffFindingsSinceMark(marked, latest []Finding) []SnapshotChangeItem {
 		if cur.Kind != KindCheck || cur.CheckCode == nil {
 			continue
 		}
-		k := findingKey{subject: cur.Subject, checkCode: *cur.CheckCode}
+		k := keyOfFinding(cur)
 		seen[k] = struct{}{}
 		prev, ok := markedMap[k]
 		if !ok {
-			code := *cur.CheckCode
-			changes = append(changes, SnapshotChangeItem{
-				Subject:   cur.Subject,
-				CheckCode: &code,
-				Label:     fmt.Sprintf("%s %s", cur.Subject, strings.ReplaceAll(code, "_", " ")),
-				From:      "not checked",
-				To:        formatFindingLabel(cur),
-			})
+			changes = append(changes, findingChange(cur, "not checked", formatFindingLabel(cur)))
 			continue
 		}
 		prevLbl := formatFindingLabel(prev)
 		curLbl := formatFindingLabel(cur)
 		if prevLbl != curLbl {
-			code := *cur.CheckCode
-			changes = append(changes, SnapshotChangeItem{
-				Subject:   cur.Subject,
-				CheckCode: &code,
-				Label:     fmt.Sprintf("%s %s", cur.Subject, strings.ReplaceAll(code, "_", " ")),
-				From:      prevLbl,
-				To:        curLbl,
-			})
+			changes = append(changes, findingChange(cur, prevLbl, curLbl))
 		}
 	}
 
@@ -227,18 +245,10 @@ func diffFindingsSinceMark(marked, latest []Finding) []SnapshotChangeItem {
 		if prev.Kind != KindCheck || prev.CheckCode == nil {
 			continue
 		}
-		k := findingKey{subject: prev.Subject, checkCode: *prev.CheckCode}
-		if _, ok := seen[k]; ok {
+		if _, ok := seen[keyOfFinding(prev)]; ok {
 			continue
 		}
-		code := *prev.CheckCode
-		changes = append(changes, SnapshotChangeItem{
-			Subject:   prev.Subject,
-			CheckCode: &code,
-			Label:     fmt.Sprintf("%s %s", prev.Subject, strings.ReplaceAll(code, "_", " ")),
-			From:      formatFindingLabel(prev),
-			To:        "not checked",
-		})
+		changes = append(changes, findingChange(prev, formatFindingLabel(prev), "not checked"))
 	}
 	return changes
 }

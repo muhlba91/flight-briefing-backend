@@ -27,9 +27,9 @@ type Direction struct {
 
 // InputsStatusMissingItem describes one missing, unavailable, stale, or failed weather/reference input.
 type InputsStatusMissingItem struct {
-	// Subject is the aerodrome or station ICAO affected by the gap.
+	// Subject is the aerodrome or station affected by the gap: its ICAO code, else its coordinates.
 	Subject string `json:"subject"`
-	// Source is the source kind (metar, taf, or reference).
+	// Source is the source kind (metar, taf, reference, or aircraft).
 	Source string `json:"source"`
 	// Status is missing, stale, not_yet_available, failed, or not_provided.
 	Status string `json:"status"`
@@ -59,6 +59,8 @@ type SnapshotInput struct {
 	Source string `json:"source"`
 	// Subject is the target aerodrome ICAO code.
 	Subject string `json:"subject"`
+	// SubjectRole is what the aerodrome is to the flight, or nil in snapshots older than the field.
+	SubjectRole *string `json:"subject_role"`
 	// StationICAO is the reporting weather station ICAO code.
 	StationICAO *string `json:"station_icao,omitempty"`
 	// StationCategory is own, reference, or distant_proxy.
@@ -123,6 +125,10 @@ type NotCheckedItem struct {
 	ID uuid.UUID `json:"id"`
 	// Item is the plain-language label of what was not checked.
 	Item string `json:"item"`
+	// Subject is the aerodrome of the item, its coordinates without a code, or nil for the whole flight.
+	Subject *string `json:"subject"`
+	// SubjectRole is what the aerodrome is to the flight, or nil with a nil Subject.
+	SubjectRole *string `json:"subject_role"`
 	// Reason is later_phase, missing, stale, unknown_group, not_yet_available, or not_provided.
 	Reason string `json:"reason"`
 	// ResolvesAt is the expected resolution timestamp in UTC when Reason is not_yet_available.
@@ -274,14 +280,49 @@ type AerodromeEvalInput struct {
 	CoreStart time.Time
 	// CoreEnd is the end of the core window [C_start, C_end].
 	CoreEnd time.Time
-	// OutOfSeed marks an alternate aerodrome that is outside the verified reference seed.
+	// Name is the name of the aerodrome, or empty.
+	Name string
+	// OutOfSeed marks an aerodrome without data in the reference seed. Its ICAO holds the coordinates when it has
+	// no code.
 	OutOfSeed bool
+	// NoArrivalTime marks an aerodrome which cannot be rated, as the aircraft gives no time of arrival.
+	NoArrivalTime bool
+	// SameAsDestination marks an alternate which is the destination and so is not rated again.
+	SameAsDestination bool
 	// MissingPinnedStations lists user-pinned station ICAOs not found in the active reference seed.
 	MissingPinnedStations []string
 	// StationsOverLimit lists the selected stations which were not fetched because of EvalInput.StationLimit.
 	StationsOverLimit []weather.Station
 	// Stations lists the resolved station set and fetched/parsed reports in priority order.
 	Stations []StationReportInput
+}
+
+// AerodromeRating is one aerodrome of a route briefing with its times and rating.
+type AerodromeRating struct {
+	// Role is departure, destination, or alternate.
+	Role string `json:"role"`
+	// Subject is the aerodrome ICAO code, or its coordinates without a code.
+	Subject string `json:"subject"`
+	// Name is the name of the aerodrome, or nil.
+	Name *string `json:"name"`
+	// ReferenceData reports whether the aerodrome is in the reference data.
+	ReferenceData bool `json:"reference_data"`
+	// TimeUTC is the ETD or the arrival time, or nil without an arrival time.
+	TimeUTC *time.Time `json:"time_utc"`
+	// WindowStart is the start of the rated window, or nil without an arrival time.
+	WindowStart *time.Time `json:"window_start"`
+	// WindowEnd is the end of the rated window, or nil without an arrival time.
+	WindowEnd *time.Time `json:"window_end"`
+	// Rating is the direction of the aerodrome.
+	Rating Direction `json:"rating"`
+}
+
+// DecidingAerodrome names the aerodrome which sets the overall rating.
+type DecidingAerodrome struct {
+	// Role is departure, destination, or alternate.
+	Role string `json:"role"`
+	// Subject is the aerodrome ICAO code, or its coordinates without a code.
+	Subject string `json:"subject"`
 }
 
 // EvalInput supplies all pure deterministic inputs to Evaluate.
@@ -298,8 +339,6 @@ type EvalInput struct {
 	ETDAfterMin int
 	// PastDepartureWindow marks an evaluation whose departure window has already ended.
 	PastDepartureWindow bool
-	// ETA is the optional destination arrival timestamp in UTC for route flights.
-	ETA *time.Time
 	// StationLimit is the number of stations a briefing uses at most, named in the items of StationsOverLimit.
 	StationLimit int
 	// TimeDisplay is utc or local.
@@ -322,6 +361,10 @@ type EvalResult struct {
 	Overall Direction
 	// AutoDirection is the aggregated direction of active automated checks.
 	AutoDirection Direction
+	// Aerodromes lists the aerodromes of a route in flight order, empty for a quick check.
+	Aerodromes []AerodromeRating
+	// Deciding names the aerodrome which sets the overall rating of a route, or nil.
+	Deciding *DecidingAerodrome
 	// InputsStatus summarizes input gaps and planned unchecked items.
 	InputsStatus InputsStatus
 	// OldestInputAt is the earliest fetched_at across successful weather inputs, or nil.
@@ -362,6 +405,10 @@ type SnapshotDetail struct {
 	Inputs []SnapshotInput
 	// Findings lists the snapshot's sorted checks and notes.
 	Findings []Finding
+	// Aerodromes lists the aerodromes of a route, empty for a quick check.
+	Aerodromes []AerodromeRating
+	// Deciding names the aerodrome which sets the overall rating of a route, or nil.
+	Deciding *DecidingAerodrome
 	// NotChecked lists the snapshot's unchecked items.
 	NotChecked []NotCheckedItem
 	// References lists the snapshot's pinned references.
@@ -372,6 +419,8 @@ type SnapshotDetail struct {
 type SnapshotChangeItem struct {
 	// Subject is the aerodrome ICAO or flight scope affected by the change.
 	Subject string
+	// SubjectRole is what the aerodrome is to the flight, or nil for the flight.
+	SubjectRole *string
 	// CheckCode is the check identifier when a check rating changed, or nil for flight params.
 	CheckCode *string
 	// Label is a human-readable description of what changed.
@@ -380,6 +429,18 @@ type SnapshotChangeItem struct {
 	From string
 	// To is the current state or value.
 	To string
+}
+
+// RouteEnd is the departure or destination of a route flight.
+type RouteEnd struct {
+	// ICAO is the code of the aerodrome, or nil.
+	ICAO *string
+	// Name is the name, or nil.
+	Name *string
+	// Lat is the latitude.
+	Lat float64
+	// Lon is the longitude.
+	Lon float64
 }
 
 // FlightSummary holds summary fields for listing flights.
@@ -392,6 +453,10 @@ type FlightSummary struct {
 	RouteID *uuid.UUID
 	// TargetAerodrome is the target aerodrome ICAO for quick checks.
 	TargetAerodrome *string
+	// Departure is where a route flight starts, or nil for quick checks.
+	Departure *RouteEnd
+	// Destination is where a route flight ends, or nil for quick checks.
+	Destination *RouteEnd
 	// ETDUTC is the planned departure timestamp in UTC.
 	ETDUTC time.Time
 	// ETDBeforeMin is the per-flight window minutes before ETD, if overridden.
@@ -444,6 +509,8 @@ type FlightSummary struct {
 
 // FlightDetail holds a flight together with its latest snapshot and change-since-mark diff.
 type FlightDetail struct {
+	// Route is the stored route with still air times of the current aircraft data, or nil for quick checks.
+	Route *RoutePreview
 	// Flight holds the flight metadata fields.
 	Flight FlightSummary
 	// LatestSnapshot holds the latest briefing snapshot, or nil if none exists.
@@ -497,6 +564,8 @@ type CreateQuickCheckParams struct {
 	ETDAfterMin *int
 	// RegistrationID optionally selects an active aircraft registration.
 	RegistrationID *uuid.UUID
+	// AlternateICAO must be nil or empty, as only a route has an alternate.
+	AlternateICAO *string
 	// Title optionally overrides the default quick-check title.
 	Title *string
 	// Description is an optional free text of the pilot.

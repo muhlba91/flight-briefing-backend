@@ -31,17 +31,17 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 	depAerodrome := findDepartureDaylightAerodrome(in.Aerodromes)
 
 	for _, ad := range in.Aerodromes {
-		if ad.OutOfSeed {
-			runtimeNotChecked = append(runtimeNotChecked, NotCheckedItem{
-				ID:     mustUUIDv7(),
-				Item:   fmt.Sprintf("Alternate aerodrome (%s): outside verified reference data", ad.Aerodrome.ICAO),
-				Reason: ReasonMissing,
-			})
-			missingItems = append(missingItems, InputsStatusMissingItem{
-				Subject: ad.Aerodrome.ICAO,
-				Source:  sourceReference,
-				Status:  InputStatusMissing,
-			})
+		if ad.SameAsDestination {
+			runtimeNotChecked = append(runtimeNotChecked, aerodromeItem(ad, fmt.Sprintf(
+				"Alternate aerodrome (%s): the destination, so no other aerodrome is planned for a diversion",
+				ad.Aerodrome.ICAO,
+			), ReasonNotProvided))
+			continue
+		}
+		if ad.OutOfSeed || ad.NoArrivalTime {
+			item, missing := unratedAerodromeGap(ad)
+			runtimeNotChecked = append(runtimeNotChecked, item)
+			missingItems = append(missingItems, missing)
 			continue
 		}
 
@@ -61,29 +61,130 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 		runtimeNotChecked = append(runtimeNotChecked, adNC...)
 		missingItems = append(missingItems, adMissing...)
 	}
+	if in.FlightKind == FlightKindRoute {
+		runtimeNotChecked = append(runtimeNotChecked, NotCheckedItem{
+			ID:     mustUUIDv7(),
+			Item:   itemBetweenAerodromes,
+			Reason: ReasonLaterPhase,
+		})
+	}
 
 	if pastWindow {
 		capPastDepartureWindowFindings(allFindings)
 	}
 
 	SortFindings(allFindings)
-	autoDir := AggregateDirection(allFindings)
-	if pastWindow && autoDir.Rating == RatingGreen {
-		sub := SubTypeIncomplete
-		autoDir = Direction{Rating: RatingPurple, SubType: &sub}
-	}
+	overall, aerodromes, deciding := rateFlight(in.Aerodromes, allFindings, pastWindow)
 
-	return EvalResult{
-		Overall:       autoDir,
-		AutoDirection: autoDir,
-		InputsStatus:  buildInputsStatus(allFindings, missingItems, len(in.Rules.LaterFeatures)),
+	notChecked := buildNotCheckedList(runtimeNotChecked, in.Rules)
+	result := EvalResult{
+		Overall:       overall,
+		AutoDirection: overall,
+		InputsStatus:  buildInputsStatus(allFindings, missingItems, notChecked),
 		OldestInputAt: computeOldestInputAt(allInputs),
 		Computed:      buildComputedMetadata(in),
 		Inputs:        allInputs,
 		Findings:      allFindings,
-		NotChecked:    buildNotCheckedList(runtimeNotChecked, in.Rules),
+		NotChecked:    notChecked,
 		References:    buildSnapshotReferences(in),
-	}, nil
+	}
+	if in.FlightKind == FlightKindRoute {
+		result.Aerodromes, result.Deciding = aerodromes, deciding
+		// stored with the snapshot, which keeps the times it used
+		result.Computed[computedAerodromes], result.Computed[computedDeciding] = aerodromes, deciding
+	}
+	return result, nil
+}
+
+// rateFlight is the one place which decides the overall rating from the aerodromes. The first one in flight order
+// with the worst rating decides.
+func rateFlight(
+	aerodromes []AerodromeEvalInput,
+	findings []Finding,
+	pastWindow bool,
+) (Direction, []AerodromeRating, *DecidingAerodrome) {
+	overall, worst := AggregateDirection(nil), -1
+	ratings := make([]AerodromeRating, 0, len(aerodromes))
+	var deciding *DecidingAerodrome
+	for _, ad := range aerodromes {
+		if ad.SameAsDestination {
+			continue
+		}
+		rank, direction := rateAerodrome(ad, findings)
+		if pastWindow && direction.Rating == RatingGreen {
+			sub := SubTypeIncomplete
+			rank, direction = dirRankIncomplete, Direction{Rating: RatingPurple, SubType: &sub}
+		}
+		ratings = append(ratings, aerodromeRating(ad, direction))
+		if rank > worst {
+			worst, overall = rank, direction
+			deciding = &DecidingAerodrome{Role: ad.Role, Subject: ad.Aerodrome.ICAO}
+		}
+	}
+	return overall, ratings, deciding
+}
+
+// rateAerodrome returns the direction of an aerodrome and its rank in the order of AggregateDirection.
+func rateAerodrome(ad AerodromeEvalInput, findings []Finding) (int, Direction) {
+	if ad.OutOfSeed || ad.NoArrivalTime {
+		// without data of the alternate the flight can still go ahead, without that of departure or destination
+		// nothing is known
+		if ad.Role == RoleAlternate {
+			sub := SubTypeIncomplete
+			return dirRankIncomplete, Direction{Rating: RatingPurple, SubType: &sub}
+		}
+		return dirRankUnknown, Direction{Rating: RatingUnknown}
+	}
+	return worstCheck(slices.DeleteFunc(slices.Clone(findings), func(f Finding) bool {
+		return f.SubjectRole == nil || *f.SubjectRole != ad.Role
+	}))
+}
+
+func aerodromeRating(ad AerodromeEvalInput, direction Direction) AerodromeRating {
+	rating := AerodromeRating{
+		Role:          ad.Role,
+		Subject:       ad.Aerodrome.ICAO,
+		ReferenceData: !ad.OutOfSeed,
+		Rating:        direction,
+	}
+	if ad.Name != "" {
+		rating.Name = &ad.Name
+	}
+	if !ad.TargetTime.IsZero() {
+		target, start, end := ad.TargetTime.UTC(), ad.WindowStart.UTC(), ad.WindowEnd.UTC()
+		rating.TimeUTC, rating.WindowStart, rating.WindowEnd = &target, &start, &end
+	}
+	return rating
+}
+
+func aerodromeItem(ad AerodromeEvalInput, item, reason string) NotCheckedItem {
+	return NotCheckedItem{
+		ID:          mustUUIDv7(),
+		Item:        item,
+		Subject:     &ad.Aerodrome.ICAO,
+		SubjectRole: &ad.Role,
+		Reason:      reason,
+	}
+}
+
+func unratedAerodromeGap(ad AerodromeEvalInput) (NotCheckedItem, InputsStatusMissingItem) {
+	label := strings.ToUpper(ad.Role[:1]) + ad.Role[1:]
+	if ad.OutOfSeed {
+		return aerodromeItem(ad, fmt.Sprintf(
+			"%s aerodrome (%s): outside verified reference data", label, ad.Aerodrome.ICAO,
+		), ReasonMissing), InputsStatusMissingItem{
+			Subject: ad.Aerodrome.ICAO,
+			Source:  sourceReference,
+			Status:  InputStatusMissing,
+		}
+	}
+	return aerodromeItem(ad, fmt.Sprintf(
+		"%s aerodrome (%s): no arrival time, the aircraft has no usable cruise speed", label, ad.Aerodrome.ICAO,
+	), ReasonNotProvided), InputsStatusMissingItem{
+		Subject: ad.Aerodrome.ICAO,
+		Source:  sourceAircraft,
+		Status:  InputStatusNotProvided,
+	}
 }
 
 func initGlobalEvalGaps(
@@ -159,6 +260,12 @@ func evaluateAerodrome(
 	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
 	for i := range findings {
 		findings[i].SubjectRole = &ad.Role
+	}
+	for i := range wctx.inputs {
+		wctx.inputs[i].SubjectRole = &ad.Role
+	}
+	for i := range notChecked {
+		notChecked[i].Subject, notChecked[i].SubjectRole = &ad.Aerodrome.ICAO, &ad.Role
 	}
 	return wctx.inputs, findings, notChecked, wctx.missingItems, nil
 }
@@ -353,17 +460,14 @@ func buildDaylightEvalInput(
 		TimeDisplay:          in.TimeDisplay,
 	}
 	switch {
-	case in.FlightKind == FlightKindQuickCheck || ad.Role == RoleQuickCheck:
+	case in.FlightKind == FlightKindQuickCheck || ad.Role == RoleQuickCheck || ad.Role == RoleDeparture:
 		dlIn.FlightKind = daylight.FlightKindQuickCheck
+		if ad.Role == RoleDeparture {
+			dlIn.FlightKind = daylight.FlightKindDeparture
+		}
 		dlIn.Dep = curAD
 		dlIn.ETDBeforeMin = in.ETDBeforeMin
 		dlIn.ETDAfterMin = in.ETDAfterMin
-	case ad.Role == RoleDeparture:
-		target := ad.TargetTime.UTC()
-		dlIn.FlightKind = daylight.FlightKindRoute
-		dlIn.Dep = curAD
-		dlIn.Arr = &curAD
-		dlIn.ETA = &target
 	default:
 		dep := curAD
 		if depAerodrome != nil {
@@ -401,7 +505,7 @@ func buildNotCheckedList(runtimeItems []NotCheckedItem, r *rules.Rules) []NotChe
 	out := make([]NotCheckedItem, 0, len(r.LaterFeatures))
 
 	for _, item := range runtimeItems {
-		key := item.Reason + "|" + item.Item
+		key := item.Reason + "|" + item.Item + "|" + deref(item.Subject) + "|" + deref(item.SubjectRole)
 		if _, dup := seen[key]; dup {
 			continue
 		}
@@ -421,8 +525,15 @@ func buildNotCheckedList(runtimeItems []NotCheckedItem, r *rules.Rules) []NotChe
 func buildInputsStatus(
 	findings []Finding,
 	missingItems []InputsStatusMissingItem,
-	laterPhaseCount int,
+	notChecked []NotCheckedItem,
 ) InputsStatus {
+	laterPhaseCount := 0
+	for _, item := range notChecked {
+		if item.Reason == ReasonLaterPhase {
+			laterPhaseCount++
+		}
+	}
+
 	degraded := 0
 	for _, f := range findings {
 		if f.Kind != KindCheck || f.Rating == nil {
@@ -650,6 +761,13 @@ func dedupUUIDs(ids []uuid.UUID) []uuid.UUID {
 		out = append(out, id)
 	}
 	return out
+}
+
+func deref(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return *text
 }
 
 func mustUUIDv7() uuid.UUID {
