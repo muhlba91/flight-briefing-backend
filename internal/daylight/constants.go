@@ -5,6 +5,8 @@ const (
 	FlightKindRoute = "route"
 	// FlightKindQuickCheck evaluates an ETD window around a single target aerodrome.
 	FlightKindQuickCheck = "quick_check"
+	// FlightKindDeparture checks the window of a departure like a quick check, and words its end as such.
+	FlightKindDeparture = "departure"
 
 	// TimeDisplayUTC formats display times in UTC only.
 	TimeDisplayUTC = "utc"

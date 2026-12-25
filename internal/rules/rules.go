@@ -18,6 +18,10 @@ type Defaults struct {
 	ETDBeforeMin int `yaml:"etd_before_min"`
 	// ETDAfterMin is the default minutes after ETD for departure and quick-check windows.
 	ETDAfterMin int `yaml:"etd_after_min"`
+	// ETAWindowMin is the minutes either side of an arrival time checked at destination and alternate.
+	ETAWindowMin int `yaml:"eta_window_min"`
+	// CoreETAWindowMin is the minutes either side of an arrival time which form the core window.
+	CoreETAWindowMin int `yaml:"core_eta_window_min"`
 	// ReferenceMaxDistanceNM is the maximum great-circle distance in nautical miles for reference stations.
 	ReferenceMaxDistanceNM float64 `yaml:"reference_max_distance_nm"`
 	// ReferenceMaxElevDiffFt is the maximum absolute elevation difference in feet for reference stations.
@@ -370,6 +374,9 @@ func isValidJurisdiction(code string) bool {
 func validateDefaults(d Defaults) error {
 	if d.ETDBeforeMin <= 0 || d.ETDBeforeMin > maxWindowMin || d.ETDAfterMin <= 0 || d.ETDAfterMin > maxWindowMin {
 		return fmt.Errorf("%w: invalid ETD window defaults", ErrInvalidRules)
+	}
+	if d.CoreETAWindowMin <= 0 || d.CoreETAWindowMin > d.ETAWindowMin || d.ETAWindowMin > maxWindowMin {
+		return fmt.Errorf("%w: invalid ETA window defaults", ErrInvalidRules)
 	}
 	if !isFiniteInRange(d.ReferenceMaxDistanceNM, 0, maxRefDistanceNM) ||
 		d.ReferenceMaxElevDiffFt <= 0 || d.ReferenceMaxElevDiffFt > maxRefElevDiffFt {

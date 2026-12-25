@@ -18,7 +18,7 @@ type Aerodrome struct {
 
 // EvalInput supplies all deterministic inputs for evaluating daylight margins.
 type EvalInput struct {
-	// FlightKind is either FlightKindRoute or FlightKindQuickCheck.
+	// FlightKind is FlightKindRoute, FlightKindQuickCheck or FlightKindDeparture.
 	FlightKind string
 	// Dep is the departure aerodrome (or target aerodrome for quick checks).
 	Dep Aerodrome
@@ -28,9 +28,9 @@ type EvalInput struct {
 	ETD time.Time
 	// ETA is the planned destination arrival timestamp in UTC for route flights.
 	ETA *time.Time
-	// ETDBeforeMin is the minutes before ETD checked in quick-check mode.
+	// ETDBeforeMin is the minutes before ETD checked in quick-check and departure mode.
 	ETDBeforeMin int
-	// ETDAfterMin is the minutes after ETD checked in quick-check mode.
+	// ETDAfterMin is the minutes after ETD checked in quick-check and departure mode.
 	ETDAfterMin int
 	// SunsetGreenMarginMin is the green sunset margin in minutes sourced from rules (must be > 0).
 	SunsetGreenMarginMin int
@@ -83,7 +83,6 @@ func Evaluate(in EvalInput) EvalResult {
 	if in.SunsetGreenMarginMin <= 0 {
 		return unknownResult("missing or non-positive sunset green margin", staleAt)
 	}
-	marginMin := in.SunsetGreenMarginMin
 
 	if in.ETD.IsZero() {
 		return unknownResult("missing ETD", staleAt)
@@ -94,13 +93,13 @@ func Evaluate(in EvalInput) EvalResult {
 		return unknownResult(errReason, staleAt)
 	}
 
-	return evaluatePair(in.Dep, arrAD, depTime, arrTime, marginMin, staleAt, in.TimeDisplay, in.LocalLocation)
+	return evaluatePair(in, arrAD, depTime, arrTime, staleAt)
 }
 
 func resolveCheckedTimes(in EvalInput) (time.Time, time.Time, Aerodrome, string) {
 	etd := in.ETD.UTC()
 	switch in.FlightKind {
-	case FlightKindQuickCheck:
+	case FlightKindQuickCheck, FlightKindDeparture:
 		if in.ETDBeforeMin < 0 || in.ETDAfterMin < 0 {
 			return time.Time{}, time.Time{}, Aerodrome{}, "negative quick-check window offset"
 		}
@@ -118,19 +117,16 @@ func resolveCheckedTimes(in EvalInput) (time.Time, time.Time, Aerodrome, string)
 }
 
 func evaluatePair(
-	depAD Aerodrome,
+	in EvalInput,
 	arrAD Aerodrome,
 	depTime time.Time,
 	arrTime time.Time,
-	sunsetMarginMin int,
 	staleAt *time.Time,
-	timeDisplay string,
-	loc *time.Location,
 ) EvalResult {
 	if arrTime.Before(depTime) {
 		return unknownResult("arrival time precedes departure time", staleAt)
 	}
-	depSun, err := ComputeSunTimes(depAD.Lat, depAD.Lon, depTime)
+	depSun, err := ComputeSunTimes(in.Dep.Lat, in.Dep.Lon, depTime)
 	if err != nil {
 		return unknownResult(err.Error(), staleAt)
 	}
@@ -157,51 +153,50 @@ func evaluatePair(
 		StaleAt:                  staleAt,
 	}
 
-	classifyDaylightWindow(&res, depAD.ICAO, arrAD.ICAO, sunsetMarginMin, timeDisplay, loc)
+	classifyDaylightWindow(&res, in, arrAD.ICAO)
 	return res
 }
 
-func classifyDaylightWindow(
-	res *EvalResult,
-	depICAO string,
-	arrICAO string,
-	sunsetMarginMin int,
-	timeDisplay string,
-	loc *time.Location,
-) {
+func classifyDaylightWindow(res *EvalResult, in EvalInput, arrICAO string) {
 	depTime := res.DepTime
 	arrTime := res.ArrTime
 	depSun := res.DepSun
 	arrSun := res.ArrSun
 
-	bcmtDisp := FormatDisplay(CeilMinute(depSun.BCMT), timeDisplay, loc)
-	depEcetDisp := FormatDisplay(FloorMinute(depSun.ECET), timeDisplay, loc)
-	arrBcmtDisp := FormatDisplay(CeilMinute(arrSun.BCMT), timeDisplay, loc)
-	sunsetDisp := FormatDisplay(FloorMinute(arrSun.Sunset), timeDisplay, loc)
-	ecetDisp := FormatDisplay(FloorMinute(arrSun.ECET), timeDisplay, loc)
+	end := fmt.Sprintf("Landing %s is", FormatUTC(arrTime))
+	if in.FlightKind == FlightKindDeparture {
+		// nothing lands at the end of a departure window
+		end = fmt.Sprintf("Departure window ends %s,", FormatUTC(arrTime))
+	}
+
+	bcmtDisp := FormatDisplay(CeilMinute(depSun.BCMT), in.TimeDisplay, in.LocalLocation)
+	depEcetDisp := FormatDisplay(FloorMinute(depSun.ECET), in.TimeDisplay, in.LocalLocation)
+	arrBcmtDisp := FormatDisplay(CeilMinute(arrSun.BCMT), in.TimeDisplay, in.LocalLocation)
+	sunsetDisp := FormatDisplay(FloorMinute(arrSun.Sunset), in.TimeDisplay, in.LocalLocation)
+	ecetDisp := FormatDisplay(FloorMinute(arrSun.ECET), in.TimeDisplay, in.LocalLocation)
 
 	if depTime.Before(depSun.BCMT) {
 		res.Rating = RatingRed
 		res.Basis = BasisLegal
-		res.Reason = fmt.Sprintf("Departure %s is before BCMT (%s) at %s", FormatUTC(depTime), bcmtDisp, depICAO)
+		res.Reason = fmt.Sprintf("Departure %s is before BCMT (%s) at %s", FormatUTC(depTime), bcmtDisp, in.Dep.ICAO)
 		return
 	}
 	if depTime.After(depSun.ECET) {
 		res.Rating = RatingRed
 		res.Basis = BasisLegal
-		res.Reason = fmt.Sprintf("Departure %s is after ECET (%s) at %s", FormatUTC(depTime), depEcetDisp, depICAO)
+		res.Reason = fmt.Sprintf("Departure %s is after ECET (%s) at %s", FormatUTC(depTime), depEcetDisp, in.Dep.ICAO)
 		return
 	}
 	if arrTime.Before(arrSun.BCMT) {
 		res.Rating = RatingRed
 		res.Basis = BasisLegal
-		res.Reason = fmt.Sprintf("Landing %s is before BCMT (%s) at %s", FormatUTC(arrTime), arrBcmtDisp, arrICAO)
+		res.Reason = fmt.Sprintf("%s before BCMT (%s) at %s", end, arrBcmtDisp, arrICAO)
 		return
 	}
 	if arrTime.After(arrSun.ECET) || spansOvernight(depTime, arrTime, depSun.ECET) {
 		res.Rating = RatingRed
 		res.Basis = BasisLegal
-		res.Reason = fmt.Sprintf("Landing %s is after ECET (%s) at %s", FormatUTC(arrTime), ecetDisp, arrICAO)
+		res.Reason = fmt.Sprintf("%s after ECET (%s) at %s", end, ecetDisp, arrICAO)
 		return
 	}
 	if arrTime.After(arrSun.Sunset) {
@@ -210,8 +205,8 @@ func classifyDaylightWindow(
 		res.Basis = BasisPersonal
 		res.InCivilTwilight = true
 		res.Reason = fmt.Sprintf(
-			"Landing %s is %d min after sunset (%s), %d min before ECET (%s); civil twilight",
-			FormatUTC(arrTime),
+			"%s %d min after sunset (%s), %d min before ECET (%s); civil twilight",
+			end,
 			afterSunsetMin,
 			sunsetDisp,
 			res.MarginBeforeECETMin,
@@ -219,12 +214,12 @@ func classifyDaylightWindow(
 		)
 		return
 	}
-	if res.MarginBeforeSunsetMinRaw < float64(sunsetMarginMin) {
+	if res.MarginBeforeSunsetMinRaw < float64(in.SunsetGreenMarginMin) {
 		res.Rating = RatingAmber
 		res.Basis = BasisPersonal
 		res.Reason = fmt.Sprintf(
-			"Landing %s is %d min before sunset (%s)",
-			FormatUTC(arrTime),
+			"%s %d min before sunset (%s)",
+			end,
 			res.MarginBeforeSunsetMin,
 			sunsetDisp,
 		)
@@ -233,7 +228,7 @@ func classifyDaylightWindow(
 
 	res.Rating = RatingGreen
 	res.Basis = BasisPersonal
-	res.Reason = fmt.Sprintf("Landing %s is %s (%s)", FormatUTC(arrTime), res.MarginDisplay, sunsetDisp)
+	res.Reason = fmt.Sprintf("%s %s (%s)", end, res.MarginDisplay, sunsetDisp)
 }
 
 func spansOvernight(depTime, arrTime, depECET time.Time) bool {

@@ -1582,6 +1582,8 @@ jurisdiction: AT
 defaults:
   etd_before_min: 15
   etd_after_min: 60
+  eta_window_min: 60
+  core_eta_window_min: 30
   reference_max_distance_nm: 25.0
   reference_max_elev_diff_ft: 1500
   aircraft_crosswind_red_margin_kt: 3.0
