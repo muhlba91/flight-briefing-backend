@@ -43,9 +43,17 @@ WHERE id = (
 -- the claim of a job (claimed_by, lease_until) is not selected, so that it cannot reach a client
 SELECT
     j.id, j.trigger, j.state, j.attempt, j.error_code, j.progress, j.enqueued_at, j.started_at, j.finished_at,
-    j.expires_at, j.retain_until, f.id AS flight_id, f.title, f.target_aerodrome, f.etd_utc
+    j.expires_at, j.retain_until, f.id AS flight_id, f.title, f.target_aerodrome, f.etd_utc,
+    departure.icao AS departure_icao, departure.name AS departure_name,
+    departure.lat AS departure_lat, departure.lon AS departure_lon,
+    destination.icao AS destination_icao, destination.name AS destination_name,
+    destination.lat AS destination_lat, destination.lon AS destination_lon
 FROM app.briefing_job j
 JOIN app.flight f ON f.id = j.flight_id AND f.user_id = j.user_id
+LEFT JOIN app.route_waypoint departure ON departure.route_id = f.route_id AND departure.seq = 0
+LEFT JOIN app.route_waypoint destination
+    ON destination.route_id = f.route_id
+   AND destination.seq = (SELECT MAX(w.seq) FROM app.route_waypoint w WHERE w.route_id = f.route_id)
 WHERE j.user_id = sqlc.arg('user_id')
 ORDER BY j.enqueued_at DESC, j.id DESC
 LIMIT sqlc.arg('max_rows');
@@ -80,16 +88,12 @@ WHERE flight_id = sqlc.arg('flight_id')
   AND expires_at <= statement_timestamp();
 
 -- name: ClaimNextBriefingJob :one
--- this build cannot evaluate routes or alternates, and an instance of it can still run during an upgrade
 WITH next AS MATERIALIZED (
     SELECT c.id
     FROM app.briefing_job c
-    JOIN app.flight f ON f.id = c.flight_id
     WHERE c.state = 'queued'
       AND c.expires_at > statement_timestamp()
       AND c.attempt < sqlc.arg('max_attempts')::integer
-      AND f.route_id IS NULL
-      AND f.alternate_icao IS NULL
     ORDER BY c.enqueued_at, c.id
     LIMIT 1
     FOR UPDATE OF c SKIP LOCKED

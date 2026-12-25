@@ -1,7 +1,7 @@
 # Documentation
 
 - `architecture.md`: how the service is built, its data model and its security controls
-- `rules.md`: rating levels, embedded limits, METAR/TAF evaluation, crosswind, daylight and staleness rules, and the route preview
+- `rules.md`: rating levels, embedded limits, METAR/TAF evaluation, crosswind, daylight and staleness rules, the route briefing and the route preview
 - `data-sources.md`: NOAA Aviation Weather Data API client behavior and external reference seed management
 - `maintenance.md`: field-by-field upkeep guide for embedded limits, external reference seeds, the dev fixture and the METAR/TAF golden comparison tooling (`scripts/generate_mivek_golden.py` and `scripts/requirements-mivek.txt`)
 - `operations.md`: production PostgreSQL roles, environment checklist, timeout budgets, briefing job metrics and alerts, gateway contract and deployment order
@@ -16,8 +16,9 @@
   - `adr/0007-on-demand-weather-fetching-with-in-memory-cache.md`: on-demand weather fetching with in-memory cache
   - `adr/0008-own-strict-metar-taf-parser.md`: own strict METAR and TAF parser
   - `adr/0009-asynchronous-briefing-execution.md`: asynchronous PostgreSQL-backed briefing execution and SSE seams
-  - `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`: briefing job cancellation, expiry and activity API and the station cap; route flights, edits which change a briefing and offline cache settings it decides are planned
+  - `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`: briefing job cancellation, expiry, activity API, station cap and route flights; edits which change a briefing and offline cache settings it decides are planned
   - `adr/0011-refresh-only-deduplication-and-server-side-refresh-failure.md`: changes to 9 and 10 for deduplication, cooldown, refresh failures and the order of answers
   - `adr/0012-green-ends-two-hours-before-departure.md`: `green` of an early briefing ends 2 h before departure
   - `adr/0013-weather-cache-by-report-schedule.md`: weather cache times by report schedule and no refresh bypass, replacing parts of 7 and 9
   - `adr/0014-flight-answers-report-changed-profiles.md`: flight list and detail report minima and aircraft data changed since the latest briefing
+  - `adr/0015-the-worst-aerodrome-sets-the-rating.md`: the worst of departure, destination and alternate sets the rating, also without data

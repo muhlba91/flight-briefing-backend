@@ -108,7 +108,7 @@ func (h Handler) ListFlights(
 	return ListFlights200JSONResponse{Items: items, HasMore: more}, nil
 }
 
-// CreateFlight creates a single-aerodrome quick-check flight and queues its first briefing job.
+// CreateFlight creates a quick-check or route flight and queues its first briefing job.
 // ctx: The request context.
 // request: The flight creation payload.
 func (h Handler) CreateFlight(
@@ -131,19 +131,48 @@ func (h Handler) CreateFlight(
 		}, nil
 	}
 
-	detail, err := h.jobs.CreateQuickCheck(ctx, sess.UserID, briefing.CreateQuickCheckParams{
-		TargetAerodrome: request.Body.TargetAerodrome,
-		ETDUTC:          request.Body.EtdUtc,
-		ETDBeforeMin:    request.Body.EtdBeforeMin,
-		ETDAfterMin:     request.Body.EtdAfterMin,
-		RegistrationID:  openAPIUUIDPtrToStd(request.Body.RegistrationId),
-		Title:           request.Body.Title,
-		Description:     request.Body.Description,
-	})
+	detail, err := h.createFlight(ctx, sess.UserID, *request.Body)
 	if err != nil {
 		return h.mapCreateFlightError(ctx, err), nil
 	}
 	return CreateFlight202JSONResponse{Flight: mapAPIFlightDetail(detail)}, nil
+}
+
+func (h Handler) createFlight(
+	ctx context.Context,
+	userID uuid.UUID,
+	body CreateFlightRequest,
+) (briefing.FlightDetail, error) {
+	if body.FlightplanXml == nil && body.GpxXml == nil {
+		return h.jobs.CreateQuickCheck(ctx, userID, briefing.CreateQuickCheckParams{
+			TargetAerodrome: body.TargetAerodrome,
+			ETDUTC:          body.EtdUtc,
+			ETDBeforeMin:    body.EtdBeforeMin,
+			ETDAfterMin:     body.EtdAfterMin,
+			RegistrationID:  openAPIUUIDPtrToStd(body.RegistrationId),
+			AlternateICAO:   body.AlternateIcao.Value,
+			Title:           body.Title,
+			Description:     body.Description,
+		})
+	}
+	var flightPlan string
+	if body.FlightplanXml != nil {
+		flightPlan = *body.FlightplanXml
+	}
+	return h.jobs.CreateRouteFlight(ctx, userID, briefing.CreateRouteFlightParams{
+		Route: briefing.RoutePreviewParams{
+			FlightPlanXML:  flightPlan,
+			GPXXML:         body.GpxXml,
+			RegistrationID: openAPIUUIDPtrToStd(body.RegistrationId),
+			AlternateICAO:  body.AlternateIcao.Value,
+		},
+		TargetAerodrome: body.TargetAerodrome,
+		ETDUTC:          body.EtdUtc,
+		ETDBeforeMin:    body.EtdBeforeMin,
+		ETDAfterMin:     body.EtdAfterMin,
+		Title:           body.Title,
+		Description:     body.Description,
+	})
 }
 
 // GetFlight returns a single flight with its latest briefing snapshot and change-since-mark diff.
@@ -415,6 +444,8 @@ func (h Handler) ListBriefingJobs(
 				Id:              j.Flight.ID,
 				Title:           j.Flight.Title,
 				TargetAerodrome: j.Flight.TargetAerodrome,
+				Departure:       mapAPIRouteEnd(j.Flight.Departure),
+				Destination:     mapAPIRouteEnd(j.Flight.Destination),
 				EtdUtc:          j.Flight.ETDUTC.UTC(),
 			},
 			Job:         *mapAPIBriefingJob(&j.Job),
@@ -661,6 +692,8 @@ func mapAPIFlightSummary(s briefing.FlightSummary) FlightSummary {
 		Title:                   s.Title,
 		RouteId:                 uuidPtrToOpenAPI(s.RouteID),
 		TargetAerodrome:         s.TargetAerodrome,
+		Departure:               mapAPIRouteEnd(s.Departure),
+		Destination:             mapAPIRouteEnd(s.Destination),
 		EtdUtc:                  s.ETDUTC,
 		EtdBeforeMin:            s.ETDBeforeMin,
 		EtdAfterMin:             s.ETDAfterMin,
@@ -697,11 +730,12 @@ func mapAPIFlightDetail(d briefing.FlightDetail) FlightDetail {
 	changes := make([]SnapshotChangeItem, 0, len(d.ChangeSinceMark))
 	for _, ch := range d.ChangeSinceMark {
 		changes = append(changes, SnapshotChangeItem{
-			Subject:   ch.Subject,
-			CheckCode: ch.CheckCode,
-			Label:     ch.Label,
-			From:      ch.From,
-			To:        ch.To,
+			Subject:     ch.Subject,
+			SubjectRole: mapAPISubjectRole(ch.SubjectRole),
+			CheckCode:   ch.CheckCode,
+			Label:       ch.Label,
+			From:        ch.From,
+			To:          ch.To,
 		})
 	}
 	f := d.Flight
@@ -711,6 +745,9 @@ func mapAPIFlightDetail(d briefing.FlightDetail) FlightDetail {
 		Description:       d.Description,
 		RouteId:           uuidPtrToOpenAPI(f.RouteID),
 		TargetAerodrome:   f.TargetAerodrome,
+		Departure:         mapAPIRouteEnd(f.Departure),
+		Destination:       mapAPIRouteEnd(f.Destination),
+		Route:             mapAPIFlightRoute(d.Route),
 		EtdUtc:            f.ETDUTC,
 		EtdBeforeMin:      f.ETDBeforeMin,
 		EtdAfterMin:       f.ETDAfterMin,
@@ -756,9 +793,11 @@ func mapAPISnapshotDetail(s briefing.SnapshotDetail) BriefingSnapshotDetail {
 	notChecked := make([]NotCheckedItem, 0, len(s.NotChecked))
 	for _, nc := range s.NotChecked {
 		notChecked = append(notChecked, NotCheckedItem{
-			Item:       nc.Item,
-			Reason:     NotCheckedReason(nc.Reason),
-			ResolvesAt: nc.ResolvesAt,
+			Item:        nc.Item,
+			Subject:     nc.Subject,
+			SubjectRole: mapAPISubjectRole(nc.SubjectRole),
+			Reason:      NotCheckedReason(nc.Reason),
+			ResolvesAt:  nc.ResolvesAt,
 		})
 	}
 
@@ -773,7 +812,10 @@ func mapAPISnapshotDetail(s briefing.SnapshotDetail) BriefingSnapshotDetail {
 		computed = &cp
 	}
 
+	aerodromes, deciding := mapAPISnapshotAerodromes(s)
 	return BriefingSnapshotDetail{
+		Aerodromes:    aerodromes,
+		Deciding:      deciding,
 		Id:            s.ID,
 		CreatedAt:     s.CreatedAt,
 		Trigger:       SnapshotTrigger(s.Trigger),
@@ -795,6 +837,39 @@ func mapAPISnapshotDetail(s briefing.SnapshotDetail) BriefingSnapshotDetail {
 	}
 }
 
+func mapAPISubjectRole(role *string) *SubjectRole {
+	if role == nil {
+		return nil
+	}
+	mapped := SubjectRole(*role)
+	return &mapped
+}
+
+// mapAPISnapshotAerodromes returns nil for a quick check, which has no list of aerodromes.
+func mapAPISnapshotAerodromes(s briefing.SnapshotDetail) (*[]SnapshotAerodrome, *DecidingAerodrome) {
+	if len(s.Aerodromes) == 0 {
+		return nil, nil
+	}
+	aerodromes := make([]SnapshotAerodrome, 0, len(s.Aerodromes))
+	for _, ad := range s.Aerodromes {
+		aerodromes = append(aerodromes, SnapshotAerodrome{
+			Role:          SubjectRole(ad.Role),
+			Subject:       ad.Subject,
+			Name:          ad.Name,
+			ReferenceData: ad.ReferenceData,
+			TimeUtc:       ad.TimeUTC,
+			WindowStart:   ad.WindowStart,
+			WindowEnd:     ad.WindowEnd,
+			Rating:        mapAPIDirection(ad.Rating),
+		})
+	}
+	var deciding *DecidingAerodrome
+	if s.Deciding != nil {
+		deciding = &DecidingAerodrome{Role: SubjectRole(s.Deciding.Role), Subject: s.Deciding.Subject}
+	}
+	return &aerodromes, deciding
+}
+
 func mapAPISnapshotInputs(src []briefing.SnapshotInput) []SnapshotInput {
 	inputs := make([]SnapshotInput, 0, len(src))
 	for _, inp := range src {
@@ -808,6 +883,7 @@ func mapAPISnapshotInputs(src []briefing.SnapshotInput) []SnapshotInput {
 			Id:              inp.ID,
 			Source:          inp.Source,
 			Subject:         inp.Subject,
+			SubjectRole:     mapAPISubjectRole(inp.SubjectRole),
 			StationIcao:     inp.StationICAO,
 			StationCategory: cat,
 			Status:          InputStatus(inp.Status),
@@ -843,10 +919,6 @@ func mapAPIFindings(src []briefing.Finding) []Finding {
 			b := FindingBasis(*f.Basis)
 			basis = &b
 		}
-		var role *SubjectRole
-		if f.SubjectRole != nil {
-			role = new(SubjectRole(*f.SubjectRole))
-		}
 		ids := make([]openapi_types.UUID, 0, len(f.InputIDs))
 		ids = append(ids, f.InputIDs...)
 		findings = append(findings, Finding{
@@ -855,7 +927,7 @@ func mapAPIFindings(src []briefing.Finding) []Finding {
 			CheckCode:   f.CheckCode,
 			NoteId:      f.NoteID,
 			Subject:     f.Subject,
-			SubjectRole: role,
+			SubjectRole: mapAPISubjectRole(f.SubjectRole),
 			Rating:      rating,
 			SubType:     subType,
 			Basis:       basis,

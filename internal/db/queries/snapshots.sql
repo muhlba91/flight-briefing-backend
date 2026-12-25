@@ -38,17 +38,18 @@ WHERE s.id = $1 AND f.user_id = $2;
 -- name: CreateSnapshotInput :one
 INSERT INTO app.snapshot_input (
     id, snapshot_id, source, subject, issued_at, valid_from, valid_to, fetched_at,
-    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category
+    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category, subject_role
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 RETURNING
     id, snapshot_id, source, subject, issued_at, valid_from, valid_to, fetched_at,
-    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category;
+    status, expected_at, payload, distance_nm, bearing_deg, elev_diff_ft, station_category, subject_role;
 
 -- name: ListSnapshotInputs :many
 SELECT
     i.id, i.snapshot_id, i.source, i.subject, i.issued_at, i.valid_from, i.valid_to, i.fetched_at,
-    i.status, i.expected_at, i.payload, i.distance_nm, i.bearing_deg, i.elev_diff_ft, i.station_category
+    i.status, i.expected_at, i.payload, i.distance_nm, i.bearing_deg, i.elev_diff_ft, i.station_category,
+    i.subject_role
 FROM app.snapshot_input i
 JOIN app.briefing_snapshot s ON s.id = i.snapshot_id
 JOIN app.flight f ON f.id = s.flight_id
@@ -94,14 +95,14 @@ ORDER BY fn.id ASC;
 
 -- name: CreateNotCheckedItem :one
 INSERT INTO app.not_checked_item (
-    id, snapshot_id, item, reason, resolves_at
+    id, snapshot_id, item, reason, resolves_at, subject, subject_role
 )
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, snapshot_id, item, reason, resolves_at;
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, snapshot_id, item, reason, resolves_at, subject, subject_role;
 
 -- name: ListSnapshotNotCheckedItems :many
 SELECT
-    nc.id, nc.snapshot_id, nc.item, nc.reason, nc.resolves_at
+    nc.id, nc.snapshot_id, nc.item, nc.reason, nc.resolves_at, nc.subject, nc.subject_role
 FROM app.not_checked_item nc
 JOIN app.briefing_snapshot s ON s.id = nc.snapshot_id
 JOIN app.flight f ON f.id = s.flight_id

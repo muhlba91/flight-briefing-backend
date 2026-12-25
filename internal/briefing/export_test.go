@@ -49,9 +49,6 @@ func JobTxForTest(ctx context.Context, w *JobWorker, fn func(ctx context.Context
 	return w.withTx(ctx, fn)
 }
 
-// ErrInputsChangedForTest is the error of a run whose flight or seed changed.
-var ErrInputsChangedForTest = errInputsChanged
-
 // PrepareRunForTest loads the inputs and weather of a claimed job.
 // ctx: Parent context.
 // w: Job worker under test.
@@ -104,4 +101,23 @@ func CruiseSpeedForTest(aircraft *AircraftInput, setting string, altitudeFt int)
 // nowUTC: The evaluation time.
 func ExpectedTafForTest(st weather.Station, windowEnd, nowUTC time.Time) (bool, *time.Time) {
 	return expectedTaf(st, windowEnd, nowUTC)
+}
+
+// EvaluateWithWindowsForTest evaluates a route after giving its aerodromes the windows of buildEvalInput.
+// in: Evaluation input whose aerodromes have a target time and at most one report per station.
+func EvaluateWithWindowsForTest(in EvalInput) (EvalResult, error) {
+	loaded := loadedEvalInputs{
+		nowUTC: in.NowUTC, etdUTC: in.ETD, effectiveBefore: in.ETDBeforeMin, effectiveAfter: in.ETDAfterMin,
+		timeDisplay: in.TimeDisplay, seed: in.Seed, minima: in.Minima, aircraft: in.Aircraft, route: &RoutePreview{},
+	}
+	var reports []StationReportInput
+	for _, ad := range in.Aerodromes {
+		aerodrome := loadedAerodrome{role: ad.Role, ref: ad.Aerodrome, runways: ad.Runways, target: &ad.TargetTime}
+		for _, report := range ad.Stations {
+			aerodrome.selectedStations = append(aerodrome.selectedStations, report.Selected)
+			reports = append(reports, report)
+		}
+		loaded.aerodromes = append(loaded.aerodromes, aerodrome)
+	}
+	return Evaluate(buildEvalInput(loaded, reports, in.Rules, DefaultMaxStations))
 }

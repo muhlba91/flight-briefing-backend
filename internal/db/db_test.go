@@ -77,7 +77,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(5), version)
+	assert.Equal(t, int64(6), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -2457,4 +2457,83 @@ func TestFlightNamesMigration_DownAndUpOnExistingData(t *testing.T) {
 	assertPGCode(t, err, "23514")
 	_, err = env.appPool.Exec(ctx, `DELETE FROM app.session`)
 	require.NoError(t, err)
+}
+
+func TestRouteFlightsMigration_DownAndUpOnExistingData(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+
+	sqlDB := stdlib.OpenDBFromPool(env.ownerPool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.SQLFiles(),
+		goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+	_, err = provider.DownTo(ctx, 5)
+	require.NoError(t, err)
+
+	flightID, snapshotID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.flight (id, user_id, target_aerodrome, etd_utc) VALUES ($1, $2, 'LZZ1', now())`,
+		flightID, env.userID)
+	require.NoError(t, err)
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.briefing_snapshot (
+			id, flight_id, version_no, trigger, app_version, overall, auto_direction
+		) VALUES ($1, $2, 1, 'create', 'test', '{}', '{}')`, snapshotID, flightID)
+	require.NoError(t, err)
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.snapshot_input (id, snapshot_id, source, subject, fetched_at, status)
+		VALUES (uuidv7(), $1, 'metar', 'LZZ1', now(), 'ok')`, snapshotID)
+	require.NoError(t, err)
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.not_checked_item (id, snapshot_id, item, reason)
+		VALUES (uuidv7(), $1, 'item', 'missing')`, snapshotID)
+	require.NoError(t, err)
+
+	for range 2 {
+		_, err = provider.Up(ctx)
+		require.NoError(t, err)
+
+		flight, getErr := env.queries.GetFlightByID(ctx, sqlc.GetFlightByIDParams{ID: flightID, UserID: env.userID})
+		require.NoError(t, getErr)
+		assert.Nil(t, flight.AlternateLat)
+		assert.Nil(t, flight.VersionFloor)
+		inputs, listErr := env.queries.ListSnapshotInputs(ctx,
+			sqlc.ListSnapshotInputsParams{SnapshotID: snapshotID, UserID: env.userID})
+		require.NoError(t, listErr)
+		require.Len(t, inputs, 1)
+		assert.Nil(t, inputs[0].SubjectRole)
+		items, listErr := env.queries.ListSnapshotNotCheckedItems(ctx,
+			sqlc.ListSnapshotNotCheckedItemsParams{SnapshotID: snapshotID, UserID: env.userID})
+		require.NoError(t, listErr)
+		require.Len(t, items, 1)
+		assert.Nil(t, items[0].Subject)
+		assert.Nil(t, items[0].SubjectRole)
+
+		// a position of an alternate needs both values, in range, and a route
+		for _, set := range []string{
+			"alternate_lat = 46", "alternate_lat = 91, alternate_lon = 10", "alternate_lat = 46, alternate_lon = 181",
+			"alternate_lat = 46, alternate_lon = 10", "alternate_icao = 'LZZ2'", "version_floor = 0",
+		} {
+			_, err = env.appPool.Exec(ctx, `UPDATE app.flight SET `+set)
+			assertPGCode(t, err, "23514")
+		}
+		_, err = env.appPool.Exec(ctx, `
+			INSERT INTO app.not_checked_item (id, snapshot_id, item, reason, subject_role)
+			VALUES (uuidv7(), $1, 'item', 'missing', 'target')`, snapshotID)
+		assertPGCode(t, err, "23514")
+		for _, pair := range []string{"'LZZ1', NULL", "NULL, 'departure'"} {
+			_, err = env.appPool.Exec(ctx, `
+				INSERT INTO app.not_checked_item (id, snapshot_id, item, reason, subject, subject_role)
+				VALUES (uuidv7(), $1, 'item', 'missing', `+pair+`)`, snapshotID)
+			assertPGCode(t, err, "23514")
+		}
+		_, err = env.appPool.Exec(ctx, `
+			INSERT INTO app.snapshot_input (id, snapshot_id, source, subject, fetched_at, status, subject_role)
+			VALUES (uuidv7(), $1, 'metar', 'LZZ1', now(), 'ok', 'target')`, snapshotID)
+		assertPGCode(t, err, "23514")
+
+		_, err = provider.DownTo(ctx, 5)
+		require.NoError(t, err)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -213,9 +214,17 @@ type jobsEnv struct {
 	foreign context.Context
 	release chan struct{}
 	etd     time.Time
+	logger  *slog.Logger
 }
 
 func newJobsEnv(t *testing.T, configure func(*briefing.JobConfig)) jobsEnv {
+	t.Helper()
+
+	return newLoggedJobsEnv(t, configure, logging.New(io.Discard))
+}
+
+// newLoggedJobsEnv is newJobsEnv with a logger for the handler, the service and the servers of signIn.
+func newLoggedJobsEnv(t *testing.T, configure func(*briefing.JobConfig), logger *slog.Logger) jobsEnv {
 	t.Helper()
 
 	pool := openIntegrationPools(t)
@@ -233,7 +242,7 @@ func newJobsEnv(t *testing.T, configure func(*briefing.JobConfig)) jobsEnv {
 	require.NoError(t, err)
 	svc := briefing.NewService(
 		pool, loadedRules, heldWeatherFetcher{newSampleFlightFetcher(now), release}, nil, "test",
-		logging.New(io.Discard),
+		logger,
 	).WithClock(func() time.Time { return now })
 	cfg := runJobConfig()
 	cfg.RefreshCooldown = time.Minute
@@ -242,7 +251,7 @@ func newJobsEnv(t *testing.T, configure func(*briefing.JobConfig)) jobsEnv {
 	}
 	worker := briefing.NewJobWorker(svc, cfg, nil)
 	return jobsEnv{
-		h: api.NewHandler(pool, logging.New(io.Discard)).
+		h: api.NewHandler(pool, logger).
 			WithClock(func() time.Time { return now }).
 			WithBriefingService(svc).
 			WithJobWorker(worker),
@@ -252,6 +261,7 @@ func newJobsEnv(t *testing.T, configure func(*briefing.JobConfig)) jobsEnv {
 		foreign: session("sub-jobs-b"),
 		release: release,
 		etd:     now.Add(45 * time.Minute),
+		logger:  logger,
 	}
 }
 

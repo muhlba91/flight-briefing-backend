@@ -25,24 +25,50 @@ import (
 )
 
 type loadedEvalInputs struct {
-	nowUTC                time.Time
-	etdUTC                time.Time
-	effectiveBefore       int
-	effectiveAfter        int
-	timeDisplay           string
-	seed                  SeedInfo
-	seedState             SeedSourceState
-	minima                MinimaInput
-	aircraft              *AircraftInput
-	aerodrome             weather.AerodromeRef
-	aerodromeName         string
+	nowUTC          time.Time
+	etdUTC          time.Time
+	effectiveBefore int
+	effectiveAfter  int
+	timeDisplay     string
+	seed            SeedInfo
+	seedState       SeedSourceState
+	minima          MinimaInput
+	aircraft        *AircraftInput
+	// route is nil for a quick check.
+	route      *RoutePreview
+	aerodromes []loadedAerodrome
+}
+
+type loadedAerodrome struct {
+	role                  string
+	ref                   weather.AerodromeRef
+	name                  string
 	runways               []crosswind.Runway
 	selectedStations      []weather.SelectedStation
 	missingPinnedStations []string
 	stationsOverLimit     []weather.Station
+	// target is the ETD or the arrival time, nil without an arrival time.
+	target            *time.Time
+	outOfSeed         bool
+	sameAsDestination bool
 }
 
-type evaluatedQuickCheck struct {
+// stations returns the stations of all aerodromes, each one once.
+func (in loadedEvalInputs) stations() []weather.SelectedStation {
+	var out []weather.SelectedStation
+	seen := make(map[string]bool)
+	for _, ad := range in.aerodromes {
+		for _, sel := range ad.selectedStations {
+			if !seen[sel.Station.ICAO] {
+				seen[sel.Station.ICAO] = true
+				out = append(out, sel)
+			}
+		}
+	}
+	return out
+}
+
+type evaluatedFlight struct {
 	evalRes      EvalResult
 	flightParams map[string]any
 	seedState    SeedSourceState
@@ -77,26 +103,28 @@ type parsedWeatherReport[T any] struct {
 	parseErr  error
 }
 
-func (s *Service) evaluateLoadedQuickCheck(
+func (s *Service) evaluateLoaded(
 	inputs loadedEvalInputs,
 	stationReports []StationReportInput,
-	targetICAO string,
-	etdUTC time.Time,
-) (evaluatedQuickCheck, error) {
-	evalRes, err := Evaluate(buildQuickCheckEvalInput(inputs, stationReports, s.rules, s.maxStations))
+) (evaluatedFlight, error) {
+	evalRes, err := Evaluate(buildEvalInput(inputs, stationReports, s.rules, s.maxStations))
 	if err != nil {
-		return evaluatedQuickCheck{}, fmt.Errorf("failed to evaluate quick check: %w", err)
+		return evaluatedFlight{}, fmt.Errorf("failed to evaluate the flight: %w", err)
 	}
 
+	var targetICAO, targetName string
+	if inputs.route == nil {
+		targetICAO, targetName = inputs.aerodromes[0].ref.ICAO, inputs.aerodromes[0].name
+	}
 	flightParams := buildFlightParamsMap(
 		targetICAO,
-		inputs.aerodromeName,
-		etdUTC,
+		targetName,
+		inputs.etdUTC,
 		inputs.effectiveBefore,
 		inputs.effectiveAfter,
 		inputs.aircraft,
 	)
-	return evaluatedQuickCheck{
+	return evaluatedFlight{
 		evalRes:      evalRes,
 		flightParams: flightParams,
 		seedState:    inputs.seedState,
@@ -124,10 +152,19 @@ func flightBriefingInputsEqual(a, b sqlc.AppFlight) bool {
 		uuidPtrEqual(a.RegistrationID, b.RegistrationID) &&
 		strPtrEqual(a.TargetAerodrome, b.TargetAerodrome) &&
 		uuidPtrEqual(a.RouteID, b.RouteID) &&
-		strPtrEqual(a.AlternateIcao, b.AlternateIcao)
+		strPtrEqual(a.AlternateIcao, b.AlternateIcao) &&
+		float64PtrEqual(a.AlternateLat, b.AlternateLat) &&
+		float64PtrEqual(a.AlternateLon, b.AlternateLon)
 }
 
 func int32PtrEqual(a, b *int32) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func float64PtrEqual(a, b *float64) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -192,7 +229,10 @@ func optionalText(text string) *string {
 
 func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) FlightSummary {
 	job := joinedJob(r)
+	departure, destination := listedRouteEnds(r)
 	return FlightSummary{
+		Departure:               departure,
+		Destination:             destination,
 		ID:                      r.ID,
 		Title:                   r.Title,
 		RouteID:                 r.RouteID,
@@ -261,6 +301,40 @@ func (s *Service) loadEvaluationInputs(
 	allowDeletedAircraft bool,
 	rejectPastWindow bool,
 ) (loadedEvalInputs, error) {
+	inputs, err := s.loadTimeInputs(ctx, q, userID, etdUTC, etdBeforeMin, etdAfterMin, rejectPastWindow)
+	if err != nil {
+		return loadedEvalInputs{}, err
+	}
+
+	bundle, err := loadBundle(ctx, aerodromeICAO)
+	if err != nil {
+		return loadedEvalInputs{}, err
+	}
+	inputs.seed, inputs.seedState = bundle.seedInfo, bundle.seedState
+
+	if err = s.loadProfileInputs(ctx, q, userID, registrationID, allowDeletedAircraft, &inputs); err != nil {
+		return loadedEvalInputs{}, err
+	}
+
+	ad, err := s.loadAerodromeInput(ctx, q, userID, bundle)
+	if err != nil {
+		return loadedEvalInputs{}, err
+	}
+	ad.role, ad.target = RoleQuickCheck, &inputs.etdUTC
+	inputs.aerodromes = []loadedAerodrome{ad}
+	s.limitStations(inputs.aerodromes)
+	return inputs, nil
+}
+
+func (s *Service) loadTimeInputs(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	etdUTC time.Time,
+	etdBeforeMin *int,
+	etdAfterMin *int,
+	rejectPastWindow bool,
+) (loadedEvalInputs, error) {
 	nowUTC := s.nowUTC()
 
 	settingsRow, err := loadSettingsOrEnsure(ctx, q, userID)
@@ -277,32 +351,48 @@ func (s *Service) loadEvaluationInputs(
 			Message:  reasonPastDepWindow,
 		}}}
 	}
+	return loadedEvalInputs{
+		nowUTC:          nowUTC,
+		etdUTC:          etdUTC.UTC(),
+		effectiveBefore: effBefore,
+		effectiveAfter:  effAfter,
+		timeDisplay:     settingsRow.TimeDisplay,
+	}, nil
+}
 
-	bundle, err := loadBundle(ctx, aerodromeICAO)
-	if err != nil {
-		return loadedEvalInputs{}, err
-	}
-	adRow := bundle.aerodrome
-
-	var aircraft *AircraftInput
+func (s *Service) loadProfileInputs(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	registrationID *uuid.UUID,
+	allowDeletedAircraft bool,
+	inputs *loadedEvalInputs,
+) error {
+	var err error
 	if registrationID != nil {
-		aircraft, err = loadAircraftInput(ctx, q, userID, *registrationID, allowDeletedAircraft)
+		inputs.aircraft, err = loadAircraftInput(ctx, q, userID, *registrationID, allowDeletedAircraft)
 		if err != nil {
-			return loadedEvalInputs{}, err
+			return err
 		}
 	}
+	inputs.minima, err = loadMinimaInput(ctx, q, userID, s.rules)
+	return err
+}
 
-	minima, err := loadMinimaInput(ctx, q, userID, s.rules)
-	if err != nil {
-		return loadedEvalInputs{}, err
-	}
-
+// loadAerodromeInput selects the stations of an aerodrome of the reference data, before the station limit.
+func (s *Service) loadAerodromeInput(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	bundle seedAerodromeBundle,
+) (loadedAerodrome, error) {
+	adRow := bundle.aerodrome
 	pinRows, err := q.ListStationPins(ctx, sqlc.ListStationPinsParams{
 		UserID:        userID,
 		AerodromeIcao: &adRow.Icao,
 	})
 	if err != nil {
-		return loadedEvalInputs{}, fmt.Errorf("failed to list station pins: %w", err)
+		return loadedAerodrome{}, fmt.Errorf("failed to list station pins: %w", err)
 	}
 
 	adRef := weather.AerodromeRef{
@@ -315,36 +405,34 @@ func (s *Service) loadEvaluationInputs(
 	}
 	seedStations := mapSeedStations(bundle.stations)
 	validPins, missingPins := partitionStationPins(adRef.ICAO, mapStationPins(pinRows), seedStations)
-	selected := weather.SelectStations(
-		adRef,
-		validPins,
-		seedStations,
-		s.rules.ReferenceMaxDistanceNM(),
-		s.rules.ReferenceMaxElevDiffFt(),
-	)
-	kept, left := weather.LimitStations([][]weather.SelectedStation{selected}, s.maxStations)
-	var overLimit []weather.Station
-	for _, sel := range left[0] {
-		overLimit = append(overLimit, sel.Station)
-	}
-
-	return loadedEvalInputs{
-		nowUTC:                nowUTC,
-		etdUTC:                etdUTC.UTC(),
-		effectiveBefore:       effBefore,
-		effectiveAfter:        effAfter,
-		timeDisplay:           settingsRow.TimeDisplay,
-		seed:                  bundle.seedInfo,
-		seedState:             bundle.seedState,
-		minima:                minima,
-		aircraft:              aircraft,
-		aerodrome:             adRef,
-		aerodromeName:         adRow.Name,
-		runways:               mapSeedRunways(bundle.runways),
-		selectedStations:      kept[0],
+	return loadedAerodrome{
+		ref:     adRef,
+		name:    adRow.Name,
+		runways: mapSeedRunways(bundle.runways),
+		selectedStations: weather.SelectStations(
+			adRef,
+			validPins,
+			seedStations,
+			s.rules.ReferenceMaxDistanceNM(),
+			s.rules.ReferenceMaxElevDiffFt(),
+		),
 		missingPinnedStations: missingPins,
-		stationsOverLimit:     overLimit,
 	}, nil
+}
+
+// limitStations applies the station limit over all aerodromes of a briefing, in flight order.
+func (s *Service) limitStations(aerodromes []loadedAerodrome) {
+	selections := make([][]weather.SelectedStation, len(aerodromes))
+	for i, ad := range aerodromes {
+		selections[i] = ad.selectedStations
+	}
+	kept, left := weather.LimitStations(selections, s.maxStations)
+	for i := range aerodromes {
+		aerodromes[i].selectedStations = kept[i]
+		for _, sel := range left[i] {
+			aerodromes[i].stationsOverLimit = append(aerodromes[i].stationsOverLimit, sel.Station)
+		}
+	}
 }
 
 func partitionStationPins(
@@ -619,16 +707,20 @@ func (s *Service) applyTafFetchResult(
 	rep.Taf = outcome.parsed
 }
 
-func buildQuickCheckEvalInput(
+func buildEvalInput(
 	in loadedEvalInputs,
 	reports []StationReportInput,
 	loadedRules *rules.Rules,
 	stationLimit int,
 ) EvalInput {
+	byStation := make(map[string]StationReportInput, len(reports))
+	for _, report := range reports {
+		byStation[report.Selected.Station.ICAO] = report
+	}
 	wStart := in.etdUTC.Add(-time.Duration(in.effectiveBefore) * time.Minute)
 	wEnd := in.etdUTC.Add(time.Duration(in.effectiveAfter) * time.Minute)
 
-	return EvalInput{
+	out := EvalInput{
 		NowUTC:              in.nowUTC,
 		FlightKind:          FlightKindQuickCheck,
 		ETD:                 in.etdUTC,
@@ -639,22 +731,44 @@ func buildQuickCheckEvalInput(
 		Seed:                in.seed,
 		Minima:              in.minima,
 		Aircraft:            in.aircraft,
-		Aerodromes: []AerodromeEvalInput{{
-			Role:                  RoleQuickCheck,
-			Aerodrome:             in.aerodrome,
-			Runways:               in.runways,
-			TargetTime:            in.etdUTC,
-			WindowStart:           wStart,
-			WindowEnd:             wEnd,
-			CoreStart:             wStart,
-			CoreEnd:               wEnd,
-			MissingPinnedStations: in.missingPinnedStations,
-			StationsOverLimit:     in.stationsOverLimit,
-			Stations:              reports,
-		}},
-		StationLimit: stationLimit,
-		Rules:        loadedRules,
+		StationLimit:        stationLimit,
+		Rules:               loadedRules,
 	}
+	if in.route != nil {
+		out.FlightKind = FlightKindRoute
+	}
+	for _, ad := range in.aerodromes {
+		input := AerodromeEvalInput{
+			Role:                  ad.role,
+			Aerodrome:             ad.ref,
+			Name:                  ad.name,
+			Runways:               ad.runways,
+			MissingPinnedStations: ad.missingPinnedStations,
+			StationsOverLimit:     ad.stationsOverLimit,
+			OutOfSeed:             ad.outOfSeed,
+			NoArrivalTime:         ad.target == nil,
+			SameAsDestination:     ad.sameAsDestination,
+		}
+		if ad.target != nil {
+			window, core := time.Duration(loadedRules.Defaults.ETAWindowMin)*time.Minute,
+				time.Duration(loadedRules.Defaults.CoreETAWindowMin)*time.Minute
+			input.TargetTime = ad.target.UTC()
+			input.WindowStart, input.WindowEnd = input.TargetTime.Add(-window), input.TargetTime.Add(window)
+			input.CoreStart, input.CoreEnd = input.TargetTime.Add(-core), input.TargetTime.Add(core)
+		}
+		if ad.role == RoleQuickCheck || ad.role == RoleDeparture {
+			input.WindowStart, input.WindowEnd = wStart, wEnd
+			input.CoreStart, input.CoreEnd = wStart, wEnd
+		}
+		// the fetched report is shared, category and distance belong to the aerodrome
+		for _, sel := range ad.selectedStations {
+			report := byStation[sel.Station.ICAO]
+			report.Selected = sel
+			input.Stations = append(input.Stations, report)
+		}
+		out.Aerodromes = append(out.Aerodromes, input)
+	}
+	return out
 }
 
 func appendNextSnapshotTx(
@@ -867,6 +981,7 @@ func persistSnapshotInputsTx(
 			BearingDeg:      toInt32Ptr(inp.BearingDeg),
 			ElevDiffFt:      toInt32Ptr(inp.ElevDiffFt),
 			StationCategory: inp.StationCategory,
+			SubjectRole:     inp.SubjectRole,
 		}); err != nil {
 			return fmt.Errorf("failed to persist snapshot input: %w", err)
 		}
@@ -945,11 +1060,13 @@ func persistSnapshotNotCheckedTx(
 ) error {
 	for _, nc := range items {
 		if _, err := q.CreateNotCheckedItem(ctx, sqlc.CreateNotCheckedItemParams{
-			ID:         nc.ID,
-			SnapshotID: snapshotID,
-			Item:       nc.Item,
-			Reason:     nc.Reason,
-			ResolvesAt: nc.ResolvesAt,
+			ID:          nc.ID,
+			SnapshotID:  snapshotID,
+			Item:        nc.Item,
+			Reason:      nc.Reason,
+			ResolvesAt:  nc.ResolvesAt,
+			Subject:     nc.Subject,
+			SubjectRole: nc.SubjectRole,
 		}); err != nil {
 			return fmt.Errorf("failed to persist not-checked item: %w", err)
 		}
@@ -1035,8 +1152,19 @@ func loadFlightDetailInTx(
 		return FlightDetail{}, ErrFlightNotFound
 	}
 	summary.ChangedProfiles = changedProfiles(rows[0].MinimaChanged, rows[0].AircraftChanged)
+	summary.Departure, summary.Destination = listedRouteEnds(rows[0])
+
+	var route *RoutePreview
+	if flight.RouteID != nil {
+		loaded, loadErr := loadDetailRoute(ctx, q, userID, flight)
+		if loadErr != nil {
+			return FlightDetail{}, loadErr
+		}
+		route = &loaded
+	}
 
 	return FlightDetail{
+		Route:           route,
 		Flight:          summary,
 		LatestSnapshot:  latestSnap,
 		ChangeSinceMark: changes,
@@ -1106,6 +1234,11 @@ func loadSnapshotDetail(
 		_ = json.Unmarshal(row.Computed, &computed)
 	}
 
+	aerodromes, deciding, err := takeRouteRatings(row.Computed, computed)
+	if err != nil {
+		return SnapshotDetail{}, err
+	}
+
 	inputRows, err := q.ListSnapshotInputs(ctx, sqlc.ListSnapshotInputsParams{SnapshotID: row.ID, UserID: userID})
 	if err != nil {
 		return SnapshotDetail{}, fmt.Errorf("failed to list snapshot inputs: %w", err)
@@ -1146,7 +1279,26 @@ func loadSnapshotDetail(
 		Findings:      findings,
 		NotChecked:    notChecked,
 		References:    refs,
+		Aerodromes:    aerodromes,
+		Deciding:      deciding,
 	}, nil
+}
+
+// takeRouteRatings reads the aerodromes of a route snapshot and removes them from computed, as the answer has
+// fields of its own for them.
+func takeRouteRatings(raw []byte, computed map[string]any) ([]AerodromeRating, *DecidingAerodrome, error) {
+	var ratings struct {
+		Aerodromes []AerodromeRating  `json:"aerodromes"`
+		Deciding   *DecidingAerodrome `json:"deciding"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &ratings); err != nil {
+			return nil, nil, fmt.Errorf("failed to decode snapshot aerodromes: %w", err)
+		}
+	}
+	delete(computed, computedAerodromes)
+	delete(computed, computedDeciding)
+	return ratings.Aerodromes, ratings.Deciding, nil
 }
 
 func lockActiveRegistrationForFlight(
@@ -1463,31 +1615,26 @@ func validateCreateQuickCheckParams(params CreateQuickCheckParams) (CreateQuickC
 		})
 	}
 	icao := strings.ToUpper(strings.TrimSpace(params.TargetAerodrome))
-	if !strings.ContainsRune(params.TargetAerodrome, '\x00') && !isValidICAO(icao) {
-		f := fieldTargetAerodrome
-		msgs = append(msgs, profiles.Message{
-			Severity: profiles.SeverityError,
-			Code:     "invalid_aerodrome_icao",
-			Field:    &f,
-			Message:  "target_aerodrome must be a 4-character alphanumeric ICAO code",
-		})
+	switch {
+	case params.TargetAerodrome == "":
+		msgs = append(msgs, invalidText(fieldTargetAerodrome, "required",
+			"give target_aerodrome or the route files")...)
+	case !strings.ContainsRune(params.TargetAerodrome, '\x00') && !isValidICAO(icao):
+		msgs = append(msgs, invalidText(fieldTargetAerodrome, "invalid_aerodrome_icao",
+			"target_aerodrome must be a 4-character alphanumeric ICAO code")...)
+	}
+	if params.AlternateICAO != nil && *params.AlternateICAO != "" {
+		msgs = append(msgs, invalidText(fieldAlternateICAO, "alternate_without_route",
+			"only a route can have an alternate, remove alternate_icao")...)
 	}
 	msgs = appendETDValidation(msgs, params.ETDUTC)
 	msgs = appendETDWindowValidation(msgs, fieldETDBeforeMin, params.ETDBeforeMin)
 	msgs = appendETDWindowValidation(msgs, fieldETDAfterMin, params.ETDAfterMin)
+	custom, description, textMsgs := validateNewTexts(params.Title, params.Description)
+	msgs = append(msgs, textMsgs...)
 	title := quickCheckTitle(icao)
-	if params.Title != nil {
-		custom, titleMsgs := validateFlightTitle(*params.Title)
-		msgs = append(msgs, titleMsgs...)
-		if custom != "" {
-			title = custom
-		}
-	}
-	var description *string
-	if params.Description != nil {
-		var descriptionMsgs []profiles.Message
-		description, descriptionMsgs = validateFlightDescription(*params.Description)
-		msgs = append(msgs, descriptionMsgs...)
+	if custom != nil {
+		title = *custom
 	}
 	if len(msgs) > 0 {
 		return CreateQuickCheckParams{}, &ValidationError{Messages: msgs}
@@ -1497,6 +1644,23 @@ func validateCreateQuickCheckParams(params CreateQuickCheckParams) (CreateQuickC
 	out.Title = &title
 	out.Description = description
 	return out, nil
+}
+
+// validateNewTexts returns the title and the description of a new flight, each nil when it is empty.
+func validateNewTexts(title, description *string) (*string, *string, []profiles.Message) {
+	var custom, text *string
+	var msgs []profiles.Message
+	if title != nil {
+		value, titleMsgs := validateFlightTitle(*title)
+		msgs = append(msgs, titleMsgs...)
+		custom = optionalText(value)
+	}
+	if description != nil {
+		value, descriptionMsgs := validateFlightDescription(*description)
+		msgs = append(msgs, descriptionMsgs...)
+		text = value
+	}
+	return custom, text, msgs
 }
 
 func appendETDValidation(msgs []profiles.Message, etd time.Time) []profiles.Message {
@@ -1533,15 +1697,15 @@ func quickCheckTitle(icao string) string {
 }
 
 // titleOrAutomatic returns the title to store: the given one, for an empty one the automatic one of the
-// aerodrome, else nil.
-func titleOrAutomatic(title string, targetAerodrome *string) *string {
+// route or the aerodrome, else nil.
+func titleOrAutomatic(title, routeName string, targetAerodrome *string) *string {
+	if title == "" {
+		title = routeName
+	}
 	if title == "" && targetAerodrome != nil {
 		title = quickCheckTitle(*targetAerodrome)
 	}
-	if title == "" {
-		return nil
-	}
-	return &title
+	return optionalText(title)
 }
 
 // validateFlightTitle returns the trimmed title, which is empty when the automatic one applies.
@@ -1661,10 +1825,12 @@ func buildFlightParamsMap(
 	aircraft *AircraftInput,
 ) map[string]any {
 	params := map[string]any{
-		fieldTargetAerodrome: targetICAO,
-		fieldETDUTC:          etdUTC.UTC().Format(time.RFC3339),
-		fieldETDBeforeMin:    beforeMin,
-		fieldETDAfterMin:     afterMin,
+		fieldETDUTC:       etdUTC.UTC().Format(time.RFC3339),
+		fieldETDBeforeMin: beforeMin,
+		fieldETDAfterMin:  afterMin,
+	}
+	if targetICAO != "" {
+		params[fieldTargetAerodrome] = targetICAO
 	}
 	if targetName != "" {
 		params["target_aerodrome_name"] = targetName
@@ -1786,6 +1952,7 @@ func mapDBSnapshotInputs(rows []sqlc.AppSnapshotInput) []SnapshotInput {
 			BearingDeg:      toIntPtr(r.BearingDeg),
 			ElevDiffFt:      toIntPtr(r.ElevDiffFt),
 			Payload:         rawPayload,
+			SubjectRole:     r.SubjectRole,
 		})
 	}
 	return out
@@ -1867,10 +2034,12 @@ func mapDBNotCheckedItems(rows []sqlc.AppNotCheckedItem) []NotCheckedItem {
 	out := make([]NotCheckedItem, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, NotCheckedItem{
-			ID:         r.ID,
-			Item:       r.Item,
-			Reason:     r.Reason,
-			ResolvesAt: r.ResolvesAt,
+			ID:          r.ID,
+			Item:        r.Item,
+			Subject:     r.Subject,
+			SubjectRole: r.SubjectRole,
+			Reason:      r.Reason,
+			ResolvesAt:  r.ResolvesAt,
 		})
 	}
 	return out

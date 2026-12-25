@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -130,7 +131,7 @@ func (w *JobWorker) fetchStations(
 		report StationReportInput
 		ok     bool
 	}
-	selected := inputs.selectedStations
+	selected := inputs.stations()
 	progress := JobProgress{Stage: JobStageFetching, Stations: make([]StationProgress, len(selected))}
 	for i, sel := range selected {
 		progress.Stations[i] = StationProgress{ICAO: sel.Station.ICAO, Status: StationStatusPending}
@@ -250,12 +251,15 @@ func loadFlightInputs(
 	loadBundle func(context.Context, string) (seedAerodromeBundle, error),
 	flight sqlc.AppFlight,
 ) (loadedEvalInputs, error) {
+	if flight.RouteID != nil {
+		stored, err := loadStoredRoute(ctx, q, flight.UserID, *flight.RouteID)
+		if err != nil {
+			return loadedEvalInputs{}, err
+		}
+		return s.loadRouteInputs(ctx, q, loadBundle, flight, stored)
+	}
 	if flight.TargetAerodrome == nil {
 		return loadedEvalInputs{}, ErrAerodromeNotFound
-	}
-	// set after the claim, which skips such flights: a worker which can evaluate them takes over
-	if flight.RouteID != nil || flight.AlternateIcao != nil {
-		return loadedEvalInputs{}, errInputsChanged
 	}
 	return s.loadEvaluationInputs(
 		ctx,
@@ -304,7 +308,7 @@ func (w *JobWorker) finalize(
 			return err
 		}
 
-		evaluated, err := s.evaluateLoadedQuickCheck(inputs, prepared.reports, *flight.TargetAerodrome, flight.EtdUtc)
+		evaluated, err := s.evaluateLoaded(inputs, prepared.reports)
 		if err != nil {
 			return err
 		}
@@ -357,12 +361,17 @@ func reloadInputs(
 		return loadedEvalInputs{}, err
 	}
 	if !seedStatesEqual(inputs.seedState, prepared.inputs.seedState) ||
-		!reflect.DeepEqual(inputs.selectedStations, prepared.inputs.selectedStations) ||
-		!reflect.DeepEqual(inputs.missingPinnedStations, prepared.inputs.missingPinnedStations) ||
-		!reflect.DeepEqual(inputs.stationsOverLimit, prepared.inputs.stationsOverLimit) {
+		!slices.EqualFunc(inputs.aerodromes, prepared.inputs.aerodromes, sameStations) {
 		return loadedEvalInputs{}, errInputsChanged
 	}
 	return inputs, nil
+}
+
+// sameStations reports whether the reports fetched for an aerodrome still fit it.
+func sameStations(a, b loadedAerodrome) bool {
+	return reflect.DeepEqual(a.selectedStations, b.selectedStations) &&
+		reflect.DeepEqual(a.missingPinnedStations, b.missingPinnedStations) &&
+		reflect.DeepEqual(a.stationsOverLimit, b.stationsOverLimit)
 }
 
 // settle decides what becomes of a job after its run and returns the outcome and failure class.

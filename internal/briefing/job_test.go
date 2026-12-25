@@ -564,34 +564,6 @@ func TestJobWorker_Enqueue(t *testing.T) {
 		assert.Equal(t, briefing.JobStateExpired, env.job(t, overdue.ID).State)
 		assert.Equal(t, int64(2), env.sequence(t, flightID))
 	})
-
-	t.Run("flights with a route or an alternate are not claimed", func(t *testing.T) {
-		env := newJobEnv(t)
-		idle := env.worker(idleConfig())
-		registrationID := env.aircraft(t)
-		withAlternate, withRoute := env.flight(t, "LZZ1", nil), env.flight(t, "LZZ1", &registrationID)
-		env.exec(t, `UPDATE app.flight SET alternate_icao = 'LZZ2' WHERE id = $1`, withAlternate)
-		routeID := uuid.Must(uuid.NewV7())
-		env.exec(t, `INSERT INTO app.route (id, user_id, name, source_format, source_file, source_sha256)
-			VALUES ($1, $2, 'test', 'gpx', '', '')`, routeID, env.userID)
-		env.exec(
-			t,
-			`UPDATE app.flight SET target_aerodrome = NULL, route_id = $1 WHERE id = $2`,
-			routeID,
-			withRoute,
-		)
-		unclaimed := []sqlc.AppBriefingJob{env.enqueue(t, idle, withAlternate), env.enqueue(t, idle, withRoute)}
-		next := env.enqueue(t, idle, env.flight(t, "LZZ1", nil))
-
-		env.start(t, idleConfig())
-
-		env.awaitState(t, next.ID, briefing.JobStateSucceeded)
-		for _, queued := range unclaimed {
-			job := env.job(t, queued.ID)
-			assert.Equal(t, briefing.JobStateQueued, job.State)
-			assert.Zero(t, job.Attempt)
-		}
-	})
 }
 
 func TestJobWorker_TransactionLimit(t *testing.T) {
@@ -1451,18 +1423,6 @@ func TestJobWorker_FailingRuns(t *testing.T) {
 			return running.metric(t, "briefing_job_outcomes_total",
 				map[string]string{"outcome": briefing.JobStateExpired}) == 1
 		})
-	})
-
-	t.Run("a flight which gained an alternate after the claim is not evaluated", func(t *testing.T) {
-		env := newJobEnv(t)
-		idle := env.worker(idleConfig())
-		flightID := env.flight(t, "LZZ1", nil)
-		job := env.enqueue(t, idle, flightID)
-		env.exec(t, `UPDATE app.flight SET alternate_icao = 'LZZ2' WHERE id = $1`, flightID)
-
-		require.ErrorIs(t, briefing.PrepareRunForTest(context.Background(), idle.JobWorker, job),
-			briefing.ErrInputsChangedForTest)
-		assert.Zero(t, env.fetcher.calls, "no weather is fetched")
 	})
 
 	t.Run("an aerodrome missing from the seed fails at once", func(t *testing.T) {
