@@ -88,7 +88,7 @@ flowchart TD
 - `internal/daylight`: Meeus/NOAA solar ephemeris for BCMT, sunrise, sunset, ECET and daylight margin checks
 - `internal/crosswind`: runway filtering, analytical worst-case wind sweeps, conservative rounding and tie-breaking
 - `internal/skydemon`: strict readers of the SkyDemon `.flightplan` and `.gpx` route files
-- `internal/weather`: NOAA AWC single-station HTTP client with a cache which follows the report schedule, strict METAR/TAF parsers, station selector and TAF timeline evaluator
+- `internal/weather`: NOAA AWC single-station HTTP client with a cache which follows the report schedule, strict METAR/TAF parsers, station selector with a station limit per briefing and TAF timeline evaluator
 - `internal/briefing`: deterministic minima engine, quick-check/flight orchestration, snapshot persistence, change-since-mark diffing, the route preview and the briefing job worker
 - `internal/auth`: generic OIDC PKCE login with lazy discovery, server-side sessions, CSRF protection, per-IP auth rate limiting and auth metrics
 - `internal/profiles`: YAML and JSON import parser, plausibility and raise-only validation, canonical hashing and revision diffing
@@ -164,7 +164,7 @@ stateDiagram-v2
 - A flight has at most one `queued` or `running` job. A refresh returns that job, unless it is overdue: then it is expired and a new job is queued.
 - A worker claims only jobs of flights with neither a route nor an alternate, because it cannot evaluate those. A run whose flight gained one after the claim returns to `queued`. This also holds for an older instance still running during an upgrade.
 - The transactions in which the worker enqueues, claims, finishes, requeues, cancels, sweeps or releases a job have a 10 s limit in PostgreSQL (`transaction_timeout`) and in the process, so a paused or lost instance cannot keep a lock or commit late.
-- A run claims a job with a lease, selects the stations, fetches each station on its own while renewing the lease and writes the snapshot in one final transaction. That transaction locks the flight and succeeds only while the run still holds the job and `expires_at` has not passed, so a canceled, superseded or expired run writes nothing.
+- A run claims a job with a lease, selects the stations up to `BRIEFING_MAX_STATIONS`, fetches each station on its own while renewing the lease and writes the snapshot in one final transaction. That transaction locks the flight and succeeds only while the run still holds the job and `expires_at` has not passed, so a canceled, superseded or expired run writes nothing.
 - When the flight, the selected stations or the reference seed changed during the run, the job returns to `queued` while attempts remain, or expires when it is overdue, and fails once none are left. Unlike in ADR 9, stations are selected when a run starts, not when the job is queued. Minima, aircraft and settings are read in the final transaction.
 - The job's progress holds its stage and the fetch state of each station. A progress write succeeds only while the run holds the job, and a failed one is logged and does not end the run.
 - Missing or failed weather still writes a snapshot, which records what could not be checked. A run ending in an error writes none.

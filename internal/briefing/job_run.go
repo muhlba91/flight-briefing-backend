@@ -182,8 +182,8 @@ func (w *JobWorker) fetchStations(
 func stationStatus(r StationReportInput) string {
 	hasMetar := r.Metar != nil && !r.Metar.IsNil && !r.Metar.IsCanceled
 	hasTaf := r.Taf != nil && !r.Taf.IsNil && !r.Taf.IsCanceled
-	missesMetar := !hasMetar && stationSupportsReport(r.Selected.Station, sourceMetar)
-	missesTaf := !hasTaf && stationSupportsReport(r.Selected.Station, sourceTaf)
+	missesMetar := !hasMetar && r.Selected.Station.SupportsReport(sourceMetar)
+	missesTaf := !hasTaf && r.Selected.Station.SupportsReport(sourceTaf)
 	answered := (r.MetarFetched || r.TafFetched) &&
 		r.MetarFetchErr == nil && r.MetarParseErr == nil && r.TafFetchErr == nil && r.TafParseErr == nil
 	switch {
@@ -358,7 +358,8 @@ func reloadInputs(
 	}
 	if !seedStatesEqual(inputs.seedState, prepared.inputs.seedState) ||
 		!reflect.DeepEqual(inputs.selectedStations, prepared.inputs.selectedStations) ||
-		!reflect.DeepEqual(inputs.missingPinnedStations, prepared.inputs.missingPinnedStations) {
+		!reflect.DeepEqual(inputs.missingPinnedStations, prepared.inputs.missingPinnedStations) ||
+		!reflect.DeepEqual(inputs.stationsOverLimit, prepared.inputs.stationsOverLimit) {
 		return loadedEvalInputs{}, errInputsChanged
 	}
 	return inputs, nil

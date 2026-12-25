@@ -242,15 +242,34 @@ func resolveAutomaticStations(
 	}
 
 	sortSelectedStations(refs)
-	if len(refs) > maxAutoRefStations {
-		refs = refs[:maxAutoRefStations]
-	}
+	refs = pickReferenceStations(refs)
 	out = append(out, refs...)
 
 	if len(refs) == 0 && len(distant) > 0 {
 		out = append(out, selectDistantBracketing(distant)...)
 	}
 	return out
+}
+
+// pickReferenceStations returns the nearest of the sorted reference stations. When they have no METAR or no TAF
+// between them, the nearest further one which has the missing report is added.
+func pickReferenceStations(refs []SelectedStation) []SelectedStation {
+	if len(refs) <= maxAutoRefStations {
+		return refs
+	}
+	picked := slices.Clone(refs[:maxAutoRefStations])
+	further := refs[maxAutoRefStations:]
+	for _, report := range []string{FetchKindMetar, FetchKindTaf} {
+		has := func(s SelectedStation) bool { return s.Station.SupportsReport(report) }
+		if slices.ContainsFunc(picked, has) {
+			continue
+		}
+		if i := slices.IndexFunc(further, has); i >= 0 {
+			picked = append(picked, further[i])
+		}
+	}
+	sortSelectedStations(picked)
+	return picked
 }
 
 func selectDistantBracketing(distant []SelectedStation) []SelectedStation {
@@ -335,11 +354,15 @@ func sortSelectedStations(list []SelectedStation) {
 		if c := cmp.Compare(categoryOrder(a.Category), categoryOrder(b.Category)); c != 0 {
 			return c
 		}
-		if math.Abs(a.DistanceNM-b.DistanceNM) > floatEps {
-			return cmp.Compare(a.DistanceNM, b.DistanceNM)
-		}
-		return cmp.Compare(a.Station.ICAO, b.Station.ICAO)
+		return compareDistance(a, b)
 	})
+}
+
+func compareDistance(a, b SelectedStation) int {
+	if math.Abs(a.DistanceNM-b.DistanceNM) > floatEps {
+		return cmp.Compare(a.DistanceNM, b.DistanceNM)
+	}
+	return cmp.Compare(a.Station.ICAO, b.Station.ICAO)
 }
 
 func categoryOrder(cat string) int {

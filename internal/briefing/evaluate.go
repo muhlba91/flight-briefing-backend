@@ -2,6 +2,8 @@ package briefing
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -431,15 +433,18 @@ func buildInputsStatus(
 		}
 	}
 
-	summary := formatInputsStatusSummary(missingItems, laterPhaseCount)
-	if missingItems == nil {
-		missingItems = []InputsStatusMissingItem{}
+	// aerodromes can share a station and with it the gap
+	missing := make([]InputsStatusMissingItem, 0, len(missingItems))
+	for _, item := range missingItems {
+		if !slices.ContainsFunc(missing, func(m InputsStatusMissingItem) bool { return reflect.DeepEqual(m, item) }) {
+			missing = append(missing, item)
+		}
 	}
 	return InputsStatus{
 		DegradedChecks:  degraded,
-		MissingInputs:   missingItems,
+		MissingInputs:   missing,
 		LaterPhaseCount: laterPhaseCount,
-		Summary:         summary,
+		Summary:         formatInputsStatusSummary(missing, laterPhaseCount),
 	}
 }
 

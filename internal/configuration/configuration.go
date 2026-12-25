@@ -42,6 +42,7 @@ const (
 	defaultAWCTafCacheTTL      = 40 * time.Minute
 	defaultAWCCacheRecheck     = time.Minute
 	defaultAWCMaxConcurrency   = 8
+	minBriefingStations        = 3 // a route has three aerodromes
 	defaultJobWorkers          = 2
 	defaultJobPollInterval     = time.Second
 	defaultJobLeaseTTL         = 90 * time.Second
@@ -127,6 +128,8 @@ type Config struct {
 	AWCCacheRecheck time.Duration `default:"${awc_cache_recheck}" env:"AWC_CACHE_RECHECK" help:"Shortest time a weather answer is cached."`
 	// AWCMaxConcurrency is the maximum number of concurrent outbound AWC requests, defaults to 8.
 	AWCMaxConcurrency int `default:"${awc_max_concurrency}" env:"AWC_MAX_CONCURRENCY" help:"Maximum concurrent outbound AWC requests."`
+	// BriefingMaxStations is the number of weather stations one briefing uses at most, defaults to 20.
+	BriefingMaxStations int `default:"${briefing_max_stations}" env:"BRIEFING_MAX_STATIONS" help:"Weather stations a briefing uses at most."`
 	// JobWorkers is the number of briefing jobs run at the same time, defaults to 2.
 	JobWorkers int `default:"${job_workers}" env:"JOB_WORKERS" help:"Briefing jobs run at the same time."`
 	// JobPollInterval is the wait before an idle worker looks for a queued job again, defaults to 1s.
@@ -198,6 +201,7 @@ func Parse(args []string) (*CLI, error) {
 			"awc_taf_cache_ttl":          defaultAWCTafCacheTTL.String(),
 			"awc_cache_recheck":          defaultAWCCacheRecheck.String(),
 			"awc_max_concurrency":        strconv.Itoa(defaultAWCMaxConcurrency),
+			"briefing_max_stations":      strconv.Itoa(briefing.DefaultMaxStations),
 			"job_workers":                strconv.Itoa(defaultJobWorkers),
 			"job_poll_interval":          defaultJobPollInterval.String(),
 			"job_lease_ttl":              defaultJobLeaseTTL.String(),
@@ -272,6 +276,9 @@ func validateServeConfig(cfg Config) error {
 	}
 	if cfg.AWCMaxConcurrency <= 0 {
 		return fmt.Errorf("%w: awc_max_concurrency must be positive", errInvalidConfig)
+	}
+	if cfg.BriefingMaxStations < minBriefingStations {
+		return fmt.Errorf("%w: briefing_max_stations must be at least %d", errInvalidConfig, minBriefingStations)
 	}
 	return validateJobConfig(cfg)
 }

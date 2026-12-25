@@ -31,6 +31,7 @@ type Service struct {
 	logger         *slog.Logger
 	now            func() time.Time
 	fetchDeadline  time.Duration
+	maxStations    int
 }
 
 // NewService creates a briefing orchestration service.
@@ -63,6 +64,7 @@ func NewService(
 		logger:         logger,
 		now:            time.Now,
 		fetchDeadline:  DefaultFetchDeadline,
+		maxStations:    DefaultMaxStations,
 	}
 }
 
@@ -82,6 +84,16 @@ func (s *Service) WithFetchDeadline(deadline time.Duration) *Service {
 	cp := *s
 	if deadline > 0 {
 		cp.fetchDeadline = deadline
+	}
+	return &cp
+}
+
+// WithMaxStations returns a shallow copy of Service which uses at most limit weather stations per briefing.
+// limit: Number of stations, each counted once; a value of 0 or less keeps the current one.
+func (s *Service) WithMaxStations(limit int) *Service {
+	cp := *s
+	if limit > 0 {
+		cp.maxStations = limit
 	}
 	return &cp
 }

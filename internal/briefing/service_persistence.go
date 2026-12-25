@@ -39,6 +39,7 @@ type loadedEvalInputs struct {
 	runways               []crosswind.Runway
 	selectedStations      []weather.SelectedStation
 	missingPinnedStations []string
+	stationsOverLimit     []weather.Station
 }
 
 type evaluatedQuickCheck struct {
@@ -82,7 +83,7 @@ func (s *Service) evaluateLoadedQuickCheck(
 	targetICAO string,
 	etdUTC time.Time,
 ) (evaluatedQuickCheck, error) {
-	evalRes, err := Evaluate(buildQuickCheckEvalInput(inputs, stationReports, s.rules))
+	evalRes, err := Evaluate(buildQuickCheckEvalInput(inputs, stationReports, s.rules, s.maxStations))
 	if err != nil {
 		return evaluatedQuickCheck{}, fmt.Errorf("failed to evaluate quick check: %w", err)
 	}
@@ -321,6 +322,11 @@ func (s *Service) loadEvaluationInputs(
 		s.rules.ReferenceMaxDistanceNM(),
 		s.rules.ReferenceMaxElevDiffFt(),
 	)
+	kept, left := weather.LimitStations([][]weather.SelectedStation{selected}, s.maxStations)
+	var overLimit []weather.Station
+	for _, sel := range left[0] {
+		overLimit = append(overLimit, sel.Station)
+	}
 
 	return loadedEvalInputs{
 		nowUTC:                nowUTC,
@@ -335,8 +341,9 @@ func (s *Service) loadEvaluationInputs(
 		aerodrome:             adRef,
 		aerodromeName:         adRow.Name,
 		runways:               mapSeedRunways(bundle.runways),
-		selectedStations:      selected,
+		selectedStations:      kept[0],
 		missingPinnedStations: missingPins,
+		stationsOverLimit:     overLimit,
 	}, nil
 }
 
@@ -469,7 +476,7 @@ func (s *Service) fetchAndParseStations(
 	targets := make([]reqTarget, 0, len(selected))
 
 	for i, sel := range selected {
-		if stationSupportsReport(sel.Station, sourceMetar) {
+		if sel.Station.SupportsReport(sourceMetar) {
 			reqs = append(reqs, weather.FetchRequest{
 				StationICAO:   sel.Station.ICAO,
 				Kind:          weather.FetchKindMetar,
@@ -477,7 +484,7 @@ func (s *Service) fetchAndParseStations(
 			})
 			targets = append(targets, reqTarget{stationIdx: i, kind: sourceMetar})
 		}
-		if stationSupportsReport(sel.Station, sourceTaf) {
+		if sel.Station.SupportsReport(sourceTaf) {
 			reqs = append(reqs, weather.FetchRequest{StationICAO: sel.Station.ICAO, Kind: weather.FetchKindTaf})
 			targets = append(targets, reqTarget{stationIdx: i, kind: sourceTaf})
 		}
@@ -616,6 +623,7 @@ func buildQuickCheckEvalInput(
 	in loadedEvalInputs,
 	reports []StationReportInput,
 	loadedRules *rules.Rules,
+	stationLimit int,
 ) EvalInput {
 	wStart := in.etdUTC.Add(-time.Duration(in.effectiveBefore) * time.Minute)
 	wEnd := in.etdUTC.Add(time.Duration(in.effectiveAfter) * time.Minute)
@@ -641,9 +649,11 @@ func buildQuickCheckEvalInput(
 			CoreStart:             wStart,
 			CoreEnd:               wEnd,
 			MissingPinnedStations: in.missingPinnedStations,
+			StationsOverLimit:     in.stationsOverLimit,
 			Stations:              reports,
 		}},
-		Rules: loadedRules,
+		StationLimit: stationLimit,
+		Rules:        loadedRules,
 	}
 }
 
