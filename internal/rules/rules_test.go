@@ -18,7 +18,7 @@ func TestLoad_EmbeddedLimits(t *testing.T) {
 	require.NotNil(t, loaded)
 
 	assert.Equal(t, 1, loaded.SchemaVersion)
-	assert.Equal(t, "1.0.0", loaded.Version)
+	assert.Equal(t, "1.1.0", loaded.Version)
 	assert.Equal(t, "AT", loaded.Jurisdiction)
 	assert.Len(t, loaded.SHA256, 64)
 
@@ -269,13 +269,13 @@ func TestParse_RejectsInvalidDocuments(t *testing.T) {
 			wantErr: rules.ErrInvalidRules,
 		},
 		{
-			name: "removed eta_window_min rejected as unknown field",
-			payload: strings.Replace(
-				validBase,
-				"  etd_after_min: 60\n",
-				"  etd_after_min: 60\n  eta_window_min: 60\n",
-				1,
-			),
+			name:    "core ETA window wider than the ETA window rejected",
+			payload: strings.Replace(validBase, "core_eta_window_min: 30", "core_eta_window_min: 61", 1),
+			wantErr: rules.ErrInvalidRules,
+		},
+		{
+			name:    "missing ETA window rejected",
+			payload: strings.Replace(validBase, "  eta_window_min: 60\n", "", 1),
 			wantErr: rules.ErrInvalidRules,
 		},
 		{
@@ -380,6 +380,8 @@ jurisdiction: AT
 defaults:
   etd_before_min: 15
   etd_after_min: 60
+  eta_window_min: 60
+  core_eta_window_min: 30
   reference_max_distance_nm: 25.0
   reference_max_elev_diff_ft: 1500
   aircraft_crosswind_red_margin_kt: 3.0
