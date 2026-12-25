@@ -380,7 +380,6 @@ func TestEvaluate_RedOverridesMissingSupplementaryStation(t *testing.T) {
 		NowUTC:       now,
 		FlightKind:   briefing.FlightKindRoute,
 		ETD:          etd,
-		ETA:          &eta,
 		ETDBeforeMin: 15,
 		ETDAfterMin:  60,
 		TimeDisplay:  "utc",
@@ -448,7 +447,6 @@ func TestEvaluate_UnknownOverridesAmberAcrossAerodromes(t *testing.T) {
 		NowUTC:       now,
 		FlightKind:   briefing.FlightKindRoute,
 		ETD:          etd,
-		ETA:          &eta,
 		ETDBeforeMin: 15,
 		ETDAfterMin:  60,
 		TimeDisplay:  "utc",
@@ -979,7 +977,7 @@ func TestEvaluate_AlternatesInSeedAndOutOfSeed(t *testing.T) {
 		t.Parallel()
 
 		res, err := evaluateChecked(t, briefing.EvalInput{
-			NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etd, ETA: &etaDest,
+			NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etd,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{
@@ -1035,13 +1033,13 @@ func TestEvaluate_AlternatesInSeedAndOutOfSeed(t *testing.T) {
 		assert.Equal(t, briefing.RatingAmber, *findCheck(t, res.Findings, "LZA2", rules.CheckDaylight).Rating)
 	})
 
-	t.Run("out-of-seed alternate adds not_checked without altering green direction", func(t *testing.T) {
+	t.Run("alternate outside the seed bars green and is listed", func(t *testing.T) {
 		t.Parallel()
 
 		etdMorning := utcTime(2026, time.December, 26, 10, 0)
 		etaMorning := utcTime(2026, time.December, 26, 11, 0)
 		res, err := evaluateChecked(t, briefing.EvalInput{
-			NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etdMorning, ETA: &etaMorning,
+			NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etdMorning,
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{
@@ -1087,7 +1085,9 @@ func TestEvaluate_AlternatesInSeedAndOutOfSeed(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		assert.Equal(t, briefing.RatingGreen, res.AutoDirection.Rating)
+		assert.Equal(t, briefing.RatingPurple, res.AutoDirection.Rating)
+		require.NotNil(t, res.AutoDirection.SubType)
+		assert.Equal(t, briefing.SubTypeIncomplete, *res.AutoDirection.SubType)
 		for _, f := range res.Findings {
 			assert.NotEqual(t, "LZX9", f.Subject)
 		}
@@ -1113,7 +1113,7 @@ func TestEvaluate_ThunderstormAndFreezingPrecipRules(t *testing.T) {
 		t.Helper()
 		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindRoute,
-			ETD: utcTime(2026, time.December, 26, 11, 45), ETA: &eta,
+			ETD:          utcTime(2026, time.December, 26, 11, 45),
 			ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 			Aerodromes: []briefing.AerodromeEvalInput{{
@@ -1332,7 +1332,7 @@ func TestEvaluate_DepartureOnlyMetarRule(t *testing.T) {
 	destRep.MetarFetchedAt = now
 
 	res, err := evaluateChecked(t, briefing.EvalInput{
-		NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etd, ETA: &eta,
+		NowUTC: now, FlightKind: briefing.FlightKindRoute, ETD: etd,
 		ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
 		Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
 		Aerodromes: []briefing.AerodromeEvalInput{
