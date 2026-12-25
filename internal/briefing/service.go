@@ -168,26 +168,32 @@ func (s *Service) GetFlight(ctx context.Context, userID, flightID uuid.UUID) (Fl
 	return s.loadFlightDetailTx(ctx, userID, flightID)
 }
 
-// ListFlights lists the authenticated user's flights with their latest snapshot summary and newest job.
+// ListFlights lists the authenticated user's flights with their latest snapshot summary and newest job. The
+// second result is true when there are more flights than the limit.
 // ctx: Request context.
 // userID: Authenticated user UUID.
-// limit: Optional maximum number of rows (defaults to 50, capped at 200).
-func (s *Service) ListFlights(ctx context.Context, userID uuid.UUID, limit *int) ([]FlightSummary, error) {
+// limit: Optional maximum number of rows, 1 to 200, default 50.
+func (s *Service) ListFlights(ctx context.Context, userID uuid.UUID, limit *int) ([]FlightSummary, bool, error) {
 	if s.pool == nil {
-		return nil, ErrNilPool
+		return nil, false, ErrNilPool
 	}
-	effLimit := defaultFlightsListLimit
-	if limit != nil && *limit > 0 {
-		effLimit = min(*limit, maxFlightsListLimit)
+	effLimit, err := listLimit(limit, defaultFlightsListLimit, maxFlightsListLimit)
+	if err != nil {
+		return nil, false, err
 	}
 
 	q := sqlc.New(s.pool)
+	// one more row than asked for tells whether there are older ones
 	rows, err := q.ListFlightsByUser(ctx, sqlc.ListFlightsByUserParams{
 		UserID: userID,
-		Limit:  int32(effLimit),
+		Limit:  int32(effLimit) + 1, //nolint:gosec // listLimit bounds it
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to list flights: %w", err)
+		return nil, false, fmt.Errorf("failed to list flights: %w", err)
+	}
+	more := len(rows) > effLimit
+	if more {
+		rows = rows[:effLimit]
 	}
 
 	regCache := make(map[uuid.UUID]string)
@@ -196,7 +202,24 @@ func (s *Service) ListFlights(ctx context.Context, userID uuid.UUID, limit *int)
 		regLabel := resolveCachedRegistrationLabel(ctx, q, userID, r.RegistrationID, regCache)
 		items = append(items, mapListedFlightSummary(r, regLabel))
 	}
-	return items, nil
+	return items, more, nil
+}
+
+// listLimit returns the number of entries of a list, the default without a limit.
+func listLimit(limit *int, fallback, highest int) (int, error) {
+	if limit == nil {
+		return fallback, nil
+	}
+	if *limit < 1 || *limit > highest {
+		field := "limit"
+		return 0, &ValidationError{Messages: []profiles.Message{{
+			Severity: profiles.SeverityError,
+			Code:     "invalid_limit",
+			Field:    &field,
+			Message:  fmt.Sprintf("limit must be between 1 and %d", highest),
+		}}}
+	}
+	return *limit, nil
 }
 
 // MarkFlightBriefed marks a flight as briefed against snapshotID (or the latest snapshot when nil).

@@ -724,7 +724,7 @@ paths:
         - name: limit
           in: query
           required: false
-          description: Maximum number of flights to return (1 to 200, default 50)
+          description: Maximum number of flights to return (1 to 200, default 50); values outside this range return 422
           schema:
             type: integer
             minimum: 1
@@ -1021,7 +1021,7 @@ paths:
         - name: limit
           in: query
           required: false
-          description: Maximum number of runs to return (1 to 200, default 50)
+          description: Maximum number of runs to return (1 to 200, default 50); values outside this range return 422
           schema:
             type: integer
             minimum: 1
@@ -1742,6 +1742,10 @@ components:
           type: string
           maxLength: 128
           nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: "`null` or an empty text removes it, a missing field stays as it is"
         units:
           $ref: "#/components/schemas/Units"
         time_display:
@@ -1752,6 +1756,10 @@ components:
           allOf:
             - $ref: "#/components/schemas/EtdDefaultRule"
           nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: "`null` removes it, a missing field stays as it is"
         preferred_registration_id:
           type: string
           format: uuid
@@ -3699,11 +3707,15 @@ components:
       type: object
       required:
         - items
+        - has_more
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/BriefingJobListItem"
+        has_more:
+          type: boolean
+          description: true when older entries exist beyond `limit`
 
     BriefingJobListItem:
       type: object
@@ -3899,11 +3911,15 @@ components:
       type: object
       required:
         - items
+        - has_more
       properties:
         items:
           type: array
           items:
             $ref: "#/components/schemas/FlightSummary"
+        has_more:
+          type: boolean
+          description: true when older entries exist beyond `limit`
 
     FlightDetail:
       type: object

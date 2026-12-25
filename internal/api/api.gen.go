@@ -1294,7 +1294,9 @@ type BriefingJobFlight struct {
 
 // BriefingJobList defines model for BriefingJobList.
 type BriefingJobList struct {
-	Items []BriefingJobListItem `json:"items"`
+	// HasMore true when older entries exist beyond `limit`
+	HasMore bool                  `json:"has_more"`
+	Items   []BriefingJobListItem `json:"items"`
 }
 
 // BriefingJobListItem defines model for BriefingJobListItem.
@@ -1506,7 +1508,9 @@ type FlightDetail struct {
 
 // FlightList defines model for FlightList.
 type FlightList struct {
-	Items []FlightSummary `json:"items"`
+	// HasMore true when older entries exist beyond `limit`
+	HasMore bool            `json:"has_more"`
+	Items   []FlightSummary `json:"items"`
 }
 
 // FlightPatch a missing field stays as it is
@@ -2070,17 +2074,21 @@ type Settings struct {
 
 // SettingsPatch defines model for SettingsPatch.
 type SettingsPatch struct {
-	ClearEtdAfterMinDefault    *bool               `json:"clear_etd_after_min_default,omitempty"`
-	ClearEtdBeforeMinDefault   *bool               `json:"clear_etd_before_min_default,omitempty"`
-	ClearPreferredRegistration *bool               `json:"clear_preferred_registration,omitempty"`
-	DisplayName                *string             `json:"display_name"`
-	EtdAfterMinDefault         *int                `json:"etd_after_min_default"`
-	EtdBeforeMinDefault        *int                `json:"etd_before_min_default"`
-	EtdDefaultRule             *EtdDefaultRule     `json:"etd_default_rule"`
-	PreferredRegistrationId    *openapi_types.UUID `json:"preferred_registration_id"`
-	Theme                      *Theme              `json:"theme,omitempty"`
-	TimeDisplay                *TimeDisplay        `json:"time_display,omitempty"`
-	Units                      *Units              `json:"units,omitempty"`
+	ClearEtdAfterMinDefault    *bool `json:"clear_etd_after_min_default,omitempty"`
+	ClearEtdBeforeMinDefault   *bool `json:"clear_etd_before_min_default,omitempty"`
+	ClearPreferredRegistration *bool `json:"clear_preferred_registration,omitempty"`
+
+	// DisplayName `null` or an empty text removes it, a missing field stays as it is
+	DisplayName         TextPatch `json:"display_name,omitempty"`
+	EtdAfterMinDefault  *int      `json:"etd_after_min_default"`
+	EtdBeforeMinDefault *int      `json:"etd_before_min_default"`
+
+	// EtdDefaultRule `null` removes it, a missing field stays as it is
+	EtdDefaultRule          TextPatch           `json:"etd_default_rule,omitempty"`
+	PreferredRegistrationId *openapi_types.UUID `json:"preferred_registration_id"`
+	Theme                   *Theme              `json:"theme,omitempty"`
+	TimeDisplay             *TimeDisplay        `json:"time_display,omitempty"`
+	Units                   *Units              `json:"units,omitempty"`
 }
 
 // SnapshotChangeItem defines model for SnapshotChangeItem.
@@ -2242,13 +2250,13 @@ type AuthLoginParams struct {
 
 // ListBriefingJobsParams defines parameters for ListBriefingJobs.
 type ListBriefingJobsParams struct {
-	// Limit Maximum number of runs to return (1 to 200, default 50)
+	// Limit Maximum number of runs to return (1 to 200, default 50); values outside this range return 422
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListFlightsParams defines parameters for ListFlights.
 type ListFlightsParams struct {
-	// Limit Maximum number of flights to return (1 to 200, default 50)
+	// Limit Maximum number of flights to return (1 to 200, default 50); values outside this range return 422
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 

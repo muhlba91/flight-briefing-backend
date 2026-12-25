@@ -6,6 +6,8 @@ import "encoding/json"
 type TextPatch struct {
 	// Value is nil when the field is missing, and empty when it is null.
 	Value *string
+	// Null is true when the field is null.
+	Null bool
 }
 
 // UnmarshalJSON reads a text or null.
@@ -16,5 +18,6 @@ func (p *TextPatch) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	p.Value = &text
+	p.Null = string(data) == "null"
 	return nil
 }
