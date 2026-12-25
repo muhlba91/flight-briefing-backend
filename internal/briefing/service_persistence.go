@@ -167,21 +167,26 @@ func resolveCachedRegistrationLabel(
 	userID uuid.UUID,
 	regID *uuid.UUID,
 	cache map[uuid.UUID]string,
-) *string {
+) (string, error) {
 	if regID == nil {
+		return "", nil
+	}
+	if label, ok := cache[*regID]; ok {
+		return label, nil
+	}
+	label, err := loadRegistrationLabel(ctx, q, userID, *regID)
+	if err != nil {
+		return "", err
+	}
+	cache[*regID] = label
+	return label, nil
+}
+
+func optionalText(text string) *string {
+	if text == "" {
 		return nil
 	}
-	if lbl, ok := cache[*regID]; ok {
-		cp := lbl
-		return &cp
-	}
-	loaded, err := loadRegistrationLabel(ctx, q, userID, *regID)
-	if err != nil || loaded == nil {
-		return nil
-	}
-	cache[*regID] = *loaded
-	cp := *loaded
-	return &cp
+	return &text
 }
 
 func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) FlightSummary {
@@ -393,7 +398,7 @@ func loadSeedAerodromeBundle(
 		return seedAerodromeBundle{}, err
 	}
 	if bundle.seedInfo.ID == nil {
-		return seedAerodromeBundle{}, ErrAerodromeNotFound
+		return seedAerodromeBundle{}, ErrNoReferenceData
 	}
 
 	bundle.aerodrome, err = q.GetSeedAerodromeByVersionAndICAO(
@@ -976,9 +981,10 @@ func loadFlightDetailInTx(
 	var regLabel *string
 	if flight.RegistrationID != nil {
 		loaded, err := loadRegistrationLabel(ctx, q, userID, *flight.RegistrationID)
-		if err == nil {
-			regLabel = loaded
+		if err != nil {
+			return FlightDetail{}, err
 		}
+		regLabel = optionalText(loaded)
 	}
 
 	var latestSnap *SnapshotDetail
@@ -1359,16 +1365,18 @@ func loadRegistrationLabel(
 	q *sqlc.Queries,
 	userID uuid.UUID,
 	regID uuid.UUID,
-) (*string, error) {
+) (string, error) {
 	row, err := q.GetRegistrationByIDIncludingDeleted(ctx, sqlc.GetRegistrationByIDIncludingDeletedParams{
 		ID:     regID,
 		UserID: userID,
 	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to load registration label: %w", err)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
 	}
-	lbl := row.Registration
-	return &lbl, nil
+	if err != nil {
+		return "", fmt.Errorf("failed to load registration label: %w", err)
+	}
+	return row.Registration, nil
 }
 
 func resolvePreferredAircraft(

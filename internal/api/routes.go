@@ -48,7 +48,7 @@ func (h Handler) PreviewRoute(
 				ValidationErrorResponseJSONResponse: validationError(invalid.Messages),
 			}, nil
 		case errors.Is(err, briefing.ErrRegistrationNotFound):
-			return PreviewRoute404JSONResponse(statusError(http.StatusNotFound)), nil
+			return PreviewRoute404JSONResponse(codedError(http.StatusNotFound, ErrorCodeRegistrationNotFound)), nil
 		case errors.Is(err, briefing.ErrInactiveRegistration):
 			return PreviewRoute422JSONResponse{
 				ValidationErrorResponseJSONResponse: inactiveRegistrationValidationError(),

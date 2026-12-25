@@ -39,7 +39,9 @@ paths:
             type: string
       responses:
         "302":
-          description: redirect to the OIDC provider
+          description: >-
+            redirect to the OIDC provider, or to `/login?error=login_unavailable` when the login cannot start and to
+            `/login?error=rate_limited` after too many requests
           headers:
             Location:
               required: true
@@ -47,8 +49,6 @@ paths:
                 type: string
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
-        "429":
-          $ref: "#/components/responses/TooManyRequestsResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -79,7 +79,10 @@ paths:
             type: string
       responses:
         "302":
-          description: redirect back to the application after establishing the session, or to /login?error=access_denied|invalid_state|auth_failed on callback errors
+          description: >-
+            redirect back to the application after establishing the session, or to `/login?error=access_denied` when the
+            provider refuses the sign-in, `account_not_allowed` when the account is not allowed, `invalid_state` or
+            `auth_failed` on callback errors and `rate_limited` after too many requests
           headers:
             Location:
               required: true
@@ -87,8 +90,6 @@ paths:
                 type: string
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
-        "429":
-          $ref: "#/components/responses/TooManyRequestsResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -769,7 +770,7 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
         "503":
-          $ref: "#/components/responses/BriefingQueueFullResponse"
+          $ref: "#/components/responses/BriefingUnavailableResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -921,7 +922,7 @@ paths:
         "429":
           $ref: "#/components/responses/RefreshCooldownResponse"
         "503":
-          $ref: "#/components/responses/BriefingQueueFullResponse"
+          $ref: "#/components/responses/BriefingUnavailableResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
 
@@ -1153,11 +1154,17 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
-    BriefingQueueFullResponse:
-      description: the queue of briefing runs is full, nothing was created or queued
+    BriefingUnavailableResponse:
+      description: >-
+        nothing was created or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set.
+        `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
       headers:
         Retry-After:
-          $ref: "#/components/headers/RetryAfter"
+          description: seconds to wait before the request can succeed
+          required: false
+          schema:
+            type: integer
+            minimum: 1
       content:
         application/json:
           schema:
@@ -1194,8 +1201,8 @@ components:
     ErrorCode:
       type: string
       description: >-
-        Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer
-        of a gateway.
+        Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also
+        from the answer of a gateway.
         `refresh_cooldown`: the newest run of the flight succeeded too recently.
         `rate_limited`: too many requests to `/api/auth/`.
         `briefing_queue_full`: nothing was created or queued.
@@ -1204,6 +1211,15 @@ components:
         `revision_not_confirmable`: not the newest revision, or already confirmed.
         `aircraft_type_in_use`: registrations of the type still exist.
         `no_snapshot`: the flight has no briefing yet.
+        `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data.
+        `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does
+        not exist.
+        `snapshot_not_found`: the briefing to mark does not exist.
+        `reference_data_missing`: no reference data is loaded, nothing was created or queued.
+        `request_timeout`: the request body took too long, nothing was changed.
+        `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps.
+        `account_not_allowed`: the account is not allowed anymore.
+        A 404 for the resource in the path has no code.
       enum:
         - refresh_cooldown
         - rate_limited
@@ -1214,6 +1230,14 @@ components:
         - revision_not_confirmable
         - aircraft_type_in_use
         - no_snapshot
+        - aerodrome_not_found
+        - registration_not_found
+        - aircraft_type_not_found
+        - snapshot_not_found
+        - reference_data_missing
+        - request_timeout
+        - csrf_rejected
+        - account_not_allowed
 
     MessageSeverity:
       type: string
@@ -1412,6 +1436,7 @@ components:
           type: number
           format: double
           nullable: true
+          description: null when only the code is known
         reference_data:
           type: boolean
 
@@ -3376,6 +3401,9 @@ components:
           type: string
           format: date-time
           nullable: true
+          description: >-
+            with `not_yet_available` the time the report is expected: the opening time of a station which has not opened
+            yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
         distance_nm:
           type: number
           format: double
@@ -3460,6 +3488,9 @@ components:
           type: string
           format: date-time
           nullable: true
+          description: >-
+            with `not_yet_available` the time the report is expected: the opening time of a station which has not opened
+            yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
         substitute:
           type: string
           nullable: true

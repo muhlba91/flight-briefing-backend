@@ -779,9 +779,9 @@ func TestPreviewRoute_Rejects(t *testing.T) {
 			http.StatusUnprocessableEntity,
 			"inactive_registration", "registration_id",
 		},
-		"deleted aircraft": {send, map[string]any{"flightplan_xml": plan, "registration_id": deleted}, http.StatusNotFound, "", ""},
+		"deleted aircraft": {send, map[string]any{"flightplan_xml": plan, "registration_id": deleted}, http.StatusNotFound, "registration_not_found", ""},
 		"aircraft of another user": {
-			foreignSend, map[string]any{"flightplan_xml": plan, "registration_id": foreign}, http.StatusNotFound, "", "",
+			foreignSend, map[string]any{"flightplan_xml": plan, "registration_id": foreign}, http.StatusNotFound, "registration_not_found", "",
 		},
 		"stored field": {send, map[string]any{"flightplan_xml": plan, "title": "a"}, http.StatusUnprocessableEntity, "unknown_field", "title"},
 	} {
@@ -790,7 +790,9 @@ func TestPreviewRoute_Rejects(t *testing.T) {
 
 			require.Equal(t, tc.status, w.Code, w.Body.String())
 			assert.NotContains(t, w.Body.String(), "secret")
-			if tc.code != "" {
+			if tc.status == http.StatusNotFound {
+				assert.Contains(t, w.Body.String(), `"code":"`+tc.code+`"`)
+			} else if tc.code != "" {
 				var rejection api.ValidationError
 				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rejection))
 				require.NotEmpty(t, rejection.Messages)

@@ -33,7 +33,7 @@ The backend of a briefing assistant for VFR (visual flight rules) flights. The r
 ## Working Rules
 
 - Change `api/openapi.yaml` and `internal/db/queries/*.sql` first, then run `make generate`; never edit generated code.
-- API error responses carry the HTTP status text and, on each 409 and on a 429 or 503 a client can act on, a `code` from `ErrorCode`. Only the validation messages of a 422 and the blocking registration names of a 409 aircraft type delete conflict are added. `/metrics` failures answer a fixed message. Details go to the log.
+- API error responses carry the HTTP status text and, on each 409 and on a 403, 404, 408, 429 or 503 a client can act on, a `code` from `ErrorCode`. Only the validation messages of a 422 and the blocking registration names of a 409 aircraft type delete conflict are added. A 404 for the resource of the path has none. `/metrics` failures answer a fixed message. Details go to the log.
 - Ask the owner before adding a dependency.
 - Write in the owner's style: use the `style-write` skill, from the style guide, before creating a file or text.
 - Work on a branch; `main` takes changes through pull requests, and the owner merges; only automated dependency updates merge by themselves.

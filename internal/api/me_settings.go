@@ -74,7 +74,11 @@ func (h Handler) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 		resp.DefaultSeedValidTo = toDatePtr(manifest.ValidTo)
 		resp.DefaultSeedStatus = seedStatusFromRow(manifest, h.nowUTC())
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		h.log().WarnContext(ctx, "failed to load seed manifest for /api/me", slog.Any(logging.KeyError, err))
+		h.log().ErrorContext(ctx, "failed to load seed manifest", slog.Any(logging.KeyError, err))
+		return GetMedefaultJSONResponse{
+			Body:       statusError(http.StatusInternalServerError),
+			StatusCode: http.StatusInternalServerError,
+		}, nil
 	}
 
 	return GetMe200JSONResponse(resp), nil
@@ -226,7 +230,9 @@ func (h Handler) lockPreferredRegistrationForPatch(
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, false, PatchSettings404JSONResponse(statusError(http.StatusNotFound)), nil
+			return nil, false, PatchSettings404JSONResponse(
+				codedError(http.StatusNotFound, ErrorCodeRegistrationNotFound),
+			), nil
 		}
 		return nil, false, nil, fmt.Errorf("failed to lock preferred registration: %w", err)
 	}

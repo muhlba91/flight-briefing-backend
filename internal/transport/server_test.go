@@ -1,6 +1,7 @@
 package transport_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -349,6 +350,32 @@ func TestNew_BodyLimit(t *testing.T) {
 			assert.Equal(t, tc.status, w.Code)
 		})
 	}
+}
+
+func TestNew_BodyWhichArrivesTooSlowly(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewUnstartedServer(transport.New(logging.New(io.Discard), api.Handler{}).API)
+	server.Config.ReadTimeout = 200 * time.Millisecond
+	server.Start()
+	t.Cleanup(server.Close)
+	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", server.Listener.Addr().String())
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+
+	// the rest of the declared length never follows
+	_, err = io.WriteString(conn, "POST /api/imports HTTP/1.1\r\nHost: example.test\r\n"+
+		"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusRequestTimeout, resp.StatusCode)
+	assert.JSONEq(t, `{"message":"Request Timeout","code":"request_timeout"}`, string(body))
 }
 
 func TestServers_Serve(t *testing.T) {

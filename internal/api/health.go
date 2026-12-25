@@ -36,6 +36,7 @@ const (
 var (
 	errStaleRevision = errors.New("stale base revision number")
 	errNotFound      = errors.New("resource not found")
+	errTypeNotFound  = errors.New("aircraft type of the request not found")
 )
 
 type aircraftTypeDeleteConflictError struct {
@@ -278,7 +279,7 @@ func toInt32Ptr(v *int) *int32 {
 // conflictError returns the 409 body of a save which another save or another entry of the user prevented.
 func conflictError(err error) (Error, bool) {
 	if errors.Is(err, errStaleRevision) {
-		return codedError(http.StatusConflict, StaleRevision), true
+		return codedError(http.StatusConflict, ErrorCodeStaleRevision), true
 	}
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != pgCodeUniqueViolation {
@@ -286,12 +287,12 @@ func conflictError(err error) (Error, bool) {
 	}
 	switch pgErr.ConstraintName {
 	case "uq_aircraft_type_user_code_active":
-		return codedError(http.StatusConflict, DuplicateAircraftTypeCode), true
+		return codedError(http.StatusConflict, ErrorCodeDuplicateAircraftTypeCode), true
 	case "uq_registration_user_reg_active":
-		return codedError(http.StatusConflict, DuplicateRegistration), true
+		return codedError(http.StatusConflict, ErrorCodeDuplicateRegistration), true
 	default:
 		// the other unique keys of a save number revisions, so a concurrent save took the number
-		return codedError(http.StatusConflict, StaleRevision), true
+		return codedError(http.StatusConflict, ErrorCodeStaleRevision), true
 	}
 }
 

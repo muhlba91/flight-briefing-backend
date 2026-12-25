@@ -164,8 +164,15 @@ func (w *JobWorker) RefreshFlight(ctx context.Context, userID, flightID uuid.UUI
 		if flight.TargetAerodrome == nil {
 			return ErrAerodromeNotFound
 		}
-		if err := w.checkRefreshCooldown(txCtx, q, userID, flightID); err != nil {
+		seed, _, err := loadSeedInfo(txCtx, q)
+		if err != nil {
 			return err
+		}
+		if seed.ID == nil {
+			return ErrNoReferenceData
+		}
+		if cooldownErr := w.checkRefreshCooldown(txCtx, q, userID, flightID); cooldownErr != nil {
+			return cooldownErr
 		}
 		return w.checkQueueLimits(txCtx, q, userID)
 	}

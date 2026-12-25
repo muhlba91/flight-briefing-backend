@@ -76,6 +76,15 @@ func extractRejectedImportMeta(rawBody []byte, kindPattern *regexp.Regexp) (*api
 	return nil, rawBody
 }
 
+// statusBody is the answer of a status, with the code of one which a client can act on.
+func statusBody(status int) api.Error {
+	body := api.Error{Message: http.StatusText(status)}
+	if status == http.StatusRequestTimeout {
+		body.Code = new(api.ErrorCodeRequestTimeout)
+	}
+	return body
+}
+
 // errorHandler answers with the status text only (or structured validation messages on 422),
 // so that no internal detail reaches the client. The error itself is logged by the request logger.
 func errorHandler(logger *slog.Logger) echo.HTTPErrorHandler {
@@ -112,7 +121,7 @@ func errorHandler(logger *slog.Logger) echo.HTTPErrorHandler {
 		if c.Request().Method == http.MethodHead {
 			wErr = c.NoContent(status)
 		} else {
-			wErr = c.JSON(status, api.Error{Message: http.StatusText(status)})
+			wErr = c.JSON(status, statusBody(status))
 		}
 		if wErr != nil {
 			logger.ErrorContext(c.Request().Context(), "failed to write the error response",

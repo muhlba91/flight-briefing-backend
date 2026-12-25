@@ -254,7 +254,7 @@ func (h Handler) DeleteAircraftType(
 			return DeleteAircraftType409JSONResponse{
 				AircraftTypeDeleteConflictResponseJSONResponse: AircraftTypeDeleteConflictResponseJSONResponse{
 					Message:       http.StatusText(http.StatusConflict),
-					Code:          new(AircraftTypeInUse),
+					Code:          new(ErrorCodeAircraftTypeInUse),
 					Registrations: conflictErr.registrations,
 				},
 			}, nil
@@ -339,7 +339,9 @@ func (h Handler) ConfirmAircraftTypeRevision(
 		}, nil
 	}
 	if request.Rev < 1 || request.Rev > math.MaxInt32 {
-		return ConfirmAircraftTypeRevision409JSONResponse(codedError(http.StatusConflict, RevisionNotConfirmable)), nil
+		return ConfirmAircraftTypeRevision409JSONResponse(
+			codedError(http.StatusConflict, ErrorCodeRevisionNotConfirmable),
+		), nil
 	}
 
 	q := sqlc.New(h.pool)
@@ -366,7 +368,7 @@ func (h Handler) ConfirmAircraftTypeRevision(
 	}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ConfirmAircraftTypeRevision409JSONResponse(
-				codedError(http.StatusConflict, RevisionNotConfirmable),
+				codedError(http.StatusConflict, ErrorCodeRevisionNotConfirmable),
 			), nil
 		}
 		h.log().ErrorContext(ctx, "failed to confirm aircraft type revision", slog.Any(logging.KeyError, err))

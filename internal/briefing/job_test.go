@@ -1091,6 +1091,21 @@ func TestJobWorker_SkewedClockKeepsLeases(t *testing.T) {
 	}
 }
 
+func TestJobWorker_NoReferenceDataIsRetried(t *testing.T) {
+	env := newJobEnv(t)
+	cfg := idleConfig()
+	worker := env.worker(cfg)
+	job := env.enqueue(t, worker, env.flight(t, "LZZ1", nil))
+	env.exec(t, `UPDATE reference.source_manifest SET current_version_id = NULL`)
+
+	env.start(t, cfg)
+
+	done := env.awaitState(t, job.ID, briefing.JobStateFailed)
+	assert.Equal(t, cfg.MaxAttempts, done.Attempt)
+	require.NotNil(t, done.ErrorCode)
+	assert.Equal(t, briefing.JobErrorInternal, *done.ErrorCode)
+}
+
 func TestJobWorker_InputsChangingDuringRun(t *testing.T) {
 	ctx := context.Background()
 	minimaID := uuid.Must(uuid.NewV7())
@@ -1178,12 +1193,12 @@ func TestJobWorker_InputsChangingDuringRun(t *testing.T) {
 			},
 		},
 		{
-			name: "an aerodrome leaving the seed restarts the run",
+			name: "the reference data leaving the database is retried",
 			change: func(t *testing.T, env *jobEnv, _ uuid.UUID) {
 				t.Helper()
 				env.exec(t, `UPDATE reference.source_manifest SET current_version_id = NULL WHERE source = 'seed'`)
 			},
-			attempt: 2,
+			attempt: 3,
 			state:   briefing.JobStateFailed,
 		},
 		{

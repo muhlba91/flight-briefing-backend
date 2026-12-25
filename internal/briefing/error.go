@@ -10,6 +10,8 @@ import (
 var (
 	// ErrAerodromeNotFound indicates the requested aerodrome ICAO is not in the active reference seed.
 	ErrAerodromeNotFound = errors.New("aerodrome not found in active reference seed")
+	// ErrNoReferenceData indicates no reference seed is loaded.
+	ErrNoReferenceData = errors.New("no reference data is loaded")
 	// ErrFlightNotFound indicates the requested flight does not exist for the authenticated user.
 	ErrFlightNotFound = errors.New("flight not found")
 	// ErrJobNotFound indicates no briefing job, or for a cancel no active one, matches the job, flight and user.
