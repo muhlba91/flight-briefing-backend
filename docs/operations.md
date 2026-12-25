@@ -50,6 +50,8 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `AWC_TAF_CACHE_TTL` | `serve` | no | `40m` | Longest time a TAF is cached; at least `AWC_CACHE_RECHECK` |
 | `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached, and the whole time for a `SPECI`, an answer without a usable current report or one with an unreadable or future line |
 | `AWC_MAX_CONCURRENCY` | `serve` | no | `8` | Global outbound NOAA AWC concurrency cap |
+| `AWC_REQUESTS_PER_MINUTE` | `serve` | no | `60` | NOAA AWC requests per minute and process, retries included; positive, and together with `AWC_REQUEST_BURST` at most 100 |
+| `AWC_REQUEST_BURST` | `serve` | no | `40` | Requests which may be sent at once; positive, and together with `AWC_REQUESTS_PER_MINUTE` at most 100 |
 | `BRIEFING_MAX_STATIONS` | `serve` | no | `20` | Weather stations a briefing uses at most, each counted once; at least 3. With a low value, a station added for a missing METAR or TAF is the first one left out |
 | `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime |
 | `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime |
@@ -80,7 +82,7 @@ Weather is fetched by briefing jobs, not inside HTTP requests. The budgets are:
 
 | Layer | Budget | Notes |
 | --- | --- | --- |
-| Outbound weather fetch deadline | 40 s | Caps the upstream METAR/TAF wait per station and job attempt; stations are fetched at the same time |
+| Outbound weather fetch deadline | 40 s | Caps the METAR/TAF wait per station and job attempt, including the waits for a concurrency slot and the request limit, which end after 39 s; stations are fetched at the same time |
 | HTTP server write timeout | 60 s | Limits writing a response; requests do not wait for weather |
 | Lease renewal and loading of the inputs of a briefing job | 10 s | A renewal which gets no answer is tried again at the next `JOB_RENEW_INTERVAL` |
 | Briefing job release | 10 s | On `SIGINT` or `SIGTERM` the worker stops claiming and releases its jobs before HTTP drains |
@@ -89,6 +91,8 @@ Weather is fetched by briefing jobs, not inside HTTP requests. The budgets are:
 | Gateway/proxy read and write timeout | >= 65 s | Minimum upstream proxy timeout which covers the 60 s server write timeout |
 
 A job which is not released, for example after `SIGKILL`, is taken over by a sweeper once its lease expires.
+
+When the NOAA AWC request limit is reached, up to `AWC_MAX_CONCURRENCY` requests wait for it, measured by `weather_awc_rate_limit_wait_seconds`. All others wait for a slot, measured by `weather_awc_semaphore_wait_seconds`. A request which is refused because its turn would come too late counts as about 0 s in the first one.
 
 ## Briefing Job Metrics and Alerts
 

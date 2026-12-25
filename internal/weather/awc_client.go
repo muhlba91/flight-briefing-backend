@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
+	"golang.org/x/time/rate"
 )
 
 // AWCConfig configures the NOAA Aviation Weather Center Data API HTTP client.
@@ -38,6 +39,10 @@ type AWCConfig struct {
 	RetryBackoff time.Duration
 	// MaxConcurrency caps simultaneous outbound requests globally across the client, defaults to 8.
 	MaxConcurrency int
+	// RequestsPerMinute is the rate of outbound requests of the client, retries included, defaults to 60.
+	RequestsPerMinute int
+	// RequestBurst is the number of requests which may be sent at once, defaults to 40.
+	RequestBurst int
 	// UserAgent is the HTTP User-Agent header value, defaults to DefaultUserAgent.
 	UserAgent string
 	// HTTPClient optionally supplies a custom HTTP client; defaults to a client using Timeout.
@@ -60,6 +65,7 @@ type AWCClient struct {
 	metrics *Metrics
 	now     func() time.Time
 	sem     chan struct{}
+	limiter *rate.Limiter
 
 	mu    sync.RWMutex
 	cache map[string]cacheEntry
@@ -88,7 +94,9 @@ func NewAWCClient(cfg AWCConfig, metrics *Metrics) *AWCClient {
 		metrics: metrics,
 		now:     normalized.Now,
 		sem:     make(chan struct{}, normalized.MaxConcurrency),
-		cache:   make(map[string]cacheEntry),
+		limiter: rate.NewLimiter(rate.Limit(float64(normalized.RequestsPerMinute)/time.Minute.Seconds()),
+			normalized.RequestBurst),
+		cache: make(map[string]cacheEntry),
 	}
 }
 
@@ -151,18 +159,18 @@ func (c *AWCClient) fetch(ctx context.Context, request FetchRequest) (FetchResul
 		return FetchResult{}, err
 	}
 
-	maxUpstreamTimeout := c.cfg.Timeout*DefaultMaxRetryAttempts + c.cfg.RetryBackoff
 	ch := c.sf.DoChan(key, func() (any, error) {
 		fetchNow := c.now().UTC()
 		if cached, ok, cachedErr := c.lookupCache(key, kind, fetchNow, false); ok {
 			return cached, cachedErr
 		}
-		detachedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maxUpstreamTimeout)
-		defer cancel()
-
-		res, retryAfter, fetchErr := c.doFetchWithRetry(detachedCtx, kind, icao)
+		// detached, so that the cancel of the first caller does not end the fetch which others share
+		res, retryAfter, fetchErr := c.doFetchWithRetry(context.WithoutCancel(ctx), kind, icao)
 		if fetchErr != nil {
-			c.storeFailureCooldown(key, c.now().UTC(), fetchErr, retryAfter)
+			// a fetch which got no turn says nothing about the station, so the next one asks again
+			if !errors.Is(fetchErr, ErrRequestWait) {
+				c.storeFailureCooldown(key, c.now().UTC(), fetchErr, retryAfter)
+			}
 			return FetchResult{}, fetchErr
 		}
 		c.storeCache(key, res, request.MetarInterval)
@@ -260,7 +268,27 @@ func (c *AWCClient) evictCacheLocked(now time.Time, incomingKey string) {
 	}
 }
 
+// awaitRequest waits for a concurrency slot, which the caller releases, and then for a request token of the rate
+// limit. The token comes last, so that it stands for a request which is sent now.
+func (c *AWCClient) awaitRequest(ctx context.Context) error {
+	if err := c.acquireSem(ctx); err != nil {
+		return err
+	}
+	waitStart := time.Now()
+	// fails at once, without taking a token, when the token would come after the deadline
+	err := c.limiter.Wait(ctx)
+	c.metrics.recordRateLimitWait(time.Since(waitStart).Seconds())
+	if err != nil {
+		c.releaseSem()
+	}
+	return err
+}
+
 func (c *AWCClient) acquireSem(ctx context.Context) error {
+	// select would take a free slot half of the time
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	waitStart := time.Now()
 	select {
 	case c.sem <- struct{}{}:
@@ -279,18 +307,32 @@ func (c *AWCClient) releaseSem() {
 func (c *AWCClient) doFetchWithRetry(ctx context.Context, kind, icao string) (FetchResult, time.Duration, error) {
 	endpoint := c.buildEndpointURL(kind, icao)
 
+	// limits all waits of this fetch; each request has a timeout of its own, which they do not shorten
+	waitCtx, cancelWait := context.WithTimeout(ctx, MaxRequestWait)
+	defer cancelWait()
+
 	var (
 		lastErr        error
 		lastRetryAfter time.Duration
 	)
 	for attempt := range DefaultMaxRetryAttempts {
-		if err := c.acquireSem(ctx); err != nil {
-			return FetchResult{}, lastRetryAfter, err
+		if attempt > 0 {
+			// without a slot, so that other stations are fetched in the meantime
+			select {
+			case <-time.After(c.cfg.RetryBackoff):
+			case <-waitCtx.Done():
+			}
+		}
+		if err := c.awaitRequest(waitCtx); err != nil {
+			// the failure of a first request stands, so that it is remembered
+			if lastErr != nil {
+				break
+			}
+			return FetchResult{}, 0, fmt.Errorf("%w for %s %s: %w", ErrRequestWait, kind, icao, err)
 		}
 
 		start := c.now().UTC()
-		res, retryable, retryAfter, reqErr := c.doSingleRequest(ctx, kind, icao, endpoint)
-		c.releaseSem()
+		res, retryable, retryAfter, reqErr := c.sendInSlot(ctx, kind, icao, endpoint)
 
 		elapsed := c.now().UTC().Sub(start).Seconds()
 		if elapsed < 0 {
@@ -305,25 +347,29 @@ func (c *AWCClient) doFetchWithRetry(ctx context.Context, kind, icao string) (Fe
 		c.metrics.recordRequest(kind, "error", elapsed)
 		lastErr = reqErr
 		lastRetryAfter = retryAfter
-		if !retryable || attempt == DefaultMaxRetryAttempts-1 || ctx.Err() != nil {
+		if !retryable {
 			break
-		}
-		if err := waitBackoff(ctx, c.cfg.RetryBackoff); err != nil {
-			return FetchResult{}, lastRetryAfter, err
 		}
 	}
 	return FetchResult{}, lastRetryAfter, lastErr
 }
 
-func waitBackoff(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+// sendInSlot sends one request with its own timeout and releases the slot which awaitRequest took.
+func (c *AWCClient) sendInSlot(
+	ctx context.Context,
+	kind string,
+	icao string,
+	endpoint string,
+) (FetchResult, bool, time.Duration, error) {
+	defer c.releaseSem()
+	requestCtx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
+	defer cancel()
+	return c.doSingleRequest(requestCtx, kind, icao, endpoint)
+}
+
+// isRetryable is false for a timeout, as the retry would likely run into it again.
+func isRetryable(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 func (c *AWCClient) doSingleRequest(
@@ -340,8 +386,7 @@ func (c *AWCClient) doSingleRequest(
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		retryable := ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
-		return FetchResult{}, retryable, 0, fmt.Errorf("failed to fetch %s for %s: %w", kind, icao, err)
+		return FetchResult{}, isRetryable(ctx, err), 0, fmt.Errorf("failed to fetch %s for %s: %w", kind, icao, err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -373,7 +418,7 @@ func (c *AWCClient) doSingleRequest(
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxAWCResponseBytes+1))
 	if err != nil {
-		retryable := ctx.Err() == nil
+		retryable := isRetryable(ctx, err)
 		return FetchResult{}, retryable, 0, fmt.Errorf("failed to read %s response for %s: %w", kind, icao, err)
 	}
 	if len(raw) > MaxAWCResponseBytes {
@@ -546,6 +591,12 @@ func normalizeAWCConfig(cfg AWCConfig) AWCConfig {
 	}
 	if out.MaxConcurrency <= 0 {
 		out.MaxConcurrency = DefaultMaxConcurrency
+	}
+	if out.RequestsPerMinute <= 0 {
+		out.RequestsPerMinute = DefaultRequestsPerMinute
+	}
+	if out.RequestBurst <= 0 {
+		out.RequestBurst = DefaultRequestBurst
 	}
 	if strings.TrimSpace(out.UserAgent) == "" {
 		out.UserAgent = DefaultUserAgent

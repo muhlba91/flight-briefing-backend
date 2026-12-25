@@ -1,6 +1,7 @@
 package briefing
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -246,6 +247,14 @@ func recordStationFetchOrParseFailure(
 			recordInvalidWeatherTextRejection(wctx, stationICAO, source)
 			return true
 		}
+		if errors.Is(fetchErr, weather.ErrRequestWait) {
+			recordRetryableFetchFailure(wctx, stationICAO, source, "too many weather requests right now")
+			return true
+		}
+		if errors.Is(fetchErr, context.DeadlineExceeded) {
+			recordRetryableFetchFailure(wctx, stationICAO, source, "no answer in time")
+			return true
+		}
 		recordMissingInput(wctx, stationICAO, source, InputStatusFailed, nil)
 		return true
 	}
@@ -273,6 +282,25 @@ func recordStationFetchOrParseFailure(
 		return true
 	}
 	return false
+}
+
+// recordRetryableFetchFailure lists a report which a refresh is likely to get.
+func recordRetryableFetchFailure(wctx *aerodromeWeatherContext, stationICAO, source, cause string) {
+	wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
+		Subject: stationICAO,
+		Source:  source,
+		Status:  InputStatusFailed,
+	})
+	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+		ID: mustUUIDv7(),
+		Item: fmt.Sprintf(
+			"%s %s (could not be checked: %s, refresh in a minute)",
+			stationICAO,
+			strings.ToUpper(source),
+			cause,
+		),
+		Reason: ReasonMissing,
+	})
 }
 
 func recordInvalidWeatherTextRejection(wctx *aerodromeWeatherContext, stationICAO, source string) {

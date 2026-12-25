@@ -65,6 +65,8 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `serve` | `--awc-taf-cache-ttl` | `AWC_TAF_CACHE_TTL` | `40m` |
 | `serve` | `--awc-cache-recheck` | `AWC_CACHE_RECHECK` | `1m` |
 | `serve` | `--awc-max-concurrency` | `AWC_MAX_CONCURRENCY` | `8` |
+| `serve` | `--awc-requests-per-minute` | `AWC_REQUESTS_PER_MINUTE` | `60` |
+| `serve` | `--awc-request-burst` | `AWC_REQUEST_BURST` | `40` |
 | `serve` | `--briefing-max-stations` | `BRIEFING_MAX_STATIONS` | `20` |
 | `serve` | `--job-workers` | `JOB_WORKERS` | `2` |
 | `serve` | `--job-poll-interval` | `JOB_POLL_INTERVAL` | `1s` |
