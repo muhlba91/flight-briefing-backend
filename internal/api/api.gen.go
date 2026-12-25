@@ -633,6 +633,162 @@ func (e RevisionStatus) Valid() bool {
 	}
 }
 
+// Defines values for RouteAircraftSource.
+const (
+	RouteAircraftSourceFlightplan RouteAircraftSource = "flightplan"
+	RouteAircraftSourceLastUsed   RouteAircraftSource = "last_used"
+	RouteAircraftSourcePreferred  RouteAircraftSource = "preferred"
+	RouteAircraftSourceRequested  RouteAircraftSource = "requested"
+)
+
+// Valid indicates whether the value is a known member of the RouteAircraftSource enum.
+func (e RouteAircraftSource) Valid() bool {
+	switch e {
+	case RouteAircraftSourceFlightplan:
+		return true
+	case RouteAircraftSourceLastUsed:
+		return true
+	case RouteAircraftSourcePreferred:
+		return true
+	case RouteAircraftSourceRequested:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RouteAltitudeRef.
+const (
+	RouteAltitudeRefAmsl RouteAltitudeRef = "amsl"
+	RouteAltitudeRefFl   RouteAltitudeRef = "fl"
+)
+
+// Valid indicates whether the value is a known member of the RouteAltitudeRef enum.
+func (e RouteAltitudeRef) Valid() bool {
+	switch e {
+	case RouteAltitudeRefAmsl:
+		return true
+	case RouteAltitudeRefFl:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RoutePointKind.
+const (
+	RoutePointKindAerodrome      RoutePointKind = "aerodrome"
+	RoutePointKindReportingPoint RoutePointKind = "reporting_point"
+	RoutePointKindTown           RoutePointKind = "town"
+	RoutePointKindUnknown        RoutePointKind = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RoutePointKind enum.
+func (e RoutePointKind) Valid() bool {
+	switch e {
+	case RoutePointKindAerodrome:
+		return true
+	case RoutePointKindReportingPoint:
+		return true
+	case RoutePointKindTown:
+		return true
+	case RoutePointKindUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RouteTASSource.
+const (
+	RouteTASSourceAircraftCruiseDefault RouteTASSource = "aircraft_cruise_default"
+	RouteTASSourceCruiseProfile         RouteTASSource = "cruise_profile"
+	RouteTASSourceCruiseProfileClamped  RouteTASSource = "cruise_profile_clamped"
+)
+
+// Valid indicates whether the value is a known member of the RouteTASSource enum.
+func (e RouteTASSource) Valid() bool {
+	switch e {
+	case RouteTASSourceAircraftCruiseDefault:
+		return true
+	case RouteTASSourceCruiseProfile:
+		return true
+	case RouteTASSourceCruiseProfileClamped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RouteTotalsEtaBasis.
+const (
+	RouteEtaBasisStillAir RouteTotalsEtaBasis = "still_air"
+)
+
+// Valid indicates whether the value is a known member of the RouteTotalsEtaBasis enum.
+func (e RouteTotalsEtaBasis) Valid() bool {
+	switch e {
+	case RouteEtaBasisStillAir:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RouteWarningCode.
+const (
+	RouteWarningCodeAerodromeCodeMismatch      RouteWarningCode = "aerodrome_code_mismatch"
+	RouteWarningCodeAircraftUnverified         RouteWarningCode = "aircraft_unverified"
+	RouteWarningCodeAlternateEqualsDestination RouteWarningCode = "alternate_equals_destination"
+	RouteWarningCodeAltitudeOutsideCruiseTable RouteWarningCode = "altitude_outside_cruise_table"
+	RouteWarningCodeAmbiguousAerodrome         RouteWarningCode = "ambiguous_aerodrome"
+	RouteWarningCodeCruiseProfileFallback      RouteWarningCode = "cruise_profile_fallback"
+	RouteWarningCodeEtdInPast                  RouteWarningCode = "etd_in_past"
+	RouteWarningCodeInvalidName                RouteWarningCode = "invalid_name"
+	RouteWarningCodeMissingEtd                 RouteWarningCode = "missing_etd"
+	RouteWarningCodeNoAircraft                 RouteWarningCode = "no_aircraft"
+	RouteWarningCodeNoCruiseSpeed              RouteWarningCode = "no_cruise_speed"
+	RouteWarningCodeReferenceDataNotCurrent    RouteWarningCode = "reference_data_not_current"
+	RouteWarningCodeUnknownAerodrome           RouteWarningCode = "unknown_aerodrome"
+	RouteWarningCodeUnmatchedRegistration      RouteWarningCode = "unmatched_registration"
+)
+
+// Valid indicates whether the value is a known member of the RouteWarningCode enum.
+func (e RouteWarningCode) Valid() bool {
+	switch e {
+	case RouteWarningCodeAerodromeCodeMismatch:
+		return true
+	case RouteWarningCodeAircraftUnverified:
+		return true
+	case RouteWarningCodeAlternateEqualsDestination:
+		return true
+	case RouteWarningCodeAltitudeOutsideCruiseTable:
+		return true
+	case RouteWarningCodeAmbiguousAerodrome:
+		return true
+	case RouteWarningCodeCruiseProfileFallback:
+		return true
+	case RouteWarningCodeEtdInPast:
+		return true
+	case RouteWarningCodeInvalidName:
+		return true
+	case RouteWarningCodeMissingEtd:
+		return true
+	case RouteWarningCodeNoAircraft:
+		return true
+	case RouteWarningCodeNoCruiseSpeed:
+		return true
+	case RouteWarningCodeReferenceDataNotCurrent:
+		return true
+	case RouteWarningCodeUnknownAerodrome:
+		return true
+	case RouteWarningCodeUnmatchedRegistration:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunwayStatus.
 const (
 	ClosedPermanently RunwayStatus = "closed_permanently"
@@ -1723,6 +1879,158 @@ type RevisionDiffItem struct {
 // RevisionStatus defines model for RevisionStatus.
 type RevisionStatus string
 
+// RouteAircraft defines model for RouteAircraft.
+type RouteAircraft struct {
+	Registration   string              `json:"registration"`
+	RegistrationId openapi_types.UUID  `json:"registration_id"`
+	Source         RouteAircraftSource `json:"source"`
+	TypeCode       string              `json:"type_code"`
+	Unverified     bool                `json:"unverified"`
+}
+
+// RouteAircraftSource defines model for RouteAircraftSource.
+type RouteAircraftSource string
+
+// RouteAlternate defines model for RouteAlternate.
+type RouteAlternate struct {
+	// Icao the chosen code, else the aerodrome code of the reference data; without data the code which the `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+	Icao *string `json:"icao"`
+
+	// Lat null when only the code is known
+	Lat           *float64 `json:"lat"`
+	Lon           *float64 `json:"lon"`
+	Name          *string  `json:"name"`
+	ReferenceData bool     `json:"reference_data"`
+}
+
+// RouteAltitudeRef `fl` is a flight level, with `altitude_ft` as its number times 100
+type RouteAltitudeRef string
+
+// RouteLeg defines model for RouteLeg.
+type RouteLeg struct {
+	AltitudeFt int `json:"altitude_ft"`
+
+	// AltitudeRef `fl` is a flight level, with `altitude_ft` as its number times 100
+	AltitudeRef RouteAltitudeRef `json:"altitude_ref"`
+
+	// CourseDeg initial true course
+	CourseDeg int `json:"course_deg"`
+
+	// DistanceNm great circle distance, not rounded
+	DistanceNm float64 `json:"distance_nm"`
+
+	// EteMin still air time, not rounded
+	EteMin *float64 `json:"ete_min"`
+
+	// Seq 1 for the first leg; the leg runs from point `seq - 1` to point `seq`
+	Seq       int             `json:"seq"`
+	TasKt     *float64        `json:"tas_kt"`
+	TasSource *RouteTASSource `json:"tas_source"`
+}
+
+// RoutePoint defines model for RoutePoint.
+type RoutePoint struct {
+	// Code designator of the `.gpx` file
+	Code *string `json:"code"`
+
+	// Icao aerodrome code of the reference data; a departure or destination without data keeps the code which the `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+	Icao *string        `json:"icao"`
+	Kind RoutePointKind `json:"kind"`
+	Lat  float64        `json:"lat"`
+	Lon  float64        `json:"lon"`
+	Name *string        `json:"name"`
+
+	// ReferenceData the point is an aerodrome of the reference data
+	ReferenceData bool `json:"reference_data"`
+
+	// Seq 0 for the departure
+	Seq int `json:"seq"`
+}
+
+// RoutePointKind defines model for RoutePointKind.
+type RoutePointKind string
+
+// RoutePreview defines model for RoutePreview.
+type RoutePreview struct {
+	Aircraft    *RouteAircraft  `json:"aircraft"`
+	Alternate   *RouteAlternate `json:"alternate"`
+	Departure   RoutePoint      `json:"departure"`
+	Destination RoutePoint      `json:"destination"`
+
+	// EtdUtc the departure time of the arrival times
+	EtdUtc *time.Time `json:"etd_utc"`
+
+	// FileCruiseSetting cruise setting of the file
+	FileCruiseSetting *string `json:"file_cruise_setting"`
+
+	// FileEtdUtc departure time of the file
+	FileEtdUtc *time.Time `json:"file_etd_utc"`
+
+	// FileRegistration aircraft of the file
+	FileRegistration *string    `json:"file_registration"`
+	Legs             []RouteLeg `json:"legs"`
+	Name             string     `json:"name"`
+
+	// NameFromFile the name is the one of the `.gpx` file, not built from departure and destination
+	NameFromFile bool `json:"name_from_file"`
+
+	// Points departure, points along the route and destination
+	Points   []RoutePoint   `json:"points"`
+	Totals   RouteTotals    `json:"totals"`
+	Warnings []RouteWarning `json:"warnings"`
+}
+
+// RoutePreviewRequest defines model for RoutePreviewRequest.
+type RoutePreviewRequest struct {
+	// AlternateIcao the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate
+	AlternateIcao TextPatch `json:"alternate_icao,omitempty"`
+
+	// EtdUtc the departure time, instead of the one of the file; `null` keeps the one of the file
+	EtdUtc *time.Time `json:"etd_utc"`
+
+	// FlightplanXml content of the SkyDemon `.flightplan` file
+	FlightplanXml string `json:"flightplan_xml"`
+
+	// GpxXml content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
+	GpxXml *string `json:"gpx_xml"`
+
+	// RegistrationId the aircraft of the times, instead of the one of the file; `null` keeps the one of the file
+	RegistrationId *openapi_types.UUID `json:"registration_id"`
+}
+
+// RouteTASSource defines model for RouteTASSource.
+type RouteTASSource string
+
+// RouteTotals defines model for RouteTotals.
+type RouteTotals struct {
+	// AlternateDistanceNm destination to alternate
+	AlternateDistanceNm *float64   `json:"alternate_distance_nm"`
+	AlternateEtaUtc     *time.Time `json:"alternate_eta_utc"`
+	AlternateEteMin     *int       `json:"alternate_ete_min"`
+
+	// DistanceNm departure to destination, not rounded
+	DistanceNm float64 `json:"distance_nm"`
+
+	// EtaBasis wind is not included
+	EtaBasis RouteTotalsEtaBasis `json:"eta_basis"`
+	EtaUtc   *time.Time          `json:"eta_utc"`
+
+	// EteMin still air time, rounded up to whole minutes
+	EteMin *int `json:"ete_min"`
+}
+
+// RouteTotalsEtaBasis wind is not included
+type RouteTotalsEtaBasis string
+
+// RouteWarning defines model for RouteWarning.
+type RouteWarning struct {
+	Code    RouteWarningCode `json:"code"`
+	Message string           `json:"message"`
+}
+
+// RouteWarningCode defines model for RouteWarningCode.
+type RouteWarningCode string
+
 // Runway defines model for Runway.
 type Runway struct {
 	DeclaredDistancesM   *DeclaredDistances `json:"declared_distances_m,omitempty"`
@@ -1986,6 +2294,9 @@ type PutPersonalMinimaJSONRequestBody = PersonalMinimaUpdate
 // PutPilotProfileJSONRequestBody defines body for PutPilotProfile for application/json ContentType.
 type PutPilotProfileJSONRequestBody = PilotProfileUpdate
 
+// PreviewRouteJSONRequestBody defines body for PreviewRoute for application/json ContentType.
+type PreviewRouteJSONRequestBody = RoutePreviewRequest
+
 // PatchSettingsJSONRequestBody defines body for PatchSettings for application/json ContentType.
 type PatchSettingsJSONRequestBody = SettingsPatch
 
@@ -2167,6 +2478,9 @@ type ServerInterface interface {
 	// GetQuickCheckDefaults Return pre-filled defaults for creating a quick check
 	// (GET /api/quick-check/defaults)
 	GetQuickCheckDefaults(ctx *echo.Context) error
+	// PreviewRoute Read a SkyDemon route and return its distances and still air times without storing anything
+	// (POST /api/routes/preview)
+	PreviewRoute(ctx *echo.Context) error
 	// GetSettings Return the user's application settings
 	// (GET /api/settings)
 	GetSettings(ctx *echo.Context) error
@@ -2739,6 +3053,15 @@ func (w *ServerInterfaceWrapper) GetQuickCheckDefaults(ctx *echo.Context) error 
 	return err
 }
 
+// PreviewRoute converts echo context to params.
+func (w *ServerInterfaceWrapper) PreviewRoute(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.PreviewRoute(ctx)
+	return err
+}
+
 // GetSettings converts echo context to params.
 func (w *ServerInterfaceWrapper) GetSettings(ctx *echo.Context) error {
 	var err error
@@ -2862,6 +3185,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/api/quick-check/defaults", wrapper.GetQuickCheckDefaults, options.OperationMiddlewares["getQuickCheckDefaults"]...)
 	router.GET(options.BaseURL+"/api/flights", wrapper.ListFlights, options.OperationMiddlewares["listFlights"]...)
 	router.POST(options.BaseURL+"/api/flights", wrapper.CreateFlight, options.OperationMiddlewares["createFlight"]...)
+	router.POST(options.BaseURL+"/api/routes/preview", wrapper.PreviewRoute, options.OperationMiddlewares["previewRoute"]...)
 	router.DELETE(options.BaseURL+"/api/flights/:id", wrapper.DeleteFlight, options.OperationMiddlewares["deleteFlight"]...)
 	router.GET(options.BaseURL+"/api/flights/:id", wrapper.GetFlight, options.OperationMiddlewares["getFlight"]...)
 	router.PATCH(options.BaseURL+"/api/flights/:id", wrapper.UpdateFlight, options.OperationMiddlewares["updateFlight"]...)
@@ -5945,6 +6269,117 @@ func (response GetQuickCheckDefaultsdefaultJSONResponse) VisitGetQuickCheckDefau
 	return err
 }
 
+type PreviewRouteRequestObject struct {
+	Body *PreviewRouteJSONRequestBody
+}
+
+type PreviewRouteResponseObject interface {
+	VisitPreviewRouteResponse(w http.ResponseWriter) error
+}
+
+type PreviewRoute200JSONResponse RoutePreview
+
+func (response PreviewRoute200JSONResponse) VisitPreviewRouteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRoute400JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response PreviewRoute400JSONResponse) VisitPreviewRouteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRoute401JSONResponse Error
+
+func (response PreviewRoute401JSONResponse) VisitPreviewRouteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRoute404JSONResponse Error
+
+func (response PreviewRoute404JSONResponse) VisitPreviewRouteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRoute413JSONResponse Error
+
+func (response PreviewRoute413JSONResponse) VisitPreviewRouteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRoute422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response PreviewRoute422JSONResponse) VisitPreviewRouteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewRoutedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response PreviewRoutedefaultJSONResponse) VisitPreviewRouteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSettingsRequestObject struct {
 }
 
@@ -6357,6 +6792,9 @@ type StrictServerInterface interface {
 	// GetQuickCheckDefaults Return pre-filled defaults for creating a quick check
 	// (GET /api/quick-check/defaults)
 	GetQuickCheckDefaults(ctx context.Context, request GetQuickCheckDefaultsRequestObject) (GetQuickCheckDefaultsResponseObject, error)
+	// PreviewRoute Read a SkyDemon route and return its distances and still air times without storing anything
+	// (POST /api/routes/preview)
+	PreviewRoute(ctx context.Context, request PreviewRouteRequestObject) (PreviewRouteResponseObject, error)
 	// GetSettings Return the user's application settings
 	// (GET /api/settings)
 	GetSettings(ctx context.Context, request GetSettingsRequestObject) (GetSettingsResponseObject, error)
@@ -7489,6 +7927,52 @@ func (sh *strictHandler) GetQuickCheckDefaults(ctx *echo.Context) error {
 		return err
 	} else if validResponse, ok := response.(GetQuickCheckDefaultsResponseObject); ok {
 		return validResponse.VisitGetQuickCheckDefaultsResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// PreviewRoute operation middleware
+func (sh *strictHandler) PreviewRoute(ctx *echo.Context) error {
+	var request PreviewRouteRequestObject
+
+	var body PreviewRouteJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.PreviewRoute(ctx.Request().Context(), request.(PreviewRouteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewRoute")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(PreviewRouteResponseObject); ok {
+		return validResponse.VisitPreviewRouteResponse(ctx.Response())
 	} else if response != nil {
 		return fmt.Errorf("unexpected response type: %T", response)
 	}

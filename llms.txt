@@ -1,6 +1,6 @@
 # Flight Briefing Backend
 
-> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; implements PostgreSQL storage, generic OIDC sessions, reference aerodrome data, revisioned pilot, minima and aircraft profiles, NOAA AWC METAR/TAF ingestion, deterministic weather, crosswind and daylight evaluation, and quick-check flight briefings with editable names and descriptions. Route planning, winds aloft, fuel, W&B, airspace/terrain and NOTAM checks are planned.
+> The backend of a briefing assistant for VFR (visual flight rules) flights. Advisory only; implements PostgreSQL storage, generic OIDC sessions, reference aerodrome data, revisioned pilot, minima and aircraft profiles, NOAA AWC METAR/TAF ingestion, deterministic weather, crosswind and daylight evaluation, quick-check flight briefings with editable names and descriptions, and a preview of SkyDemon routes. Route briefings, winds aloft, fuel, W&B, airspace/terrain and NOTAM checks are planned.
 
 ## Start Here
 
@@ -9,7 +9,7 @@
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): CLA, checks, commit style
 - [`docs/README.md`](docs/README.md): documentation index
 - [`docs/architecture.md`](docs/architecture.md): how the service is built
-- [`docs/rules.md`](docs/rules.md): rating levels, embedded limits and deterministic evaluation rules
+- [`docs/rules.md`](docs/rules.md): rating levels, embedded limits, deterministic evaluation rules and route preview
 - [`docs/data-sources.md`](docs/data-sources.md): NOAA AWC weather client and reference seed lifecycle
 - [`docs/maintenance.md`](docs/maintenance.md): upkeep guide for embedded limits, reference seeds, dev fixture and golden parser tooling (`scripts/generate_mivek_golden.py` and `scripts/requirements-mivek.txt`)
 - [`docs/operations.md`](docs/operations.md): production roles, environment variables, timeout budgets, briefing job metrics and alerts, gateway contract and deployment order

@@ -1206,6 +1206,8 @@ func loadAircraftInput(
 		RegRevHash:         regRev.DataHash,
 		RegUnverified:      regRev.Status == statusUnverified,
 		MaxDemoCrosswindKt: typeData.Limitations.MaxDemonstratedCrosswindKt,
+		CruiseDefault:      typeData.CruiseDefault,
+		CruiseProfiles:     typeData.CruiseProfiles,
 	}, nil
 }
 
@@ -1489,6 +1491,10 @@ func appendETDValidation(msgs []profiles.Message, etd time.Time) []profiles.Mess
 			Message:  "etd_utc is required",
 		})
 	}
+	return appendETDRangeValidation(msgs, etd)
+}
+
+func appendETDRangeValidation(msgs []profiles.Message, etd time.Time) []profiles.Message {
 	minETD := time.Date(minValidETDYear, time.January, 1, 0, 0, 0, 0, time.UTC)
 	maxETD := time.Date(maxValidETDYear, time.January, 1, 0, 0, 0, 0, time.UTC)
 	etdUTC := etd.UTC()

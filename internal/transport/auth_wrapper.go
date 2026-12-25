@@ -89,9 +89,3 @@ func authRateLimitMiddleware(svc *auth.Service) echo.MiddlewareFunc {
 		}
 	}
 }
-
-func authOperationMiddlewares(importLimitMW echo.MiddlewareFunc) map[string][]echo.MiddlewareFunc {
-	return map[string][]echo.MiddlewareFunc{
-		"createImport": {importLimitMW},
-	}
-}

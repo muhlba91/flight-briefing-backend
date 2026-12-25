@@ -210,6 +210,10 @@ type AircraftInput struct {
 	RegUnverified bool
 	// MaxDemoCrosswindKt is the POH maximum demonstrated crosswind component in knots.
 	MaxDemoCrosswindKt float64
+	// CruiseDefault is the default cruise speed and fuel flow of the type.
+	CruiseDefault profiles.AircraftTypeCruiseDefault
+	// CruiseProfiles holds the cruise tables of the type, or nil.
+	CruiseProfiles *profiles.AircraftTypeCruiseProfiles
 }
 
 // MinimaInput supplies the pilot's active personal minima revision and thresholds.
