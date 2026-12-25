@@ -227,7 +227,7 @@ func TestJobWorker_RefreshFailedUntilTheNextSuccess(t *testing.T) {
 		require.NoError(t, statusErr)
 		detail, detailErr := env.service.GetFlight(ctx, env.userID, flightID)
 		require.NoError(t, detailErr)
-		list, listErr := env.service.ListFlights(ctx, env.userID, nil)
+		list, _, listErr := env.service.ListFlights(ctx, env.userID, nil)
 		require.NoError(t, listErr)
 		require.Len(t, list, 1)
 		assert.Equal(t, want, status.RefreshFailed, "status: "+step)

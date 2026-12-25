@@ -1002,8 +1002,8 @@ func validateImportedDisplaySettings(disp *profiles.DisplayPreferences) []profil
 		return nil
 	}
 	patch := SettingsPatch{
-		DisplayName:    disp.DisplayName,
-		EtdDefaultRule: (*EtdDefaultRule)(disp.ETDDefaultRule),
+		DisplayName:    TextPatch{Value: disp.DisplayName},
+		EtdDefaultRule: TextPatch{Value: disp.ETDDefaultRule},
 	}
 	if disp.TimeDisplay != nil {
 		td := TimeDisplay(*disp.TimeDisplay)

@@ -246,8 +246,8 @@ func (h Handler) lockPreferredRegistrationForPatch(
 }
 
 func applyScalarSettingsPatch(current Settings, patch SettingsPatch) Settings {
-	if patch.DisplayName != nil {
-		current.DisplayName = trimOptionalString(*patch.DisplayName)
+	if patch.DisplayName.Value != nil {
+		current.DisplayName = trimOptionalString(*patch.DisplayName.Value)
 	}
 	if patch.Units != nil {
 		current.Units = *patch.Units
@@ -258,8 +258,11 @@ func applyScalarSettingsPatch(current Settings, patch SettingsPatch) Settings {
 	if patch.Theme != nil {
 		current.Theme = *patch.Theme
 	}
-	if patch.EtdDefaultRule != nil {
-		current.EtdDefaultRule = patch.EtdDefaultRule
+	switch {
+	case patch.EtdDefaultRule.Null:
+		current.EtdDefaultRule = nil
+	case patch.EtdDefaultRule.Value != nil:
+		current.EtdDefaultRule = new(EtdDefaultRule(*patch.EtdDefaultRule.Value))
 	}
 	current.EtdBeforeMinDefault = patchOptionalInt(
 		current.EtdBeforeMinDefault,
@@ -294,8 +297,8 @@ func patchOptionalInt(current *int, value *int, clearFlag *bool) *int {
 
 func validateSettingsPatchFields(patch SettingsPatch) []profiles.Message {
 	msgs := make([]profiles.Message, 0)
-	if patch.DisplayName != nil &&
-		utf8.RuneCountInString(strings.TrimSpace(*patch.DisplayName)) > maxSettingsTextLength {
+	if name := patch.DisplayName.Value; name != nil &&
+		utf8.RuneCountInString(strings.TrimSpace(*name)) > maxSettingsTextLength {
 		f := "display_name"
 		msgs = append(msgs, profiles.Message{
 			Severity: profiles.SeverityError,
@@ -304,7 +307,7 @@ func validateSettingsPatchFields(patch SettingsPatch) []profiles.Message {
 			Message:  fmt.Sprintf("display_name must be at most %d characters", maxSettingsTextLength),
 		})
 	}
-	if patch.EtdDefaultRule != nil && !patch.EtdDefaultRule.Valid() {
+	if rule := patch.EtdDefaultRule; rule.Value != nil && !rule.Null && !EtdDefaultRule(*rule.Value).Valid() {
 		f := "etd_default_rule"
 		msgs = append(msgs, profiles.Message{
 			Severity: profiles.SeverityError,

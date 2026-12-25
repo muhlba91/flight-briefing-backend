@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
-	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
 )
 
 // Job is what a client may see of a briefing job: no rating, weather, claim or error text.
@@ -92,34 +91,31 @@ type JobFlight struct {
 	ETDUTC time.Time
 }
 
-// ListBriefingJobs returns the briefing jobs of a user, newest first.
+// ListBriefingJobs returns the briefing jobs of a user, newest first. The second result is true when there are
+// more jobs than the limit.
 // ctx: Request context.
 // userID: Authenticated user UUID.
 // limit: Maximum number of jobs from 1 to 200, nil for 50.
-func (s *Service) ListBriefingJobs(ctx context.Context, userID uuid.UUID, limit *int) ([]ListedJob, error) {
+func (s *Service) ListBriefingJobs(ctx context.Context, userID uuid.UUID, limit *int) ([]ListedJob, bool, error) {
 	if s.pool == nil {
-		return nil, ErrNilPool
+		return nil, false, ErrNilPool
 	}
-	effLimit := defaultJobsListLimit
-	if limit != nil {
-		effLimit = *limit
-	}
-	if effLimit < 1 || effLimit > maxJobsListLimit {
-		field := "limit"
-		return nil, &ValidationError{Messages: []profiles.Message{{
-			Severity: profiles.SeverityError,
-			Code:     "invalid_limit",
-			Field:    &field,
-			Message:  fmt.Sprintf("limit must be between 1 and %d", maxJobsListLimit),
-		}}}
+	effLimit, err := listLimit(limit, defaultJobsListLimit, maxJobsListLimit)
+	if err != nil {
+		return nil, false, err
 	}
 
+	// one more row than asked for tells whether there are older ones
 	rows, err := sqlc.New(s.pool).ListBriefingJobsByUser(ctx, sqlc.ListBriefingJobsByUserParams{
 		UserID:  userID,
-		MaxRows: int32(effLimit),
+		MaxRows: int32(effLimit) + 1, //nolint:gosec // listLimit bounds it
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to list briefing jobs: %w", err)
+		return nil, false, fmt.Errorf("failed to list briefing jobs: %w", err)
+	}
+	more := len(rows) > effLimit
+	if more {
+		rows = rows[:effLimit]
 	}
 
 	items := make([]ListedJob, 0, len(rows))
@@ -146,7 +142,7 @@ func (s *Service) ListBriefingJobs(ctx context.Context, userID uuid.UUID, limit 
 			RetainUntil: r.RetainUntil,
 		})
 	}
-	return items, nil
+	return items, more, nil
 }
 
 // GetBriefingStatus returns the briefing status of a flight, read in one statement.

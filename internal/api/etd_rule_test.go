@@ -23,9 +23,8 @@ func TestAPI_ETDDefaultRuleAllowList(t *testing.T) {
 
 	patch := func(t *testing.T, rule string) api.PatchSettingsResponseObject {
 		t.Helper()
-		r := api.EtdDefaultRule(rule)
 		resp, patchErr := h.PatchSettings(ctx, api.PatchSettingsRequestObject{
-			Body: &api.SettingsPatch{EtdDefaultRule: &r},
+			Body: &api.SettingsPatch{EtdDefaultRule: textPatch(rule)},
 		})
 		require.NoError(t, patchErr)
 		return resp

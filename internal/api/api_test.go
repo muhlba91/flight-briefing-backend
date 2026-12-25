@@ -24,9 +24,10 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 )
 
-func floatPtr(v float64) *float64 { return &v }
-func intPtr(v int) *int           { return &v }
-func strPtr(v string) *string     { return &v }
+func floatPtr(v float64) *float64      { return &v }
+func intPtr(v int) *int                { return &v }
+func strPtr(v string) *string          { return &v }
+func textPatch(v string) api.TextPatch { return api.TextPatch{Value: &v} }
 
 func sampleAircraftTypeData(xwind float64) api.AircraftTypeData {
 	return api.AircraftTypeData{
@@ -331,7 +332,7 @@ func TestAPI_EndToEnd(t *testing.T) {
 	assert.True(t, ok)
 
 	badNameResp, err := h.PatchSettings(ctxA, api.PatchSettingsRequestObject{
-		Body: &api.SettingsPatch{DisplayName: strPtr(strings.Repeat("a", 129))},
+		Body: &api.SettingsPatch{DisplayName: textPatch(strings.Repeat("a", 129))},
 	})
 	require.NoError(t, err)
 	_, ok = badNameResp.(api.PatchSettings422JSONResponse)
@@ -1989,7 +1990,7 @@ func assertDisjointConcurrentSettingsPatches(sessCtx context.Context, t *testing
 	}
 
 	wg.Add(3)
-	go runPatch(api.SettingsPatch{DisplayName: strPtr("Concurrent Pilot")})
+	go runPatch(api.SettingsPatch{DisplayName: textPatch("Concurrent Pilot")})
 	go runPatch(api.SettingsPatch{Theme: &dark})
 	go runPatch(api.SettingsPatch{TimeDisplay: &local})
 	close(start)

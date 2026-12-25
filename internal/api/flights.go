@@ -86,8 +86,14 @@ func (h Handler) ListFlights(
 		}, nil
 	}
 
-	rows, err := h.briefing.ListFlights(ctx, sess.UserID, request.Params.Limit)
+	rows, more, err := h.briefing.ListFlights(ctx, sess.UserID, request.Params.Limit)
 	if err != nil {
+		var valErr *briefing.ValidationError
+		if errors.As(err, &valErr) {
+			return ListFlights422JSONResponse{
+				ValidationErrorResponseJSONResponse: validationError(valErr.Messages),
+			}, nil
+		}
 		h.log().ErrorContext(ctx, "failed to list flights", slog.Any(logging.KeyError, err))
 		return ListFlightsdefaultJSONResponse{
 			Body:       statusError(http.StatusInternalServerError),
@@ -99,7 +105,7 @@ func (h Handler) ListFlights(
 	for _, r := range rows {
 		items = append(items, mapAPIFlightSummary(r))
 	}
-	return ListFlights200JSONResponse{Items: items}, nil
+	return ListFlights200JSONResponse{Items: items, HasMore: more}, nil
 }
 
 // CreateFlight creates a single-aerodrome quick-check flight and queues its first briefing job.
@@ -406,7 +412,7 @@ func (h Handler) ListBriefingJobs(
 		}, nil
 	}
 
-	jobs, err := h.briefing.ListBriefingJobs(ctx, sess.UserID, request.Params.Limit)
+	jobs, more, err := h.briefing.ListBriefingJobs(ctx, sess.UserID, request.Params.Limit)
 	if err != nil {
 		var valErr *briefing.ValidationError
 		if errors.As(err, &valErr) {
@@ -435,7 +441,7 @@ func (h Handler) ListBriefingJobs(
 			RetainUntil: utcPtr(j.RetainUntil),
 		})
 	}
-	return ListBriefingJobs200JSONResponse{Items: items}, nil
+	return ListBriefingJobs200JSONResponse{Items: items, HasMore: more}, nil
 }
 
 // MarkFlightBriefed marks a flight as briefed against the latest or specified snapshot.
