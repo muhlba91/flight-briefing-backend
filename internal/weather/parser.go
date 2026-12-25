@@ -249,13 +249,19 @@ func splitRemarks(tokens []string) ([]string, string) {
 	return tokens, ""
 }
 
+// isHeaderModifier reports whether a token before the station modifies the report, so that AUTO, which has the
+// shape of a station, is never read as one. The standard puts it after the station, but not every report does.
+func isHeaderModifier(token string) bool {
+	return token == modAuto || token == modCor || token == modAmd
+}
+
 func parseMetarHeader(tokens []string, anchorUTC time.Time, m *Metar) (int, error) {
 	idx := 0
 	if idx < len(tokens) && (tokens[idx] == ReportKindMetar || tokens[idx] == ReportKindSpeci) {
 		m.ReportKind = tokens[idx]
 		idx++
 	}
-	for idx < len(tokens) && (tokens[idx] == modCor || tokens[idx] == modAmd) {
+	for idx < len(tokens) && isHeaderModifier(tokens[idx]) {
 		m.Modifiers = appendUnique(m.Modifiers, tokens[idx])
 		idx++
 	}
@@ -859,7 +865,7 @@ func parseTafHeader(tokens []string, anchorUTC time.Time, taf *Taf) (int, error)
 	if idx < len(tokens) && tokens[idx] == ReportKindTaf {
 		idx++
 	}
-	for idx < len(tokens) && (tokens[idx] == modAmd || tokens[idx] == modCor) {
+	for idx < len(tokens) && isHeaderModifier(tokens[idx]) {
 		taf.Modifiers = appendUnique(taf.Modifiers, tokens[idx])
 		idx++
 	}

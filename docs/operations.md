@@ -48,7 +48,7 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `AWC_METAR_CACHE_MAX` | `serve` | no | `20m` | Longest time a METAR is cached; at least `AWC_CACHE_RECHECK` |
 | `AWC_METAR_DEFAULT_INTERVAL` | `serve` | no | `30m` | METAR interval of a station without a known one |
 | `AWC_TAF_CACHE_TTL` | `serve` | no | `40m` | Longest time a TAF is cached; at least `AWC_CACHE_RECHECK` |
-| `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached |
+| `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached, and the whole time for a `SPECI`, an answer without a usable current report or one with an unreadable or future line |
 | `AWC_MAX_CONCURRENCY` | `serve` | no | `8` | Global outbound NOAA AWC concurrency cap |
 | `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime |
 | `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime |

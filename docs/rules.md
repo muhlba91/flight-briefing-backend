@@ -14,7 +14,7 @@ Each active safety check produces one finding per evaluated aerodrome with a rat
 | `purple` | `judgement` | Steady wind is within limits while gusts meet or exceed a personal or red boundary (`exceeds_red: true` when gusts reach a red boundary) |
 | `purple` | `incomplete` | Data looks clear (`green`) but a gap, unknown token, distant proxy, missing aircraft limit, unverified aircraft or expired seed prevents a clear rating |
 | `green` | none | All contributing inputs meet personal and fixed boundaries |
-| `purple` | `stale` | Client-side only, on a stored `green` rating: when a device clock passes `Finding.stale_at`, or when the client cannot confirm the briefing (failed read, failed or expired refresh, run without a final state after 2 minutes, another reported snapshot, skewed device clock, expired session), or when `changed_profiles` is not empty, and after a save of minima or aircraft data until the flight is read again; `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
+| `purple` | `stale` | Client-side only, on a stored `green` rating. The end of the `green` has passed: a device clock is past `Finding.stale_at`. No end is known: a `green` finding has no `stale_at`, the briefing has no `green` check, or a `green` list entry has no `earliest_green_stale_at`. The briefing cannot be confirmed: failed read, failed or expired refresh, run without a final state after 2 minutes, another reported snapshot, skewed device clock or expired session. The profiles changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again. `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
 
 Single-check merging (across stations, METAR and TAF groups, and candidate runway comparisons) uses one 7-tier severity order from lowest to highest:
 
@@ -49,6 +49,8 @@ All numeric checks evaluate raw unrounded values.
 
 ## METAR and TAF Evaluation
 
+Which report lines count for a station is described in [`data-sources.md`](data-sources.md). A METAR line which cannot be read is listed. As it may be the newest report, no weather check rates `green` while the METAR of that station counts for the rating, also when its readable METAR is stale, `NIL` or `CNL`, or when no line could be read.
+
 Evaluation phase depends on `lead = etd_utc - now_utc`:
 
 - Planning (`lead > 12 h`): TAFs covering the target window provide the primary weather evidence; METARs are recorded for context without being rated.
@@ -59,8 +61,10 @@ TAF fallback walks `own` first, then `reference` stations from nearest to furthe
 
 A TAF which does not cover the whole window is a gap in the inputs, so the inputs summary does not say that all weather inputs are current:
 
-- It does not overlap the window and its next issue is still ahead: a missing input `not_yet_available` with the expected time. For the TAF of the aerodrome itself it names the substitute, if another TAF covers the window.
-- It covers only a part, or its next issue is overdue: listed in `not_checked` with station and window and in the missing inputs, as `not_yet_available` with the expected time while that is ahead, else as `missing`. Nothing is listed when an `own` or `reference` TAF covers the window.
+- It does not overlap the window and its next issue is still ahead: a missing input `not_yet_available` with the expected time, if one is known. For the TAF of the aerodrome itself it names the substitute, if another TAF covers the window.
+- It covers only a part, or its next issue is overdue: listed in `not_checked` with station and window and in the missing inputs, as `not_yet_available` with the expected time while that is ahead, else as `missing`. When an `own` or `reference` TAF covers the window, only the TAF of the aerodrome itself is listed, with its substitute, and ratings do not change.
+
+The expected time is the opening time of a station which has not opened yet, else the start of the first regular TAF which covers the end of the window. Routine TAFs with a validity below 12 h are issued every 3 h, longer ones every 6 h (ICAO Annex 3). No time is given without a known validity of the station, or when that start is outside its hours. Without a known validity the next issue counts as ahead until 24 h before the end of the window.
 
 A METAR or TAF issued more than 10 min after the evaluation time is not current data: the gap is listed in `not_checked` and in the missing inputs (`failed`), and no weather check rates `green`. This also applies to `NIL` and `CNL` reports. If the station and source are in the missing inputs already, that entry stays the only one. Such a METAR line is skipped, so that an older real report wins, and is listed with its raw text, for at most three lines per station with 200 bytes each, followed by the number of further lines; if every line is from the future, the station has no METAR. Such a TAF counts like one with an unrecognized token, so its hazards stand. The validity of a TAF may start in the future.
 

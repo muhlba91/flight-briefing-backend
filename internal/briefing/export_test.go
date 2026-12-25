@@ -97,3 +97,11 @@ func CruiseSpeedForTest(aircraft *AircraftInput, setting string, altitudeFt int)
 	speed := cruiseSpeed(cruiseTable(aircraft, setting), aircraft.CruiseDefault.TASKt, altitudeFt)
 	return speed.tasKt, speed.source, speed.aboveTable
 }
+
+// ExpectedTafForTest exposes the start of the first TAF which covers a window.
+// st: The station of the TAF.
+// windowEnd: The end of the flight window.
+// nowUTC: The evaluation time.
+func ExpectedTafForTest(st weather.Station, windowEnd, nowUTC time.Time) (bool, *time.Time) {
+	return expectedTaf(st, windowEnd, nowUTC)
+}
