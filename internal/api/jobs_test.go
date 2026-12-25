@@ -174,7 +174,7 @@ func assertRejectedRun(
 	job := awaitRun(ctx, t, h, flightID)
 	assert.Equal(t, api.BriefingJobStateFailed, job.State)
 	require.NotNil(t, job.ErrorCode)
-	assert.Equal(t, api.InputsChanged, *job.ErrorCode)
+	assert.Equal(t, api.BriefingJobErrorCodeInputsChanged, *job.ErrorCode)
 	flight := getFlight(ctx, t, h, flightID)
 	if snapshotID == nil {
 		assert.Nil(t, flight.LatestSnapshot)
@@ -367,7 +367,7 @@ func TestFlights_BriefingStatusFollowsEveryChange(t *testing.T) {
 	require.NoError(t, err)
 	cooling, ok := resp.(api.RefreshFlight429JSONResponse)
 	require.True(t, ok, "expected 429, got %T", resp)
-	assert.Equal(t, api.RefreshCooldown, *cooling.Body.Code)
+	assert.Equal(t, api.ErrorCodeRefreshCooldown, *cooling.Body.Code)
 	assert.Greater(t, cooling.Headers.RetryAfter, 50)
 	assert.LessOrEqual(t, cooling.Headers.RetryAfter, 60)
 }
@@ -432,8 +432,9 @@ func TestFlights_QueueFullAndMarkWithoutSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	full, ok := resp.(api.CreateFlight503JSONResponse)
 	require.True(t, ok, "expected 503, got %T", resp)
-	assert.Equal(t, api.BriefingQueueFull, *full.Body.Code)
-	assert.Equal(t, 10, full.Headers.RetryAfter)
+	assert.Equal(t, api.ErrorCodeBriefingQueueFull, *full.Body.Code)
+	require.NotNil(t, full.Headers.RetryAfter)
+	assert.Equal(t, 10, *full.Headers.RetryAfter)
 	listResp, err := e.h.ListFlights(e.ctx, api.ListFlightsRequestObject{})
 	require.NoError(t, err)
 	list, ok := listResp.(api.ListFlights200JSONResponse)
@@ -455,7 +456,7 @@ func TestFlights_QueueFullAndMarkWithoutSnapshot(t *testing.T) {
 		require.NoError(t, markErr)
 		unmarkable, isConflict := markResp.(api.MarkFlightBriefed409JSONResponse)
 		require.True(t, isConflict, "expected 409, got %T", markResp)
-		assert.Equal(t, api.NoSnapshot, *unmarkable.Code)
+		assert.Equal(t, api.ErrorCodeNoSnapshot, *unmarkable.Code)
 	}
 
 	e.cancelJob(t, flight.Id, flight.BriefingJob.Id)
@@ -464,8 +465,9 @@ func TestFlights_QueueFullAndMarkWithoutSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	refused, ok := refreshResp.(api.RefreshFlight503JSONResponse)
 	require.True(t, ok, "expected 503, got %T", refreshResp)
-	assert.Equal(t, api.BriefingQueueFull, *refused.Body.Code)
-	assert.Equal(t, 10, refused.Headers.RetryAfter)
+	assert.Equal(t, api.ErrorCodeBriefingQueueFull, *refused.Body.Code)
+	require.NotNil(t, refused.Headers.RetryAfter)
+	assert.Equal(t, 10, *refused.Headers.RetryAfter)
 }
 
 func TestFlights_BriefingRunOverHTTP(t *testing.T) {

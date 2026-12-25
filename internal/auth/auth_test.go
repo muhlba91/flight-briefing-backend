@@ -421,11 +421,12 @@ func TestService_LazyDiscoveryRetriesAfterProviderStarts(t *testing.T) {
 
 	router := newAuthTestRouter(svc)
 
-	// first login attempt while OIDC provider is unreachable fails closed with 503
+	// first login attempt while OIDC provider is unreachable fails closed and leads back to the login page
 	req := httptest.NewRequest(http.MethodGet, "/api/auth/login", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Equal(t, http.StatusFound, rec.Code)
+	assert.Equal(t, "/login?error=login_unavailable", rec.Header().Get("Location"))
 
 	// bring the OIDC provider online; next login retries discovery and succeeds
 	oidcSrv.ready.Store(true)
@@ -596,7 +597,7 @@ func TestService_FullFlowCSRFAndLogout(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, meAfterResp.StatusCode)
 }
 
-func TestService_DisallowedSubRedirectsAccessDeniedAndLogsReason(t *testing.T) {
+func TestService_DisallowedSubRedirectsAccountNotAllowedAndLogsReason(t *testing.T) {
 	t.Parallel()
 
 	oidcSrv := newFakeOIDCServer(t, testBlockedSub, true)
@@ -632,9 +633,27 @@ func TestService_DisallowedSubRedirectsAccessDeniedAndLogsReason(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 
 	assert.Equal(t, http.StatusFound, resp.StatusCode)
-	assert.Equal(t, "/login?error=access_denied", resp.Header.Get("Location"))
+	assert.Equal(t, "/login?error=account_not_allowed", resp.Header.Get("Location"))
 	assert.Contains(t, logs.String(), "sub_not_allowed")
 	assert.NotContains(t, logs.String(), testPilotEmail, "logs must never contain user email")
+}
+
+func TestService_ProviderErrorRedirectsToLogin(t *testing.T) {
+	t.Parallel()
+
+	svc := auth.NewService(
+		auth.Config{AuthRateLimit: 50}, newMemStore(), logging.New(io.Discard), prometheus.NewRegistry(),
+	)
+	router := newAuthTestRouter(svc)
+	for provider, want := range map[string]string{"access_denied": "access_denied", "server_error": "auth_failed"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequestWithContext(
+			context.Background(), http.MethodGet, "/api/auth/callback?error="+provider, nil,
+		))
+
+		assert.Equal(t, http.StatusFound, w.Code)
+		assert.Equal(t, "/login?error="+want, w.Header().Get("Location"))
+	}
 }
 
 func TestService_UnverifiedEmailAllowedAndEmptyEmailRejected(t *testing.T) {
@@ -932,10 +951,11 @@ func TestService_EmptyRedirectURLFailsClosed(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/auth/login", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Equal(t, http.StatusFound, rec.Code)
+	assert.Equal(t, "/login?error=login_unavailable", rec.Header().Get("Location"))
 }
 
-func TestService_RateLimitReturns429AndHonorsTrustedProxyXFF(t *testing.T) {
+func TestService_RateLimitHonorsTrustedProxyXFF(t *testing.T) {
 	t.Parallel()
 
 	oidcSrv := newFakeOIDCServer(t, testAllowedSub, true)
@@ -964,8 +984,27 @@ func TestService_RateLimitReturns429AndHonorsTrustedProxyXFF(t *testing.T) {
 	spoofReq.Header.Set("X-Forwarded-For", "203.0.113.99")
 	spoofRec := httptest.NewRecorder()
 	router.ServeHTTP(spoofRec, spoofReq)
-	assert.Equal(t, http.StatusTooManyRequests, spoofRec.Code)
-	assert.JSONEq(t, `{"message":"Too Many Requests","code":"`+string(api.RateLimited)+`"}`, spoofRec.Body.String())
+	assert.Equal(t, http.StatusFound, spoofRec.Code)
+	assert.Equal(t, "/login?error=rate_limited", spoofRec.Header().Get("Location"))
+	assert.Equal(t, "60", spoofRec.Header().Get("Retry-After"))
+
+	// the callback is followed by the browser as a page too, the other routes keep their JSON
+	callbackReq := httptest.NewRequest(http.MethodGet, "/api/auth/callback", nil)
+	callbackReq.RemoteAddr = "198.51.100.10:12345"
+	callbackRec := httptest.NewRecorder()
+	router.ServeHTTP(callbackRec, callbackReq)
+	assert.Equal(t, http.StatusFound, callbackRec.Code)
+	assert.Equal(t, "/login?error=rate_limited", callbackRec.Header().Get("Location"))
+	logoutReq := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+	logoutReq.RemoteAddr = "198.51.100.10:12345"
+	logoutRec := httptest.NewRecorder()
+	router.ServeHTTP(logoutRec, logoutReq)
+	assert.Equal(t, http.StatusTooManyRequests, logoutRec.Code)
+	assert.JSONEq(
+		t,
+		`{"message":"Too Many Requests","code":"`+string(api.ErrorCodeRateLimited)+`"}`,
+		logoutRec.Body.String(),
+	)
 
 	// private-network proxy peer: distinct X-Forwarded-For clients get separate buckets
 	for i := range 2 {
@@ -981,7 +1020,7 @@ func TestService_RateLimitReturns429AndHonorsTrustedProxyXFF(t *testing.T) {
 	reqABlocked.Header.Set("X-Forwarded-For", "203.0.113.50")
 	recABlocked := httptest.NewRecorder()
 	router.ServeHTTP(recABlocked, reqABlocked)
-	assert.Equal(t, http.StatusTooManyRequests, recABlocked.Code)
+	assert.Equal(t, "/login?error=rate_limited", recABlocked.Header().Get("Location"))
 
 	reqBAllowed := httptest.NewRequest(http.MethodGet, "/api/auth/login", nil)
 	reqBAllowed.RemoteAddr = "10.0.0.5:44321"

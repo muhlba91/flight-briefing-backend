@@ -139,7 +139,7 @@ func (h Handler) CreateRegistration(
 			return lookupErr
 		}
 		if !found {
-			return errNotFound
+			return errTypeNotFound
 		}
 		var saveErr error
 		saved, saveErr = h.validateAndSaveRegistrationTx(
@@ -159,6 +159,11 @@ func (h Handler) CreateRegistration(
 		return saveErr
 	})
 	if err != nil {
+		if errors.Is(err, errTypeNotFound) {
+			return CreateRegistration404JSONResponse(
+				codedError(http.StatusNotFound, ErrorCodeAircraftTypeNotFound),
+			), nil
+		}
 		if errors.Is(err, errNotFound) {
 			return CreateRegistration404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
@@ -266,7 +271,13 @@ func (h Handler) UpdateRegistration(
 			return lookupErr
 		}
 		if !found {
-			return errNotFound
+			// a missing aircraft in the path comes first; read here, as the type has to be locked before it
+			if _, regErr := tq.GetRegistrationByID(txCtx, sqlc.GetRegistrationByIDParams{
+				ID: targetID, UserID: sess.UserID,
+			}); regErr != nil {
+				return fmt.Errorf("failed to look up registration: %w", regErr)
+			}
+			return errTypeNotFound
 		}
 		var saveErr error
 		saved, saveErr = h.validateAndSaveRegistrationTx(
@@ -286,6 +297,11 @@ func (h Handler) UpdateRegistration(
 		return saveErr
 	})
 	if err != nil {
+		if errors.Is(err, errTypeNotFound) {
+			return UpdateRegistration404JSONResponse(
+				codedError(http.StatusNotFound, ErrorCodeAircraftTypeNotFound),
+			), nil
+		}
 		if errors.Is(err, errNotFound) || errors.Is(err, pgx.ErrNoRows) {
 			return UpdateRegistration404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
@@ -393,7 +409,9 @@ func (h Handler) ConfirmRegistrationRevision(
 		}, nil
 	}
 	if request.Rev < 1 || request.Rev > math.MaxInt32 {
-		return ConfirmRegistrationRevision409JSONResponse(codedError(http.StatusConflict, RevisionNotConfirmable)), nil
+		return ConfirmRegistrationRevision409JSONResponse(
+			codedError(http.StatusConflict, ErrorCodeRevisionNotConfirmable),
+		), nil
 	}
 
 	q := sqlc.New(h.pool)
@@ -420,7 +438,7 @@ func (h Handler) ConfirmRegistrationRevision(
 	}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ConfirmRegistrationRevision409JSONResponse(
-				codedError(http.StatusConflict, RevisionNotConfirmable),
+				codedError(http.StatusConflict, ErrorCodeRevisionNotConfirmable),
 			), nil
 		}
 		h.log().ErrorContext(ctx, "failed to confirm registration revision", slog.Any(logging.KeyError, err))

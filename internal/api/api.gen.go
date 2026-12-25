@@ -80,25 +80,25 @@ func (e AltitudeUnit) Valid() bool {
 
 // Defines values for BriefingJobErrorCode.
 const (
-	AerodromeNotFound BriefingJobErrorCode = "aerodrome_not_found"
-	InputsChanged     BriefingJobErrorCode = "inputs_changed"
-	InternalError     BriefingJobErrorCode = "internal_error"
-	LeaseExpired      BriefingJobErrorCode = "lease_expired"
-	WorkerShutdown    BriefingJobErrorCode = "worker_shutdown"
+	BriefingJobErrorCodeAerodromeNotFound BriefingJobErrorCode = "aerodrome_not_found"
+	BriefingJobErrorCodeInputsChanged     BriefingJobErrorCode = "inputs_changed"
+	BriefingJobErrorCodeInternalError     BriefingJobErrorCode = "internal_error"
+	BriefingJobErrorCodeLeaseExpired      BriefingJobErrorCode = "lease_expired"
+	BriefingJobErrorCodeWorkerShutdown    BriefingJobErrorCode = "worker_shutdown"
 )
 
 // Valid indicates whether the value is a known member of the BriefingJobErrorCode enum.
 func (e BriefingJobErrorCode) Valid() bool {
 	switch e {
-	case AerodromeNotFound:
+	case BriefingJobErrorCodeAerodromeNotFound:
 		return true
-	case InputsChanged:
+	case BriefingJobErrorCodeInputsChanged:
 		return true
-	case InternalError:
+	case BriefingJobErrorCodeInternalError:
 		return true
-	case LeaseExpired:
+	case BriefingJobErrorCodeLeaseExpired:
 		return true
-	case WorkerShutdown:
+	case BriefingJobErrorCodeWorkerShutdown:
 		return true
 	default:
 		return false
@@ -272,37 +272,61 @@ func (e DistanceUnit) Valid() bool {
 
 // Defines values for ErrorCode.
 const (
-	AircraftTypeInUse         ErrorCode = "aircraft_type_in_use"
-	BriefingQueueFull         ErrorCode = "briefing_queue_full"
-	DuplicateAircraftTypeCode ErrorCode = "duplicate_aircraft_type_code"
-	DuplicateRegistration     ErrorCode = "duplicate_registration"
-	NoSnapshot                ErrorCode = "no_snapshot"
-	RateLimited               ErrorCode = "rate_limited"
-	RefreshCooldown           ErrorCode = "refresh_cooldown"
-	RevisionNotConfirmable    ErrorCode = "revision_not_confirmable"
-	StaleRevision             ErrorCode = "stale_revision"
+	ErrorCodeAccountNotAllowed         ErrorCode = "account_not_allowed"
+	ErrorCodeAerodromeNotFound         ErrorCode = "aerodrome_not_found"
+	ErrorCodeAircraftTypeInUse         ErrorCode = "aircraft_type_in_use"
+	ErrorCodeAircraftTypeNotFound      ErrorCode = "aircraft_type_not_found"
+	ErrorCodeBriefingQueueFull         ErrorCode = "briefing_queue_full"
+	ErrorCodeCsrfRejected              ErrorCode = "csrf_rejected"
+	ErrorCodeDuplicateAircraftTypeCode ErrorCode = "duplicate_aircraft_type_code"
+	ErrorCodeDuplicateRegistration     ErrorCode = "duplicate_registration"
+	ErrorCodeNoSnapshot                ErrorCode = "no_snapshot"
+	ErrorCodeRateLimited               ErrorCode = "rate_limited"
+	ErrorCodeReferenceDataMissing      ErrorCode = "reference_data_missing"
+	ErrorCodeRefreshCooldown           ErrorCode = "refresh_cooldown"
+	ErrorCodeRegistrationNotFound      ErrorCode = "registration_not_found"
+	ErrorCodeRequestTimeout            ErrorCode = "request_timeout"
+	ErrorCodeRevisionNotConfirmable    ErrorCode = "revision_not_confirmable"
+	ErrorCodeSnapshotNotFound          ErrorCode = "snapshot_not_found"
+	ErrorCodeStaleRevision             ErrorCode = "stale_revision"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
 func (e ErrorCode) Valid() bool {
 	switch e {
-	case AircraftTypeInUse:
+	case ErrorCodeAccountNotAllowed:
 		return true
-	case BriefingQueueFull:
+	case ErrorCodeAerodromeNotFound:
 		return true
-	case DuplicateAircraftTypeCode:
+	case ErrorCodeAircraftTypeInUse:
 		return true
-	case DuplicateRegistration:
+	case ErrorCodeAircraftTypeNotFound:
 		return true
-	case NoSnapshot:
+	case ErrorCodeBriefingQueueFull:
 		return true
-	case RateLimited:
+	case ErrorCodeCsrfRejected:
 		return true
-	case RefreshCooldown:
+	case ErrorCodeDuplicateAircraftTypeCode:
 		return true
-	case RevisionNotConfirmable:
+	case ErrorCodeDuplicateRegistration:
 		return true
-	case StaleRevision:
+	case ErrorCodeNoSnapshot:
+		return true
+	case ErrorCodeRateLimited:
+		return true
+	case ErrorCodeReferenceDataMissing:
+		return true
+	case ErrorCodeRefreshCooldown:
+		return true
+	case ErrorCodeRegistrationNotFound:
+		return true
+	case ErrorCodeRequestTimeout:
+		return true
+	case ErrorCodeRevisionNotConfirmable:
+		return true
+	case ErrorCodeSnapshotNotFound:
+		return true
+	case ErrorCodeStaleRevision:
 		return true
 	default:
 		return false
@@ -1151,7 +1175,7 @@ type AircraftTypeData struct {
 
 // AircraftTypeDeleteConflict defines model for AircraftTypeDeleteConflict.
 type AircraftTypeDeleteConflict struct {
-	// Code Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet.
+	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet. `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist. `reference_data_missing`: no reference data is loaded, nothing was created or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 	Code          *ErrorCode `json:"code,omitempty"`
 	Message       string     `json:"message"`
 	Registrations []string   `json:"registrations"`
@@ -1418,14 +1442,14 @@ type DistanceUnit string
 
 // Error defines model for Error.
 type Error struct {
-	// Code Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet.
+	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet. `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist. `reference_data_missing`: no reference data is loaded, nothing was created or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 	Code *ErrorCode `json:"code,omitempty"`
 
 	// Message the HTTP status text, without internal details
 	Message string `json:"message"`
 }
 
-// ErrorCode Reason of a 409, and of a 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet.
+// ErrorCode Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet. `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist. `reference_data_missing`: no reference data is loaded, nothing was created or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 type ErrorCode string
 
 // EtdDefaultRule default ETD of a new flight; a setting without a value means `next_hour`, the next full hour
@@ -1634,6 +1658,7 @@ type InputsStatus struct {
 
 // InputsStatusMissingItem defines model for InputsStatusMissingItem.
 type InputsStatusMissingItem struct {
+	// ExpectedAt with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
 	ExpectedAt *time.Time  `json:"expected_at"`
 	Source     string      `json:"source"`
 	Status     InputStatus `json:"status"`
@@ -1901,7 +1926,9 @@ type RouteAlternate struct {
 	Icao *string `json:"icao"`
 
 	// Lat null when only the code is known
-	Lat           *float64 `json:"lat"`
+	Lat *float64 `json:"lat"`
+
+	// Lon null when only the code is known
 	Lon           *float64 `json:"lon"`
 	Name          *string  `json:"name"`
 	ReferenceData bool     `json:"reference_data"`
@@ -2102,9 +2129,11 @@ type SnapshotChangeItem struct {
 
 // SnapshotInput defines model for SnapshotInput.
 type SnapshotInput struct {
-	BearingDeg      *int               `json:"bearing_deg"`
-	DistanceNm      *float64           `json:"distance_nm"`
-	ElevDiffFt      *int               `json:"elev_diff_ft"`
+	BearingDeg *int     `json:"bearing_deg"`
+	DistanceNm *float64 `json:"distance_nm"`
+	ElevDiffFt *int     `json:"elev_diff_ft"`
+
+	// ExpectedAt with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
 	ExpectedAt      *time.Time         `json:"expected_at"`
 	FetchedAt       *time.Time         `json:"fetched_at"`
 	Id              openapi_types.UUID `json:"id"`
@@ -2213,8 +2242,8 @@ type WindUnit string
 // AircraftTypeDeleteConflictResponse defines model for AircraftTypeDeleteConflictResponse.
 type AircraftTypeDeleteConflictResponse = AircraftTypeDeleteConflict
 
-// BriefingQueueFullResponse defines model for BriefingQueueFullResponse.
-type BriefingQueueFullResponse = Error
+// BriefingUnavailableResponse defines model for BriefingUnavailableResponse.
+type BriefingUnavailableResponse = Error
 
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse = Error
@@ -3208,13 +3237,13 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 
 type AircraftTypeDeleteConflictResponseJSONResponse AircraftTypeDeleteConflict
 
-type BriefingQueueFullResponseResponseHeaders struct {
-	RetryAfter int
+type BriefingUnavailableResponseResponseHeaders struct {
+	RetryAfter *int
 }
-type BriefingQueueFullResponseJSONResponse struct {
+type BriefingUnavailableResponseJSONResponse struct {
 	Body Error
 
-	Headers BriefingQueueFullResponseResponseHeaders
+	Headers BriefingUnavailableResponseResponseHeaders
 }
 
 type ErrorResponseJSONResponse Error
@@ -4472,22 +4501,6 @@ func (response AuthCallback422JSONResponse) VisitAuthCallbackResponse(w http.Res
 	return err
 }
 
-type AuthCallback429JSONResponse struct {
-	TooManyRequestsResponseJSONResponse
-}
-
-func (response AuthCallback429JSONResponse) VisitAuthCallbackResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.TooManyRequestsResponseJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type AuthCallbackdefaultJSONResponse struct {
 	Body       Error
 	StatusCode int
@@ -4545,22 +4558,6 @@ func (response AuthLogin422JSONResponse) VisitAuthLoginResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(422)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type AuthLogin429JSONResponse struct {
-	TooManyRequestsResponseJSONResponse
-}
-
-func (response AuthLogin429JSONResponse) VisitAuthLoginResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.TooManyRequestsResponseJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4865,7 +4862,7 @@ func (response CreateFlight422JSONResponse) VisitCreateFlightResponse(w http.Res
 }
 
 type CreateFlight503JSONResponse struct {
-	BriefingQueueFullResponseJSONResponse
+	BriefingUnavailableResponseJSONResponse
 }
 
 func (response CreateFlight503JSONResponse) VisitCreateFlightResponse(w http.ResponseWriter) error {
@@ -4875,12 +4872,14 @@ func (response CreateFlight503JSONResponse) VisitCreateFlightResponse(w http.Res
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	{
-		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-		if err != nil {
-			return fmt.Errorf("error styling response header Retry-After: %w", err)
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
 		}
-		w.Header().Set("Retry-After", v)
 	}
 	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
@@ -5651,7 +5650,7 @@ func (response RefreshFlight429JSONResponse) VisitRefreshFlightResponse(w http.R
 }
 
 type RefreshFlight503JSONResponse struct {
-	BriefingQueueFullResponseJSONResponse
+	BriefingUnavailableResponseJSONResponse
 }
 
 func (response RefreshFlight503JSONResponse) VisitRefreshFlightResponse(w http.ResponseWriter) error {
@@ -5661,12 +5660,14 @@ func (response RefreshFlight503JSONResponse) VisitRefreshFlightResponse(w http.R
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	{
-		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-		if err != nil {
-			return fmt.Errorf("error styling response header Retry-After: %w", err)
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
 		}
-		w.Header().Set("Retry-After", v)
 	}
 	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)

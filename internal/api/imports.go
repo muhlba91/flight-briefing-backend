@@ -73,6 +73,7 @@ func (h Handler) recordRejectedImport(
 			StatusCode: http.StatusInternalServerError,
 		}, nil
 	}
+	recordedID := &importID
 	if _, err = q.CreateImport(ctx, sqlc.CreateImportParams{
 		ID:            importID,
 		UserID:        userID,
@@ -82,14 +83,12 @@ func (h Handler) recordRejectedImport(
 		Result:        string(ImportResultRejected),
 		Messages:      msgBytes,
 	}); err != nil {
+		// the messages say what to correct, which the missing log entry does not change
 		h.log().ErrorContext(ctx, "failed to record rejected import", slog.Any(logging.KeyError, err))
-		return CreateImportdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
+		recordedID = nil
 	}
 	return CreateImport422JSONResponse{
-		ImportId:         &importID,
+		ImportId:         recordedID,
 		Kind:             &kind,
 		Result:           ImportResultRejected,
 		FileSha256:       fileSHA,
@@ -197,11 +196,8 @@ func (h Handler) preValidateImportTx(
 ) (aircraftTypeView, float64, []profiles.Message, error) {
 	switch parsed.Kind {
 	case profiles.KindPilot:
-		knownFn := func(icao string) bool {
-			_, err := q.GetCurrentSeedAerodromeByICAO(ctx, icao)
-			return err == nil
-		}
-		return aircraftTypeView{}, 0, profiles.ValidatePilot(*parsed.Pilot, knownFn), nil
+		msgs, err := validatePilotAgainstSeed(ctx, q, *parsed.Pilot)
+		return aircraftTypeView{}, 0, append(msgs, validateImportedDisplaySettings(parsed.Display)...), err
 
 	case profiles.KindMinima:
 		limits, err := loadActiveCrosswindLimits(ctx, q, userID)

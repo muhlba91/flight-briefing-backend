@@ -199,8 +199,11 @@ func (s *Service) ListFlights(ctx context.Context, userID uuid.UUID, limit *int)
 	regCache := make(map[uuid.UUID]string)
 	items := make([]FlightSummary, 0, len(rows))
 	for _, r := range rows {
-		regLabel := resolveCachedRegistrationLabel(ctx, q, userID, r.RegistrationID, regCache)
-		items = append(items, mapListedFlightSummary(r, regLabel))
+		regLabel, labelErr := resolveCachedRegistrationLabel(ctx, q, userID, r.RegistrationID, regCache)
+		if labelErr != nil {
+			return nil, false, labelErr
+		}
+		items = append(items, mapListedFlightSummary(r, optionalText(regLabel)))
 	}
 	return items, more, nil
 }

@@ -282,26 +282,7 @@ func (h Handler) RefreshFlight(
 
 	detail, existing, err := h.jobs.RefreshFlight(ctx, sess.UserID, request.Id)
 	if err != nil {
-		var retry *briefing.RetryLaterError
-		if errors.As(err, &retry) {
-			if errors.Is(err, briefing.ErrRefreshCooldown) {
-				return RefreshFlight429JSONResponse{
-					RefreshCooldownResponseJSONResponse: RefreshCooldownResponseJSONResponse{
-						Body:    codedError(http.StatusTooManyRequests, RefreshCooldown),
-						Headers: RefreshCooldownResponseResponseHeaders{RetryAfter: retryAfterSeconds(retry.After)},
-					},
-				}, nil
-			}
-			return RefreshFlight503JSONResponse{BriefingQueueFullResponseJSONResponse: queueFullResponse(retry)}, nil
-		}
-		if errors.Is(err, briefing.ErrFlightNotFound) || errors.Is(err, briefing.ErrAerodromeNotFound) {
-			return RefreshFlight404JSONResponse(statusError(http.StatusNotFound)), nil
-		}
-		h.log().ErrorContext(ctx, "failed to refresh flight", slog.Any(logging.KeyError, err))
-		return RefreshFlightdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
+		return h.mapRefreshFlightError(ctx, err), nil
 	}
 	return RefreshFlight202JSONResponse{Flight: mapAPIFlightDetail(detail), AlreadyRunning: existing}, nil
 }
@@ -470,11 +451,16 @@ func (h Handler) MarkFlightBriefed(
 	}
 	detail, err := h.briefing.MarkFlightBriefed(ctx, sess.UserID, request.Id, snapID)
 	if err != nil {
-		if errors.Is(err, briefing.ErrFlightNotFound) || errors.Is(err, briefing.ErrSnapshotNotFound) {
+		if errors.Is(err, briefing.ErrFlightNotFound) {
 			return MarkFlightBriefed404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
+		if errors.Is(err, briefing.ErrSnapshotNotFound) {
+			return MarkFlightBriefed404JSONResponse(
+				codedError(http.StatusNotFound, ErrorCodeSnapshotNotFound),
+			), nil
+		}
 		if errors.Is(err, briefing.ErrNoSnapshot) {
-			return MarkFlightBriefed409JSONResponse(codedError(http.StatusConflict, NoSnapshot)), nil
+			return MarkFlightBriefed409JSONResponse(codedError(http.StatusConflict, ErrorCodeNoSnapshot)), nil
 		}
 		h.log().ErrorContext(ctx, "failed to mark flight briefed", slog.Any(logging.KeyError, err))
 		return MarkFlightBriefeddefaultJSONResponse{
@@ -531,12 +517,18 @@ func (h Handler) mapCreateFlightError(ctx context.Context, err error) CreateFlig
 			ValidationErrorResponseJSONResponse: inactiveRegistrationValidationError(),
 		}
 	}
-	if errors.Is(err, briefing.ErrAerodromeNotFound) || errors.Is(err, briefing.ErrRegistrationNotFound) {
-		return CreateFlight404JSONResponse(statusError(http.StatusNotFound))
+	if errors.Is(err, briefing.ErrAerodromeNotFound) {
+		return CreateFlight404JSONResponse(codedError(http.StatusNotFound, ErrorCodeAerodromeNotFound))
+	}
+	if errors.Is(err, briefing.ErrRegistrationNotFound) {
+		return CreateFlight404JSONResponse(codedError(http.StatusNotFound, ErrorCodeRegistrationNotFound))
+	}
+	if errors.Is(err, briefing.ErrNoReferenceData) {
+		return CreateFlight503JSONResponse{BriefingUnavailableResponseJSONResponse: noReferenceDataResponse()}
 	}
 	var retry *briefing.RetryLaterError
 	if errors.As(err, &retry) {
-		return CreateFlight503JSONResponse{BriefingQueueFullResponseJSONResponse: queueFullResponse(retry)}
+		return CreateFlight503JSONResponse{BriefingUnavailableResponseJSONResponse: queueFullResponse(retry)}
 	}
 	h.log().ErrorContext(ctx, "failed to create flight", slog.Any(logging.KeyError, err))
 	return CreateFlightdefaultJSONResponse{
@@ -545,10 +537,17 @@ func (h Handler) mapCreateFlightError(ctx context.Context, err error) CreateFlig
 	}
 }
 
-func queueFullResponse(retry *briefing.RetryLaterError) BriefingQueueFullResponseJSONResponse {
-	return BriefingQueueFullResponseJSONResponse{
-		Body:    codedError(http.StatusServiceUnavailable, BriefingQueueFull),
-		Headers: BriefingQueueFullResponseResponseHeaders{RetryAfter: retryAfterSeconds(retry.After)},
+func queueFullResponse(retry *briefing.RetryLaterError) BriefingUnavailableResponseJSONResponse {
+	return BriefingUnavailableResponseJSONResponse{
+		Body:    codedError(http.StatusServiceUnavailable, ErrorCodeBriefingQueueFull),
+		Headers: BriefingUnavailableResponseResponseHeaders{RetryAfter: new(retryAfterSeconds(retry.After))},
+	}
+}
+
+// noReferenceDataResponse names no wait, as only an import of reference data helps.
+func noReferenceDataResponse() BriefingUnavailableResponseJSONResponse {
+	return BriefingUnavailableResponseJSONResponse{
+		Body: codedError(http.StatusServiceUnavailable, ErrorCodeReferenceDataMissing),
 	}
 }
 
@@ -909,4 +908,30 @@ func mapAPISnapshotReferences(src []briefing.SnapshotReference) []SnapshotRefere
 		})
 	}
 	return refs
+}
+
+func (h Handler) mapRefreshFlightError(ctx context.Context, err error) RefreshFlightResponseObject {
+	var retry *briefing.RetryLaterError
+	if errors.As(err, &retry) {
+		if errors.Is(err, briefing.ErrRefreshCooldown) {
+			return RefreshFlight429JSONResponse{
+				RefreshCooldownResponseJSONResponse: RefreshCooldownResponseJSONResponse{
+					Body:    codedError(http.StatusTooManyRequests, ErrorCodeRefreshCooldown),
+					Headers: RefreshCooldownResponseResponseHeaders{RetryAfter: retryAfterSeconds(retry.After)},
+				},
+			}
+		}
+		return RefreshFlight503JSONResponse{BriefingUnavailableResponseJSONResponse: queueFullResponse(retry)}
+	}
+	if errors.Is(err, briefing.ErrNoReferenceData) {
+		return RefreshFlight503JSONResponse{BriefingUnavailableResponseJSONResponse: noReferenceDataResponse()}
+	}
+	if errors.Is(err, briefing.ErrFlightNotFound) || errors.Is(err, briefing.ErrAerodromeNotFound) {
+		return RefreshFlight404JSONResponse(statusError(http.StatusNotFound))
+	}
+	h.log().ErrorContext(ctx, "failed to refresh flight", slog.Any(logging.KeyError, err))
+	return RefreshFlightdefaultJSONResponse{
+		Body:       statusError(http.StatusInternalServerError),
+		StatusCode: http.StatusInternalServerError,
+	}
 }

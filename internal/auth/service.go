@@ -172,6 +172,9 @@ func (s *Service) RequireSession() echo.MiddlewareFunc {
 		return func(c *echo.Context) error {
 			sess, status := s.authenticateRequest(c)
 			if status != http.StatusOK {
+				if status == http.StatusForbidden {
+					return writeCodedError(c, status, codeAccountNotAllowed)
+				}
 				return writeStatusError(c, status)
 			}
 			ctx := WithSession(c.Request().Context(), sess)
@@ -199,14 +202,15 @@ func (s *Service) RequireCSRF() echo.MiddlewareFunc {
 				s.logger.WarnContext(ctx, "csrf validation failed",
 					slog.String(logging.KeyReason, "csrf_token_mismatch"),
 					slog.String(logging.KeyUserID, sess.UserID.String()))
-				return writeStatusError(c, http.StatusForbidden)
+				return writeCodedError(c, http.StatusForbidden, codeCSRFRejected)
 			}
 			return next(c)
 		}
 	}
 }
 
-// HandleLogin starts the generic OIDC PKCE authorization code flow and redirects to the provider.
+// HandleLogin starts the generic OIDC PKCE authorization code flow and redirects to the provider. A browser
+// follows it, so a failure leads back to the login page.
 // c: The Echo request context.
 // nextPath: Optional relative path to redirect to after callback completes.
 func (s *Service) HandleLogin(c *echo.Context, nextPath *string) error {
@@ -216,18 +220,18 @@ func (s *Service) HandleLogin(c *echo.Context, nextPath *string) error {
 	if err != nil {
 		s.metrics.recordOIDCEvent(eventDiscoveryFailed)
 		s.logger.ErrorContext(ctx, "oidc discovery failed", slog.Any(logging.KeyError, err))
-		return writeStatusError(c, http.StatusServiceUnavailable)
+		return redirectLoginError(c, loginErrUnavailable)
 	}
 
 	state, err := randomToken()
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to generate oidc state", slog.Any(logging.KeyError, err))
-		return writeStatusError(c, http.StatusInternalServerError)
+		return redirectLoginError(c, loginErrUnavailable)
 	}
 	nonce, err := randomToken()
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to generate oidc nonce", slog.Any(logging.KeyError, err))
-		return writeStatusError(c, http.StatusInternalServerError)
+		return redirectLoginError(c, loginErrUnavailable)
 	}
 	verifier := oauth2.GenerateVerifier()
 
@@ -243,7 +247,7 @@ func (s *Service) HandleLogin(c *echo.Context, nextPath *string) error {
 	})
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to encode oidc transaction", slog.Any(logging.KeyError, err))
-		return writeStatusError(c, http.StatusInternalServerError)
+		return redirectLoginError(c, loginErrUnavailable)
 	}
 
 	c.SetCookie(s.newCookie(TransactionCookieName, txCookieVal, authCookiePath, txCookieMaxAge))
@@ -268,9 +272,9 @@ func (s *Service) HandleCallback(c *echo.Context) error {
 		s.metrics.recordOIDCEvent(eventCallbackFailed)
 		s.logger.WarnContext(ctx, "oidc provider returned an error", slog.String(logging.KeyReason, oidcErr))
 		if oidcErr == callbackErrAccessDenied {
-			return redirectCallbackError(c, callbackErrAccessDenied)
+			return redirectLoginError(c, callbackErrAccessDenied)
 		}
-		return redirectCallbackError(c, callbackErrAuthFailed)
+		return redirectLoginError(c, callbackErrAuthFailed)
 	}
 
 	tx, ok := readTransactionCookie(c)
@@ -281,7 +285,7 @@ func (s *Service) HandleCallback(c *echo.Context) error {
 			"missing or invalid oidc transaction cookie",
 			slog.String(logging.KeyReason, "missing_tx_cookie"),
 		)
-		return redirectCallbackError(c, callbackErrInvalidState)
+		return redirectLoginError(c, callbackErrInvalidState)
 	}
 
 	code := c.QueryParam("code")
@@ -290,19 +294,19 @@ func (s *Service) HandleCallback(c *echo.Context) error {
 		s.metrics.recordOIDCEvent(eventCallbackFailed)
 		s.logger.WarnContext(ctx, "oidc callback state validation failed",
 			slog.String(logging.KeyReason, "state_mismatch"))
-		return redirectCallbackError(c, callbackErrInvalidState)
+		return redirectLoginError(c, callbackErrInvalidState)
 	}
 
 	disc, err := s.discover(ctx)
 	if err != nil {
 		s.metrics.recordOIDCEvent(eventDiscoveryFailed)
 		s.logger.ErrorContext(ctx, "oidc discovery failed on callback", slog.Any(logging.KeyError, err))
-		return redirectCallbackError(c, callbackErrAuthFailed)
+		return redirectLoginError(c, callbackErrAuthFailed)
 	}
 
 	sub, email, errCode, verifyErr := s.exchangeAndVerify(ctx, disc, code, tx)
 	if verifyErr != nil {
-		return redirectCallbackError(c, errCode)
+		return redirectLoginError(c, errCode)
 	}
 
 	return s.establishSession(c, sub, email, sanitizeNext(tx.Next))
@@ -380,7 +384,7 @@ func (s *Service) exchangeAndVerify(
 		s.logger.WarnContext(ctx, "oidc subject is not in allowed list",
 			slog.String(logging.KeyReason, "sub_not_allowed"),
 			slog.String(logging.KeyOIDCSub, idToken.Subject))
-		return "", "", callbackErrAccessDenied, errors.New("subject not allowed")
+		return "", "", callbackErrNotAllowed, errors.New("subject not allowed")
 	}
 
 	return idToken.Subject, email, "", nil
@@ -391,18 +395,18 @@ func (s *Service) establishSession(c *echo.Context, sub string, email string, re
 	user, err := s.store.UpsertUserAndBootstrap(ctx, sub, email)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to upsert user on callback", slog.Any(logging.KeyError, err))
-		return redirectCallbackError(c, callbackErrAuthFailed)
+		return redirectLoginError(c, callbackErrAuthFailed)
 	}
 
 	rawSessionToken, err := randomToken()
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to generate session token", slog.Any(logging.KeyError, err))
-		return redirectCallbackError(c, callbackErrAuthFailed)
+		return redirectLoginError(c, callbackErrAuthFailed)
 	}
 	csrfToken, err := randomToken()
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to generate csrf token", slog.Any(logging.KeyError, err))
-		return redirectCallbackError(c, callbackErrAuthFailed)
+		return redirectLoginError(c, callbackErrAuthFailed)
 	}
 
 	now := s.now().UTC()
@@ -414,7 +418,7 @@ func (s *Service) establishSession(c *echo.Context, sub string, email string, re
 		HardExpiresAt: now.Add(s.cfg.SessionMaxTTL),
 	}); err != nil {
 		s.logger.ErrorContext(ctx, "failed to store session", slog.Any(logging.KeyError, err))
-		return redirectCallbackError(c, callbackErrAuthFailed)
+		return redirectLoginError(c, callbackErrAuthFailed)
 	}
 
 	// cookie MaxAge uses the hard TTL so browsers keep the cookie while server-side sliding extends expires_at
@@ -581,19 +585,24 @@ func setNoStore(c *echo.Context) {
 	c.Response().Header().Set("Cache-Control", "no-store")
 }
 
-func redirectCallbackError(c *echo.Context, code string) error {
+func redirectLoginError(c *echo.Context, code string) error {
 	return c.Redirect(http.StatusFound, loginErrorPrefix+code)
 }
 
 func writeStatusError(c *echo.Context, status int) error {
-	return c.JSON(status, errorResponse{Message: http.StatusText(status)})
+	return writeCodedError(c, status, "")
+}
+
+func writeCodedError(c *echo.Context, status int, code string) error {
+	return c.JSON(status, errorResponse{Message: http.StatusText(status), Code: code})
 }
 
 func writeRateLimited(c *echo.Context) error {
-	return c.JSON(http.StatusTooManyRequests, errorResponse{
-		Message: http.StatusText(http.StatusTooManyRequests),
-		Code:    "rate_limited",
-	})
+	// the browser follows these two as pages
+	if c.Path() == loginPath || c.Path() == callbackPath {
+		return redirectLoginError(c, codeRateLimited)
+	}
+	return writeCodedError(c, http.StatusTooManyRequests, codeRateLimited)
 }
 
 func randomToken() (string, error) {

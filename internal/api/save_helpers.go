@@ -64,6 +64,27 @@ func normalizePilotData(data profiles.PilotData) profiles.PilotData {
 	return data
 }
 
+// validatePilotAgainstSeed validates a pilot profile. A failed lookup is an error, so that it does not read as
+// an unknown aerodrome.
+func validatePilotAgainstSeed(
+	ctx context.Context,
+	q *sqlc.Queries,
+	data profiles.PilotData,
+) ([]profiles.Message, error) {
+	var lookupErr error
+	msgs := profiles.ValidatePilot(data, func(icao string) bool {
+		_, err := q.GetCurrentSeedAerodromeByICAO(ctx, icao)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			lookupErr = err
+		}
+		return err == nil
+	})
+	if lookupErr != nil {
+		return nil, fmt.Errorf("failed to look up the home base: %w", lookupErr)
+	}
+	return msgs, nil
+}
+
 func applyOptionalDisplaySettings(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -87,11 +108,10 @@ func (h Handler) validateAndSavePilotTx(
 ) (pilotSaveResult, error) {
 	data = normalizePilotData(data)
 
-	knownFn := func(icao string) bool {
-		_, err := q.GetCurrentSeedAerodromeByICAO(ctx, icao)
-		return err == nil
+	msgs, err := validatePilotAgainstSeed(ctx, q, data)
+	if err != nil {
+		return pilotSaveResult{}, err
 	}
-	msgs := profiles.ValidatePilot(data, knownFn)
 	if display != nil {
 		msgs = append(msgs, validateImportedDisplaySettings(display)...)
 	}
@@ -99,8 +119,8 @@ func (h Handler) validateAndSavePilotTx(
 		return pilotSaveResult{messages: msgs}, nil
 	}
 
-	if _, err := q.LockUserForUpdate(ctx, userID); err != nil {
-		return pilotSaveResult{}, fmt.Errorf("failed to lock user for pilot revision: %w", err)
+	if _, lockErr := q.LockUserForUpdate(ctx, userID); lockErr != nil {
+		return pilotSaveResult{}, fmt.Errorf("failed to lock user for pilot revision: %w", lockErr)
 	}
 
 	prevRow, hasPrev, err := loadLatestPilotRevForSave(ctx, q, userID, baseRevNo)

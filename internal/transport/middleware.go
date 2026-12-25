@@ -194,10 +194,7 @@ func validateRequestBodyNUL(req *http.Request) error {
 	}
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
-		if echo.StatusCode(err) != 0 {
-			return err
-		}
-		return echo.ErrBadRequest
+		return bodyReadError(err)
 	}
 	if bodyContainsNUL(body) {
 		return newRequestValidationError(codeInvalidNULByte, "body", msgInvalidNULByte, body)

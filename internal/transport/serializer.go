@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"reflect"
 	"strings"
 
@@ -23,10 +24,7 @@ type strictJSONSerializer struct {
 func (s strictJSONSerializer) Deserialize(c *echo.Context, target any) error {
 	raw, err := io.ReadAll(c.Request().Body)
 	if err != nil {
-		if echo.StatusCode(err) != 0 {
-			return err
-		}
-		return echo.ErrBadRequest
+		return bodyReadError(err)
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -52,6 +50,18 @@ func (s strictJSONSerializer) Deserialize(c *echo.Context, target any) error {
 		return &validationBindError{messages: msgs, rawBody: raw}
 	}
 	return nil
+}
+
+// bodyReadError tells a body which arrived too slowly from a broken one.
+func bodyReadError(err error) error {
+	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return echo.ErrRequestTimeout
+	case echo.StatusCode(err) != 0:
+		return err
+	default:
+		return echo.ErrBadRequest
+	}
 }
 
 func isStructTarget(t reflect.Type) bool {

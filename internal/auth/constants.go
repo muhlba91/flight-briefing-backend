@@ -13,6 +13,8 @@ const (
 	authCookiePath   = "/api/auth"
 	rootCookiePath   = "/"
 	loginErrorPrefix = "/login?error="
+	loginPath        = "/api/auth/login"
+	callbackPath     = "/api/auth/callback"
 	txCookieMaxAge   = 300 // seconds
 	tokenByteLength  = 32
 	oidcHTTPTimeout  = 10 * time.Second
@@ -26,8 +28,15 @@ const (
 	sessionTouchInterval = 5 * time.Minute
 
 	callbackErrAccessDenied = "access_denied"
+	callbackErrNotAllowed   = "account_not_allowed"
 	callbackErrInvalidState = "invalid_state"
 	callbackErrAuthFailed   = "auth_failed"
+	loginErrUnavailable     = "login_unavailable"
+
+	// values of api.ErrorCode, repeated because api imports this package.
+	codeRateLimited       = "rate_limited"
+	codeCSRFRejected      = "csrf_rejected"
+	codeAccountNotAllowed = "account_not_allowed"
 
 	eventLoginStarted    = "login_started"
 	eventCallbackOK      = "callback_ok"
