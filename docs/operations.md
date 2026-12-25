@@ -50,6 +50,7 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `AWC_TAF_CACHE_TTL` | `serve` | no | `40m` | Longest time a TAF is cached; at least `AWC_CACHE_RECHECK` |
 | `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached, and the whole time for a `SPECI`, an answer without a usable current report or one with an unreadable or future line |
 | `AWC_MAX_CONCURRENCY` | `serve` | no | `8` | Global outbound NOAA AWC concurrency cap |
+| `BRIEFING_MAX_STATIONS` | `serve` | no | `20` | Weather stations a briefing uses at most, each counted once; at least 3. With a low value, a station added for a missing METAR or TAF is the first one left out |
 | `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime |
 | `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime |
 | `AUTH_RATE_LIMIT` | `serve` | no | `20` | Requests per minute per client IP on `/api/auth/*` |

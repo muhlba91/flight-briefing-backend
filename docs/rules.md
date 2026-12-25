@@ -16,6 +16,8 @@ Each active safety check produces one finding per evaluated aerodrome with a rat
 | `green` | none | All contributing inputs meet personal and fixed boundaries |
 | `purple` | `stale` | Client-side only, on a stored `green` rating. The end of the `green` has passed: a device clock is past `Finding.stale_at`. No end is known: a `green` finding has no `stale_at`, the briefing has no `green` check, or a `green` list entry has no `earliest_green_stale_at`. The briefing cannot be confirmed: failed read, failed or expired refresh, run without a final state after 2 minutes, another reported snapshot, skewed device clock or expired session. The profiles changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again. `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
 
+A station left out because of `BRIEFING_MAX_STATIONS` is listed in `not_checked` and in the missing inputs, but does not change a rating.
+
 Single-check merging (across stations, METAR and TAF groups, and candidate runway comparisons) uses one 7-tier severity order from lowest to highest:
 
 `GREEN < PURPLE incomplete < PURPLE judgement (exceeds_red=false) < AMBER (exceeds_red=false) < PURPLE judgement (exceeds_red=true) < AMBER (exceeds_red=true) < RED`

@@ -278,6 +278,8 @@ type AerodromeEvalInput struct {
 	OutOfSeed bool
 	// MissingPinnedStations lists user-pinned station ICAOs not found in the active reference seed.
 	MissingPinnedStations []string
+	// StationsOverLimit lists the selected stations which were not fetched because of EvalInput.StationLimit.
+	StationsOverLimit []weather.Station
 	// Stations lists the resolved station set and fetched/parsed reports in priority order.
 	Stations []StationReportInput
 }
@@ -298,6 +300,8 @@ type EvalInput struct {
 	PastDepartureWindow bool
 	// ETA is the optional destination arrival timestamp in UTC for route flights.
 	ETA *time.Time
+	// StationLimit is the number of stations a briefing uses at most, named in the items of StationsOverLimit.
+	StationLimit int
 	// TimeDisplay is utc or local.
 	TimeDisplay string
 	// Seed holds the active reference seed version metadata.

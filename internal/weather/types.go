@@ -1,6 +1,10 @@
 package weather
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 // Wind holds normalized surface wind parameters and raw reported speed unit.
 type Wind struct {
@@ -469,6 +473,14 @@ type Station struct {
 	Hours StationHours
 	// TafValidityH is the nominal TAF validity length in hours, if any.
 	TafValidityH *int
+}
+
+// SupportsReport reports whether the station issues a report kind.
+// report: "metar" or "taf", in any case.
+func (s Station) SupportsReport(report string) bool {
+	return slices.ContainsFunc(s.Reports, func(r string) bool {
+		return strings.EqualFold(strings.TrimSpace(r), report)
+	})
 }
 
 // StationPin represents a user-configured station pin for a target aerodrome.

@@ -151,7 +151,8 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 		CacheRecheck:         cfg.AWCCacheRecheck,
 		MaxConcurrency:       cfg.AWCMaxConcurrency,
 	}, weatherMetrics)
-	briefingService := briefing.NewService(pool, loadedRules, awcClient, weatherMetrics, Version, logger)
+	briefingService := briefing.NewService(pool, loadedRules, awcClient, weatherMetrics, Version, logger).
+		WithMaxStations(cfg.BriefingMaxStations)
 
 	jobWorker := briefing.NewJobWorker(briefingService, briefing.JobConfig{
 		Workers:          cfg.JobWorkers,

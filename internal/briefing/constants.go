@@ -187,6 +187,8 @@ const (
 
 	// DefaultFetchDeadline is the maximum total time spent fetching weather reports for one briefing evaluation.
 	DefaultFetchDeadline = 40 * time.Second
+	// DefaultMaxStations is the number of weather stations one briefing uses at most.
+	DefaultMaxStations = 20
 
 	// CeilingStateMeasured indicates a numeric cloud ceiling or vertical visibility was resolved.
 	CeilingStateMeasured = "measured"

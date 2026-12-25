@@ -129,6 +129,28 @@ func prepareAerodromeWeather(
 		})
 	}
 
+	for _, st := range ad.StationsOverLimit {
+		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+			ID: mustUUIDv7(),
+			Item: fmt.Sprintf(
+				"station %s not fetched: a briefing uses at most %d stations",
+				st.ICAO,
+				in.StationLimit,
+			),
+			Reason: ReasonMissing,
+		})
+		// the inputs summary must not call all weather inputs current
+		for _, source := range []string{sourceMetar, sourceTaf} {
+			if st.SupportsReport(source) {
+				wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
+					Subject: st.ICAO,
+					Source:  source,
+					Status:  InputStatusMissing,
+				})
+			}
+		}
+	}
+
 	tafThresholds := weather.TafThresholds{
 		CeilingRedFt:          in.Rules.CeilingLegalRedFt(),
 		VisibilityRedM:        in.Rules.VisibilityLegalRedM(),
@@ -141,10 +163,10 @@ func prepareAerodromeWeather(
 	}
 
 	for _, sr := range ad.Stations {
-		if sr.MetarFetched || stationSupportsReport(sr.Selected.Station, sourceMetar) {
+		if sr.MetarFetched || sr.Selected.Station.SupportsReport(sourceMetar) {
 			processStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
 		}
-		if sr.TafFetched || stationSupportsReport(sr.Selected.Station, sourceTaf) {
+		if sr.TafFetched || sr.Selected.Station.SupportsReport(sourceTaf) {
 			processStationTaf(&wctx, sr, ad, in.NowUTC, tafThresholds)
 		}
 	}
@@ -1910,15 +1932,6 @@ func recordMissingInput(
 		Reason:     reason,
 		ResolvesAt: expectedAt,
 	})
-}
-
-func stationSupportsReport(st weather.Station, report string) bool {
-	for _, r := range st.Reports {
-		if strings.EqualFold(strings.TrimSpace(r), report) {
-			return true
-		}
-	}
-	return false
 }
 
 func intervalsOverlap(aStart, aEnd, bStart, bEnd time.Time) bool {
