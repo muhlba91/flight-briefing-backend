@@ -94,6 +94,13 @@ const (
 	DefaultMaxRetryAttempts = 2
 	// DefaultMaxConcurrency is the maximum number of concurrent outbound AWC requests.
 	DefaultMaxConcurrency = 8
+	// DefaultRequestsPerMinute is the rate of outbound AWC requests.
+	DefaultRequestsPerMinute = 60
+	// DefaultRequestBurst is the number of AWC requests which may be sent at once.
+	DefaultRequestBurst = 40
+	// MaxRequestWait is how long a fetch waits for its turn. It ends before the fetch deadline of a briefing, so that
+	// the briefing learns why the report is missing.
+	MaxRequestWait = 39 * time.Second
 	// DefaultUserAgent is the HTTP User-Agent sent to NOAA AWC.
 	DefaultUserAgent = "vfr-briefing/1.0"
 	// MaxAWCResponseBytes is the hard response body read cap (512 KiB).

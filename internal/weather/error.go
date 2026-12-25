@@ -27,6 +27,9 @@ var (
 	ErrResponseTooLarge = errors.New("upstream weather response exceeds size limit")
 	// ErrUpstreamStatus is returned when NOAA AWC returns a non-success HTTP status code.
 	ErrUpstreamStatus = errors.New("upstream weather service error")
+	// ErrRequestWait is returned when a request could not start before the fetch deadline, because of the rate limit
+	// or the concurrency limit.
+	ErrRequestWait = errors.New("no weather request could start before the fetch deadline")
 	// ErrNoValidMetar is returned when no valid METAR line is found in a multi-line payload.
 	ErrNoValidMetar = errors.New("no valid metar in payload")
 )

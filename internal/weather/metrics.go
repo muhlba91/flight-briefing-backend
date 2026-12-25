@@ -8,6 +8,7 @@ type Metrics struct {
 	awcRequestDuration       *prometheus.HistogramVec
 	awcCacheEventsTotal      *prometheus.CounterVec
 	awcSemaphoreWaitDuration prometheus.Histogram
+	awcRateLimitWaitDuration prometheus.Histogram
 	parseUnknownTokensTotal  *prometheus.CounterVec
 }
 
@@ -29,8 +30,13 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{metricLabelKind, "event"}),
 		awcSemaphoreWaitDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "weather_awc_semaphore_wait_seconds",
-			Help:    "Time in seconds spent waiting to acquire the global NOAA AWC concurrency semaphore.",
-			Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 40},
+			Help:    "Time in seconds spent waiting for a NOAA AWC concurrency slot, also while the slots wait for the rate limit.",
+			Buckets: waitBuckets(),
+		}),
+		awcRateLimitWaitDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "weather_awc_rate_limit_wait_seconds",
+			Help:    "Time in seconds a request with a concurrency slot spent waiting for the NOAA AWC rate limit; a refused one counts as about 0.",
+			Buckets: waitBuckets(),
 		}),
 		parseUnknownTokensTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "weather_parse_unknown_tokens_total",
@@ -43,10 +49,16 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			m.awcRequestDuration,
 			m.awcCacheEventsTotal,
 			m.awcSemaphoreWaitDuration,
+			m.awcRateLimitWaitDuration,
 			m.parseUnknownTokensTotal,
 		)
 	}
 	return m
+}
+
+// waitBuckets are the histogram buckets of the waits before a request, up to the fetch deadline.
+func waitBuckets() []float64 {
+	return []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 40}
 }
 
 // RecordUnknownTokens increments the unrecognized token counter for a parsed report.
@@ -73,9 +85,12 @@ func (m *Metrics) recordCacheEvent(kind, event string) {
 
 func (m *Metrics) recordSemaphoreWait(durationSeconds float64) {
 	if m != nil {
-		if durationSeconds < 0 {
-			durationSeconds = 0
-		}
-		m.awcSemaphoreWaitDuration.Observe(durationSeconds)
+		m.awcSemaphoreWaitDuration.Observe(max(durationSeconds, 0))
+	}
+}
+
+func (m *Metrics) recordRateLimitWait(durationSeconds float64) {
+	if m != nil {
+		m.awcRateLimitWaitDuration.Observe(max(durationSeconds, 0))
 	}
 }

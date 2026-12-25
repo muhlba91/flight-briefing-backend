@@ -5102,12 +5102,12 @@ func TestEvaluate_FetchTimeoutProducesCouldNotBeChecked(t *testing.T) {
 	assert.True(t, hasNotCheckedEntry(
 		res.NotChecked,
 		briefing.ReasonMissing,
-		"LZA1 METAR (could not be checked)",
+		"LZA1 METAR (could not be checked: no answer in time, refresh in a minute)",
 	))
 	assert.True(t, hasNotCheckedEntry(
 		res.NotChecked,
 		briefing.ReasonMissing,
-		"LZA1 TAF (could not be checked)",
+		"LZA1 TAF (could not be checked: no answer in time, refresh in a minute)",
 	))
 }
 
@@ -5208,10 +5208,14 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, briefing.RatingUnknown, evalRes.AutoDirection.Rating)
 		assert.True(t, hasNotCheckedEntry(
-			evalRes.NotChecked, briefing.ReasonMissing, "LZA1 METAR (could not be checked)",
+			evalRes.NotChecked,
+			briefing.ReasonMissing,
+			"LZA1 METAR (could not be checked: no answer in time, refresh in a minute)",
 		))
 		assert.True(t, hasNotCheckedEntry(
-			evalRes.NotChecked, briefing.ReasonMissing, "LZA1 TAF (could not be checked)",
+			evalRes.NotChecked,
+			briefing.ReasonMissing,
+			"LZA1 TAF (could not be checked: no answer in time, refresh in a minute)",
 		))
 	})
 
@@ -5268,7 +5272,9 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 		require.NotNil(t, evalRes.AutoDirection.SubType)
 		assert.Equal(t, briefing.SubTypeIncomplete, *evalRes.AutoDirection.SubType)
 		assert.True(t, hasNotCheckedEntry(
-			evalRes.NotChecked, briefing.ReasonMissing, "LZA1 METAR (could not be checked)",
+			evalRes.NotChecked,
+			briefing.ReasonMissing,
+			"LZA1 METAR (could not be checked: no answer in time, refresh in a minute)",
 		))
 	})
 }

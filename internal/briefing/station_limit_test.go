@@ -2,6 +2,8 @@ package briefing_test
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -129,6 +131,19 @@ func (r *stationRecorder) stations() []string {
 	return slices.Compact(slices.Sorted(slices.Values(r.asked)))
 }
 
+func TestJobWorker_StationWithoutAnswerInTime(t *testing.T) {
+	env := newJobEnv(t)
+	env.fetcher.setHook(func(context.Context) error { return context.DeadlineExceeded })
+	worker := env.start(t, idleConfig())
+	flightID := env.flight(t, "LZZ1", nil)
+
+	created := env.enqueue(t, worker, flightID)
+	env.awaitState(t, created.ID, briefing.JobStateSucceeded)
+
+	assert.Contains(t, notCheckedItems(env.latest(t, flightID)),
+		"LZZ1 METAR (could not be checked: no answer in time, refresh in a minute)")
+}
+
 func TestJobWorker_StationLimit(t *testing.T) {
 	env := newJobEnv(t)
 	upstream := &stationRecorder{WeatherFetcher: env.fetcher}
@@ -170,4 +185,43 @@ func TestJobWorker_ChangeOfAStationOverTheLimit(t *testing.T) {
 	// the kept station is the same, but the snapshot would list a station which is no longer pinned
 	assert.Equal(t, int32(2), env.awaitState(t, created.ID, briefing.JobStateSucceeded).Attempt)
 	assert.NotContains(t, notCheckedItems(env.latest(t, flightID)), "LZZ8")
+}
+
+func TestJobWorker_StationWithoutRequestTurn(t *testing.T) {
+	env := newJobEnv(t)
+	client := weather.NewAWCClient(weather.AWCConfig{
+		HTTPClient: &http.Client{Transport: upstreamFunc(func(req *http.Request) string {
+			return "METAR " + req.URL.Query().Get("ids") + " 260900Z 27006KT 9999 FEW045 04/M02 Q1022"
+		})},
+		Now:               env.clock.Now,
+		RequestsPerMinute: 1,
+		RequestBurst:      1,
+	}, nil)
+	// takes the only token, so that no station of the job gets one before the fetch deadline
+	_, errs := client.FetchBatch(context.Background(), []weather.FetchRequest{
+		{StationICAO: "LZA1", Kind: weather.FetchKindMetar},
+	})
+	require.NoError(t, errors.Join(errs...))
+	env.service = briefing.NewService(
+		env.app, loadTestRules(t), client, nil, "test", logging.New(env.logs),
+	).WithClock(env.clock.Now)
+	worker := env.start(t, idleConfig())
+	flightID := env.flight(t, "LZZ1", nil)
+
+	created := env.enqueue(t, worker, flightID)
+	job := env.awaitState(t, created.ID, briefing.JobStateSucceeded)
+
+	progress := env.progress(t, job.ID)
+	require.NotEmpty(t, progress.Stations)
+	for _, station := range progress.Stations {
+		assert.Equal(t, briefing.StationStatusFailed, station.Status, station.ICAO)
+	}
+	snapshot := env.latest(t, flightID)
+	assert.Contains(
+		t,
+		notCheckedItems(snapshot),
+		"LZZ1 METAR (could not be checked: too many weather requests right now, refresh in a minute)",
+	)
+	assert.Equal(t, briefing.RatingUnknown, snapshot.AutoDirection.Rating)
+	assert.Contains(t, env.logs.String(), weather.ErrRequestWait.Error())
 }

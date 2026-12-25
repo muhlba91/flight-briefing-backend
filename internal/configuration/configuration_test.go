@@ -1,8 +1,11 @@
 package configuration_test
 
 import (
+	"fmt"
 	"log/slog"
+	"math"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -42,6 +45,8 @@ func clearEnv(t *testing.T) {
 		"AWC_TAF_CACHE_TTL",
 		"AWC_CACHE_RECHECK",
 		"AWC_MAX_CONCURRENCY",
+		"AWC_REQUESTS_PER_MINUTE",
+		"AWC_REQUEST_BURST",
 		"BRIEFING_MAX_STATIONS",
 		"JOB_WORKERS",
 		"JOB_POLL_INTERVAL",
@@ -76,6 +81,8 @@ func TestParse_Serve(t *testing.T) {
 		AWCTafCacheTTL:          40 * time.Minute,
 		AWCCacheRecheck:         time.Minute,
 		AWCMaxConcurrency:       8,
+		AWCRequestsPerMinute:    60,
+		AWCRequestBurst:         40,
 		BriefingMaxStations:     20,
 		JobWorkers:              2,
 		JobPollInterval:         time.Second,
@@ -121,6 +128,8 @@ func TestParse_Serve(t *testing.T) {
 				"AWC_TAF_CACHE_TTL":          "30m",
 				"AWC_CACHE_RECHECK":          "2m",
 				"AWC_MAX_CONCURRENCY":        "4",
+				"AWC_REQUESTS_PER_MINUTE":    "21",
+				"AWC_REQUEST_BURST":          "7",
 				"BRIEFING_MAX_STATIONS":      "12",
 				"JOB_WORKERS":                "3",
 				"JOB_POLL_INTERVAL":          "2s",
@@ -155,6 +164,8 @@ func TestParse_Serve(t *testing.T) {
 				AWCTafCacheTTL:          30 * time.Minute,
 				AWCCacheRecheck:         2 * time.Minute,
 				AWCMaxConcurrency:       4,
+				AWCRequestsPerMinute:    21,
+				AWCRequestBurst:         7,
 				BriefingMaxStations:     12,
 				JobWorkers:              3,
 				JobPollInterval:         2 * time.Second,
@@ -188,6 +199,8 @@ func TestParse_Serve(t *testing.T) {
 				"AWC_TAF_CACHE_TTL":          "",
 				"AWC_CACHE_RECHECK":          "",
 				"AWC_MAX_CONCURRENCY":        "",
+				"AWC_REQUESTS_PER_MINUTE":    "",
+				"AWC_REQUEST_BURST":          "",
 				"BRIEFING_MAX_STATIONS":      "",
 			},
 			expected: defaults,
@@ -214,6 +227,8 @@ func TestParse_Serve(t *testing.T) {
 				"JOB_WORKERS":                "   ",
 				"JOB_LEASE_TTL":              "   ",
 				"JOB_MAX_ATTEMPTS":           "   ",
+				"AWC_REQUESTS_PER_MINUTE":    "   ",
+				"AWC_REQUEST_BURST":          "   ",
 				"BRIEFING_MAX_STATIONS":      "   ",
 			},
 			expected: defaults,
@@ -240,6 +255,8 @@ func TestParse_Serve(t *testing.T) {
 				AWCTafCacheTTL:          40 * time.Minute,
 				AWCCacheRecheck:         time.Minute,
 				AWCMaxConcurrency:       8,
+				AWCRequestsPerMinute:    60,
+				AWCRequestBurst:         40,
 				BriefingMaxStations:     20,
 				JobWorkers:              2,
 				JobPollInterval:         time.Second,
@@ -275,6 +292,8 @@ func TestParse_Serve(t *testing.T) {
 				AWCTafCacheTTL:          40 * time.Minute,
 				AWCCacheRecheck:         time.Minute,
 				AWCMaxConcurrency:       8,
+				AWCRequestsPerMinute:    60,
+				AWCRequestBurst:         40,
 				BriefingMaxStations:     20,
 				JobWorkers:              2,
 				JobPollInterval:         time.Second,
@@ -312,6 +331,8 @@ func TestParse_Serve(t *testing.T) {
 				AWCTafCacheTTL:          40 * time.Minute,
 				AWCCacheRecheck:         time.Minute,
 				AWCMaxConcurrency:       8,
+				AWCRequestsPerMinute:    60,
+				AWCRequestBurst:         40,
 				BriefingMaxStations:     20,
 				JobWorkers:              2,
 				JobPollInterval:         time.Second,
@@ -354,6 +375,76 @@ func TestParse_JobLimitsJustInside(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 30001*time.Millisecond, got.Serve.JobLeaseTTL)
 	assert.Equal(t, 120001*time.Millisecond, got.Serve.JobMaxAge)
+}
+
+func TestParse_RequestAndStationLimits(t *testing.T) {
+	const bothNames = "awc_requests_per_minute (%s) and awc_request_burst (%s) must be positive and together at most 100"
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "together 100", env: map[string]string{"AWC_REQUESTS_PER_MINUTE": "99", "AWC_REQUEST_BURST": "1"}},
+		{name: "three stations", env: map[string]string{"BRIEFING_MAX_STATIONS": "3"}},
+		{
+			name: "together above 100",
+			env:  map[string]string{"AWC_REQUESTS_PER_MINUTE": "61"},
+			want: fmt.Sprintf(bothNames, "61", "40"),
+		},
+		{
+			name: "no requests",
+			env:  map[string]string{"AWC_REQUESTS_PER_MINUTE": "0"},
+			want: fmt.Sprintf(bothNames, "0", "40"),
+		},
+		{
+			name: "no burst",
+			env:  map[string]string{"AWC_REQUEST_BURST": "0"},
+			want: fmt.Sprintf(bothNames, "60", "0"),
+		},
+		{
+			name: "negative requests",
+			env:  map[string]string{"AWC_REQUESTS_PER_MINUTE": "-1"},
+			want: fmt.Sprintf(bothNames, "-1", "40"),
+		},
+		{
+			name: "negative burst",
+			env:  map[string]string{"AWC_REQUEST_BURST": "-1"},
+			want: fmt.Sprintf(bothNames, "60", "-1"),
+		},
+		{
+			name: "negative stations",
+			env:  map[string]string{"BRIEFING_MAX_STATIONS": "-1"},
+			want: "briefing_max_stations must be at least 3",
+		},
+		{
+			name: "a sum which overflows",
+			env:  map[string]string{"AWC_REQUEST_BURST": strconv.Itoa(math.MaxInt)},
+			want: fmt.Sprintf(bothNames, "60", strconv.Itoa(math.MaxInt)),
+		},
+		{
+			name: "two stations",
+			env:  map[string]string{"BRIEFING_MAX_STATIONS": "2"},
+			want: "briefing_max_stations must be at least 3",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+
+			_, err := configuration.Parse([]string{"serve"})
+
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
 }
 
 func TestParse_Migrate(t *testing.T) {

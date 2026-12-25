@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -464,6 +465,8 @@ func TestAWCClient_BatchCooldownAndResilience(t *testing.T) {
 			HTTPClient:    newTestHTTPClient(handler, 5*time.Second),
 			MetarCacheMax: 10 * time.Minute,
 			Now:           getNow,
+			// above the 513 fetches, so that none waits for the rate limit
+			RequestBurst: 600,
 		}, nil)
 
 		// fill 513 distinct stations (cap is 512) with advancing timestamps so the first entry expires earliest
@@ -807,32 +810,24 @@ func TestAWCClient_SemaphoreWaitMetric(t *testing.T) {
 	assert.Greater(t, afterSum, sampleSum)
 }
 
-func TestAWCClient_SemaphoreWaitMetricBuckets(t *testing.T) {
+func TestAWCClient_WaitMetricBuckets(t *testing.T) {
 	t.Parallel()
 
-	reg := prometheus.NewRegistry()
-	_ = weather.NewMetrics(reg)
+	for _, name := range []string{"weather_awc_semaphore_wait_seconds", "weather_awc_rate_limit_wait_seconds"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	bounds := findHistogramFiniteBucketBounds(t, reg, "weather_awc_semaphore_wait_seconds")
-	require.NotEmpty(t, bounds)
-	assert.GreaterOrEqual(
-		t,
-		bounds[len(bounds)-1],
-		40.0,
-		"semaphore wait histogram buckets must extend to at least 40s",
-	)
-	hasBetween10And40 := false
-	for _, b := range bounds {
-		if b > 10.0 && b < 40.0 {
-			hasBetween10And40 = true
-			break
-		}
+			reg := prometheus.NewRegistry()
+			_ = weather.NewMetrics(reg)
+
+			bounds := findHistogramFiniteBucketBounds(t, reg, name)
+
+			require.NotEmpty(t, bounds)
+			assert.GreaterOrEqual(t, bounds[len(bounds)-1], 40.0, "the buckets must reach 40 s")
+			assert.True(t, slices.ContainsFunc(bounds, func(b float64) bool { return b > 10 && b < 40 }),
+				"the buckets must tell waits between 10 s and 40 s apart")
+		})
 	}
-	assert.True(
-		t,
-		hasBetween10And40,
-		"semaphore wait histogram should distinguish waits between 10s and 40s",
-	)
 }
 
 func findHistogramFiniteBucketBounds(t *testing.T, reg *prometheus.Registry, name string) []float64 {

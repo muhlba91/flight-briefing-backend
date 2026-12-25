@@ -150,6 +150,8 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 		TafTTL:               cfg.AWCTafCacheTTL,
 		CacheRecheck:         cfg.AWCCacheRecheck,
 		MaxConcurrency:       cfg.AWCMaxConcurrency,
+		RequestsPerMinute:    cfg.AWCRequestsPerMinute,
+		RequestBurst:         cfg.AWCRequestBurst,
 	}, weatherMetrics)
 	briefingService := briefing.NewService(pool, loadedRules, awcClient, weatherMetrics, Version, logger).
 		WithMaxStations(cfg.BriefingMaxStations)
