@@ -593,8 +593,3 @@ func (w *Wind) AllVarRanges() [][2]int {
 func (e Elements) AllWinds() []Wind {
 	return e.Wind.AllReadings()
 }
-
-// CompositeWinds returns the conservative merged reading plus all individual readings carried by e.
-func (e Elements) CompositeWinds() []Wind {
-	return e.Wind.CompositeReadings()
-}

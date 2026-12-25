@@ -798,9 +798,9 @@ func TestAWCClient_SemaphoreWaitMetric(t *testing.T) {
 	require.NoError(t, <-doneHold)
 
 	// wait briefly for the singleflight goroutine holding the canceled waiter to observe semaphore wait or finish
-	assert.Eventually(t, func() bool {
-		cnt, _ := findHistogramMetric(t, reg, "weather_awc_semaphore_wait_seconds")
-		return cnt >= 3
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		cnt, _ := findHistogramMetric(c, reg, "weather_awc_semaphore_wait_seconds")
+		assert.GreaterOrEqual(c, cnt, uint64(3))
 	}, time.Second, 10*time.Millisecond)
 	afterCount, afterSum := findHistogramMetric(t, reg, "weather_awc_semaphore_wait_seconds")
 	assert.GreaterOrEqual(t, afterCount, uint64(3))
@@ -851,11 +851,15 @@ func findHistogramFiniteBucketBounds(t *testing.T, reg *prometheus.Registry, nam
 			return bounds
 		}
 	}
-	t.Fatalf("histogram metric %q not found", name)
+	require.Failf(t, "histogram metric not found", "%q", name)
 	return nil
 }
 
-func findHistogramMetric(t *testing.T, reg *prometheus.Registry, name string) (uint64, float64) {
+func findHistogramMetric(t interface {
+	require.TestingT
+	Helper()
+}, reg *prometheus.Registry, name string,
+) (uint64, float64) {
 	t.Helper()
 	families, err := reg.Gather()
 	require.NoError(t, err)
@@ -865,7 +869,7 @@ func findHistogramMetric(t *testing.T, reg *prometheus.Registry, name string) (u
 			return h.GetSampleCount(), h.GetSampleSum()
 		}
 	}
-	t.Fatalf("histogram metric %q not found", name)
+	require.Failf(t, "histogram metric not found", "%q", name)
 	return 0, 0
 }
 
@@ -874,4 +878,84 @@ func stationCodeForIndex(i int) string {
 	d2 := byte('A' + (i/26)%26)
 	d3 := byte('A' + i%26)
 	return "L" + string([]byte{d1, d2, d3})
+}
+
+func TestAWCClient_LinesWithoutReadableStation(t *testing.T) {
+	t.Parallel()
+
+	const (
+		automatic  = "METAR AUTO LZA1 191250Z 27008KT CAVOK 05/01 Q1020"
+		speci      = "SPECI AUTO LZA1 191255Z 27008KT CAVOK 05/01 Q1020"
+		unreadable = "METAR AUTO 191300Z 31006KT"
+		other      = "METAR AUTO LZZ9 191300Z 31006KT CAVOK 05/01 Q1020"
+	)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path + ":" + r.URL.Query().Get("ids") {
+		case "/api/data/metar:LZA1":
+			_, _ = w.Write([]byte(strings.Join([]string{other, unreadable, automatic, speci}, "\n")))
+		case "/api/data/metar:LZA2":
+			_, _ = w.Write([]byte("METAR NIL\n"))
+		case "/api/data/metar:LZA3":
+			_, _ = w.Write([]byte("<html>\n<body>Service unavailable</body>\n</html>\n"))
+		case "/api/data/taf:LZA1":
+			_, _ = w.Write([]byte("TAF AUTO LZA1 191100Z 1912/2012 27005KT CAVOK\n"))
+		case "/api/data/taf:LZA2":
+			_, _ = w.Write([]byte("TAF AUTO 191100Z 1912/2012 27005KT CAVOK\n"))
+		case "/api/data/taf:LZA3":
+			_, _ = w.Write([]byte("TAF AMD 1612/1712 18008KT CAVOK\n"))
+		}
+	})
+	now := time.Date(2026, time.December, 19, 13, 0, 0, 0, time.UTC)
+	client := weather.NewAWCClient(weather.AWCConfig{
+		BaseURL:    "https://awc.example.test",
+		HTTPClient: newTestHTTPClient(handler, 5*time.Second),
+		Now:        func() time.Time { return now },
+	}, nil)
+
+	res, err := client.FetchMetar(context.Background(), "LZA1")
+	require.NoError(t, err)
+	for _, line := range []string{automatic, speci, unreadable} {
+		assert.Contains(t, res.RawText, line)
+	}
+	assert.NotContains(t, res.RawText, "LZZ9")
+	latest, err := weather.SelectLatestMetar(res.RawText, now)
+	require.NoError(t, err)
+	assert.Equal(t, "LZA1", latest.StationICAO)
+	assert.Equal(t, weather.ReportKindSpeci, latest.ReportKind)
+	assert.Equal(t, []string{unreadable}, latest.SkippedUnparseableLines)
+
+	taf, err := client.FetchTaf(context.Background(), "LZA1")
+	require.NoError(t, err)
+	assert.NotEmpty(t, taf.RawText)
+
+	// without a line of the station nothing is stored as weather, and a modifier is never read as the station
+	for name, fetch := range map[string]func() (weather.FetchResult, error){
+		"NIL METAR":     func() (weather.FetchResult, error) { return client.FetchMetar(context.Background(), "LZA2") },
+		"web page":      func() (weather.FetchResult, error) { return client.FetchMetar(context.Background(), "LZA3") },
+		"automatic TAF": func() (weather.FetchResult, error) { return client.FetchTaf(context.Background(), "LZA2") },
+		"amended TAF":   func() (weather.FetchResult, error) { return client.FetchTaf(context.Background(), "LZA3") },
+	} {
+		got, fetchErr := fetch()
+		require.ErrorIs(t, fetchErr, weather.ErrStationMismatch, name)
+		assert.Empty(t, got.RawText, name)
+	}
+}
+
+func TestParse_ModifiersBeforeTheStation(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.December, 19, 13, 0, 0, 0, time.UTC)
+	for _, modifier := range []string{"AUTO", "COR", "AMD"} {
+		taf, err := weather.ParseTaf("TAF "+modifier+" LZA1 191100Z 1912/2012 27005KT CAVOK", now)
+		require.NoError(t, err, modifier)
+		assert.Equal(t, "LZA1", taf.StationICAO, modifier)
+		metar, err := weather.ParseMetar("METAR "+modifier+" LZA1 191250Z 27008KT CAVOK 05/01 Q1020", now)
+		require.NoError(t, err, modifier)
+		assert.Equal(t, "LZA1", metar.StationICAO, modifier)
+
+		_, err = weather.ParseTaf("TAF "+modifier+" 191100Z 1912/2012 27005KT CAVOK", now)
+		require.ErrorIs(t, err, weather.ErrInvalidHeader, modifier)
+		_, err = weather.ParseMetar("METAR "+modifier+" 191250Z 27008KT CAVOK 05/01 Q1020", now)
+		require.ErrorIs(t, err, weather.ErrInvalidHeader, modifier)
+	}
 }

@@ -236,6 +236,9 @@ const (
 	metarEscalationMaxLead    = 3 * time.Hour
 	dayOfFlightPhaseMaxLead   = 12 * time.Hour
 	defaultTafLeadHorizon     = 24 * time.Hour
+	longTafValidity           = 12 * time.Hour
+	shortTafCycle             = 3 * time.Hour
+	longTafCycle              = 6 * time.Hour
 	minETDRoundLead           = 15 * time.Minute
 	maxFlightTitleLen         = 80
 	maxFlightDescriptionLen   = 500

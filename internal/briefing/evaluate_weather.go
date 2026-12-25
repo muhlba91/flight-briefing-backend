@@ -73,6 +73,7 @@ type aerodromeWeatherContext struct {
 // uncoveredTaf is a current TAF which misses the flight window or covers only part of it, to be listed as such.
 type uncoveredTaf struct {
 	stationICAO string
+	ahead       bool
 	expectedAt  *time.Time
 }
 
@@ -290,6 +291,12 @@ func processStationMetar(
 		nowUTC,
 	)
 
+	// an unreadable line may be the newest report, whether another one could be read or not
+	hasUnreadable := sr.MetarParseErr != nil || (sr.Metar != nil && len(sr.Metar.SkippedUnparseableLines) > 0)
+	if hasUnreadable && shouldIncludeMetarForRating(wctx, cat, mode) {
+		wctx.hasUnknownTokens = true
+	}
+
 	if recordStationFetchOrParseFailure(
 		wctx,
 		rec,
@@ -304,6 +311,7 @@ func processStationMetar(
 	// before the checks of the chosen report, so that the gap is listed also when that one is stale or NIL
 	if sr.Metar != nil {
 		recordFutureMetarLines(wctx, stICAO, sr.Metar.SkippedFutureLines)
+		recordUnparseableMetarLines(wctx, stICAO, sr.Metar.SkippedUnparseableLines)
 		if isIssuedInFuture(sr.Metar.IssuedAtUTC, nowUTC) {
 			raw := metarText(sr)
 			rec.Status = InputStatusFailed
@@ -492,19 +500,18 @@ func recordUnknownMetarTokens(wctx *aerodromeWeatherContext, stICAO string, m *w
 		})
 		hasUnknown = true
 	}
-	if len(m.SkippedUnparseableLines) > 0 {
-		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
-			ID: mustUUIDv7(),
-			Item: fmt.Sprintf(
-				"%s METAR unparseable report line(s) (%d)",
-				stICAO,
-				len(m.SkippedUnparseableLines),
-			),
-			Reason: ReasonUnknownGroup,
-		})
-		hasUnknown = true
-	}
 	return hasUnknown
+}
+
+func recordUnparseableMetarLines(wctx *aerodromeWeatherContext, stICAO string, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
+		ID:     mustUUIDv7(),
+		Item:   fmt.Sprintf("%s METAR unparseable report line(s) (%d)", stICAO, len(lines)),
+		Reason: ReasonUnknownGroup,
+	})
 }
 
 func shouldIncludeMetarForRating(wctx *aerodromeWeatherContext, cat string, mode metarEvalMode) bool {
@@ -545,10 +552,11 @@ func processStationTaf(
 	if raw == "" {
 		raw = sr.TafRaw
 	}
-	issued := sr.Taf.IssuedAtUTC.UTC()
 	validFrom := sr.Taf.ValidFromUTC.UTC()
 	validTo := sr.Taf.ValidToUTC.UTC()
-	rec.IssuedAt = &issued
+	if issued := sr.Taf.IssuedAtUTC.UTC(); !issued.IsZero() {
+		rec.IssuedAt = &issued
+	}
 	rec.ValidFrom = &validFrom
 	rec.ValidTo = &validTo
 	if raw != "" {
@@ -615,13 +623,13 @@ func recordUncoveredTaf(
 ) {
 	wctx.hasUncoveredTaf = true
 	uncovered := uncoveredTaf{stationICAO: st.Station.ICAO}
-	expected := expectedTafPublicationTime(ad.TargetTime, st.Station.TafValidityH)
-	if expected != nil && expected.After(nowUTC) {
+	ahead, expected := expectedTaf(st.Station, ad.WindowEnd, nowUTC)
+	if ahead {
 		if !inValidity {
 			recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, expected)
 			return
 		}
-		uncovered.expectedAt = expected
+		uncovered.ahead, uncovered.expectedAt = true, expected
 	}
 	wctx.uncoveredTafs = append(wctx.uncoveredTafs, uncovered)
 }
@@ -661,8 +669,7 @@ func handleMissingTaf(
 		recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, avail.ExpectedAt)
 		return
 	}
-	expected := expectedTafPublicationTime(ad.TargetTime, st.Station.TafValidityH)
-	if expected != nil && expected.After(nowUTC) {
+	if ahead, expected := expectedTaf(st.Station, ad.WindowEnd, nowUTC); ahead {
 		rec.Status = InputStatusNotYetAvailable
 		rec.ExpectedAt = expected
 		wctx.inputs = append(wctx.inputs, *rec)
@@ -674,13 +681,26 @@ func handleMissingTaf(
 	recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusMissing, nil)
 }
 
-func expectedTafPublicationTime(targetUTC time.Time, validityH *int) *time.Time {
-	horizon := defaultTafLeadHorizon
-	if validityH != nil && *validityH > 0 {
-		horizon = time.Duration(*validityH) * time.Hour
+// expectedTaf reports whether the first regular TAF which covers the end of the flight window is still ahead, and
+// its start. Routine TAFs below 12 h of validity start every 3 h, longer ones every 6 h (ICAO Annex 3). There is
+// no start without a known validity, or outside the hours of the station.
+func expectedTaf(st weather.Station, windowEnd, nowUTC time.Time) (bool, *time.Time) {
+	if st.TafValidityH == nil || *st.TafValidityH <= 0 {
+		return windowEnd.UTC().Add(-defaultTafLeadHorizon).After(nowUTC), nil
 	}
-	exp := targetUTC.UTC().Add(-horizon)
-	return &exp
+	validity := time.Duration(*st.TafValidityH) * time.Hour
+	cycle := longTafCycle
+	if validity < longTafValidity {
+		cycle = shortTafCycle
+	}
+	start := windowEnd.UTC().Add(-validity + cycle - time.Nanosecond).Truncate(cycle)
+	if !start.After(nowUTC) {
+		return false, nil
+	}
+	if !weather.EvaluateStationHours(st, start).IsOpen {
+		return true, nil
+	}
+	return true, &start
 }
 
 func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
@@ -704,15 +724,20 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 	}
 }
 
-// recordUncoveredTafs lists the TAFs which do not cover the flight window, unless an own or reference TAF does.
+// recordUncoveredTafs lists the TAFs which do not cover the flight window. When an own or reference TAF does,
+// only the one of the aerodrome itself is listed, which then names its substitute. One issued in the
+// future is already listed as failed.
 func recordUncoveredTafs(wctx *aerodromeWeatherContext) {
-	if wctx.hasCoveringTaf {
-		return
-	}
 	const windowLayout = "021504Z"
 	for _, u := range wctx.uncoveredTafs {
+		isFuture := slices.ContainsFunc(wctx.futureInputs, func(m InputsStatusMissingItem) bool {
+			return m.Subject == u.stationICAO && m.Source == sourceTaf
+		})
+		if wctx.hasCoveringTaf && (u.stationICAO != wctx.aerodrome.Aerodrome.ICAO || isFuture) {
+			continue
+		}
 		status, reason := InputStatusMissing, ReasonMissing
-		if u.expectedAt != nil {
+		if u.ahead {
 			status, reason = InputStatusNotYetAvailable, ReasonNotYetAvailable
 		}
 		wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{

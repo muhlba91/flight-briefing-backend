@@ -388,12 +388,13 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 	now := utcTime(2026, time.December, 26, 9, 15)
 	etd := utcTime(2026, time.December, 26, 13, 0)
 	const (
-		metar    = "METAR LZA1 260900Z 31006KT CAVOK 04/M02 Q1022"
-		partial  = "TAF LZA1 260500Z 2606/2613 31006KT CAVOK"
-		ended    = "TAF LZA1 260500Z 2606/2612 31006KT CAVOK"
-		covering = "TAF LZA2 260500Z 2606/2706 31006KT CAVOK"
-		item     = "LZA1 TAF does not cover the flight window 261245Z to 261400Z"
-		allOK    = "All active weather inputs current"
+		metar       = "METAR LZA1 260900Z 31006KT CAVOK 04/M02 Q1022"
+		partial     = "TAF LZA1 260500Z 2606/2613 31006KT CAVOK"
+		ended       = "TAF LZA1 260500Z 2606/2612 31006KT CAVOK"
+		covering    = "TAF LZA2 260500Z 2606/2706 31006KT CAVOK"
+		ownCovering = "TAF LZA1 260500Z 2606/2706 31006KT CAVOK"
+		item        = "LZA1 TAF does not cover the flight window 261245Z to 261400Z"
+		allOK       = "All active weather inputs current"
 	)
 	tafEntries := func(res briefing.EvalResult) []briefing.InputsStatusMissingItem {
 		out := make([]briefing.InputsStatusMissingItem, 0)
@@ -428,7 +429,8 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonNotYetAvailable, want))
 			require.Len(t, tafEntries(res), 1)
 			assert.Equal(t, briefing.InputStatusNotYetAvailable, tafEntries(res)[0].Status)
-			assert.Equal(t, etd.Add(-3*time.Hour), *tafEntries(res)[0].ExpectedAt)
+			// valid for 3 h and issued every 3 h, so the one from 1200Z is the first to cover 1400Z
+			assert.Equal(t, utcTime(2026, time.December, 26, 12, 0), *tafEntries(res)[0].ExpectedAt)
 			assert.NotContains(t, res.InputsStatus.Summary, allOK)
 		})
 	}
@@ -467,15 +469,37 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 		}
 	})
 
-	t.Run("nothing is listed when a reference TAF covers", func(t *testing.T) {
+	t.Run("the own TAF is listed with its substitute when a reference TAF covers", func(t *testing.T) {
 		t.Parallel()
 		ref := makeStationReport(
 			t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now, "", covering,
 		)
 		for _, taf := range []string{partial, ended} {
+			alone := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now, metar, ownCovering), ref)
 			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now, metar, taf), ref)
-			assert.Empty(t, tafEntries(res))
-			assert.False(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, item))
+			require.Len(t, tafEntries(res), 1)
+			assert.Equal(t, briefing.InputStatusMissing, tafEntries(res)[0].Status)
+			require.NotNil(t, tafEntries(res)[0].Substitute)
+			assert.Contains(t, *tafEntries(res)[0].Substitute, "LZA2 TAF")
+			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonMissing, item))
+			assert.Equal(t, alone.AutoDirection, res.AutoDirection)
+		}
+	})
+
+	t.Run("a partial TAF of another station is not listed", func(t *testing.T) {
+		t.Parallel()
+		near := makeStationReport(
+			t, validityStation("LZA3"), weather.StationCategoryReference, 5, 90, 0, now,
+			"", "TAF LZA3 260500Z 2606/2613 31006KT CAVOK",
+		)
+		ref := makeStationReport(
+			t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now, "", covering,
+		)
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now, metar, ownCovering), near, ref)
+		for _, m := range res.InputsStatus.MissingInputs {
+			if m.Source == "taf" {
+				assert.NotEqual(t, "LZA3", m.Subject)
+			}
 		}
 	})
 }

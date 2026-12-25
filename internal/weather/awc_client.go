@@ -31,8 +31,8 @@ type AWCConfig struct {
 	MetarDefaultInterval time.Duration
 	// TafTTL is the longest a TAF is cached after its fetch, defaults to DefaultTafTTL (40m).
 	TafTTL time.Duration
-	// CacheRecheck is the shortest a fetched answer is cached, and the time a SPECI or an answer without a usable
-	// current report is cached, defaults to DefaultCacheRecheck (1m).
+	// CacheRecheck is the shortest a fetched answer is cached, and the time a SPECI, an answer without a usable
+	// current report or one with an unreadable or future line is cached, defaults to DefaultCacheRecheck (1m).
 	CacheRecheck time.Duration
 	// RetryBackoff is the wait duration before retrying a retryable 5xx or network error, defaults to 250ms.
 	RetryBackoff time.Duration
@@ -422,16 +422,20 @@ func filterMetarLinesForStation(icao, text string) (string, error) {
 	normalized := strings.ReplaceAll(text, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	matched := make([]string, 0, len(lines))
+	found := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
-		if extractMetarHeaderICAO(trimmed) == icao {
+		// a line without a readable station stays, so that it is listed as unreadable
+		if got := extractMetarHeaderICAO(trimmed); got == icao || got == "" {
 			matched = append(matched, trimmed)
+			found = found || got == icao
 		}
 	}
-	if len(matched) == 0 {
+	// an answer without any line of the station, such as a web page, is never stored as weather
+	if !found {
 		return "", fmt.Errorf("%w: metar payload contains no report for %s", ErrStationMismatch, icao)
 	}
 	return strings.Join(matched, "\n"), nil
@@ -445,8 +449,7 @@ func validateTafStation(icao, text string) (string, error) {
 		if trimmed == "" {
 			continue
 		}
-		got := extractTafHeaderICAO(trimmed)
-		if got != icao {
+		if got := extractTafHeaderICAO(trimmed); got != icao {
 			return "", fmt.Errorf("%w: taf header station %q does not match requested %s",
 				ErrStationMismatch, got, icao)
 		}
@@ -460,7 +463,7 @@ func extractMetarHeaderICAO(line string) string {
 	if idx < len(tokens) && (tokens[idx] == ReportKindMetar || tokens[idx] == ReportKindSpeci) {
 		idx++
 	}
-	for idx < len(tokens) && (tokens[idx] == modCor || tokens[idx] == modAmd) {
+	for idx < len(tokens) && isHeaderModifier(tokens[idx]) {
 		idx++
 	}
 	if idx < len(tokens) && isICAO(tokens[idx]) {
@@ -475,7 +478,7 @@ func extractTafHeaderICAO(line string) string {
 	if idx < len(tokens) && tokens[idx] == ReportKindTaf {
 		idx++
 	}
-	for idx < len(tokens) && (tokens[idx] == modAmd || tokens[idx] == modCor) {
+	for idx < len(tokens) && isHeaderModifier(tokens[idx]) {
 		idx++
 	}
 	if idx < len(tokens) && isICAO(tokens[idx]) {
