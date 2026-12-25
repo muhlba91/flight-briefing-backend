@@ -138,7 +138,7 @@ func (q *Queries) LockUserForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUI
 
 const revokeSession = `-- name: RevokeSession :exec
 UPDATE app.session
-SET revoked_at = now()
+SET revoked_at = now(), expires_at = LEAST(expires_at, now())
 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
 `
 
@@ -147,6 +147,7 @@ type RevokeSessionParams struct {
 	UserID uuid.UUID `json:"user_id"`
 }
 
+// the cleanup deletes by expires_at, so a revoked session expires with it
 func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) error {
 	_, err := q.db.Exec(ctx, revokeSession, arg.ID, arg.UserID)
 	return err

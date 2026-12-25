@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 )
 
@@ -71,7 +72,47 @@ func New(output io.Writer) *slog.Logger {
 // output: The writer of the log lines.
 // level: The minimum log level to emit.
 func NewWithLevel(output io.Writer, level slog.Level) *slog.Logger {
-	return slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{Level: level}))
+	return slog.New(requestIDHandler{slog.NewJSONHandler(output, &slog.HandlerOptions{Level: level})})
+}
+
+// requestIDHandler adds the request ID of the context to each line which does not name it itself.
+type requestIDHandler struct{ slog.Handler }
+
+// Handle writes the record.
+// ctx: The context of the log call.
+// record: The log line.
+func (h requestIDHandler) Handle(ctx context.Context, record slog.Record) error {
+	id := RequestID(ctx)
+	record.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == KeyRequestID {
+			id = ""
+		}
+		return id != ""
+	})
+	if id != "" {
+		record = record.Clone()
+		record.AddAttrs(slog.String(KeyRequestID, id))
+	}
+	if err := h.Handler.Handle(ctx, record); err != nil {
+		return fmt.Errorf("failed to write the log line: %w", err)
+	}
+	return nil
+}
+
+// WithAttrs returns a handler which adds attrs to each line.
+// attrs: The attributes.
+func (h requestIDHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	next := h.Handler.WithAttrs(attrs)
+	if slices.ContainsFunc(attrs, func(attr slog.Attr) bool { return attr.Key == KeyRequestID }) {
+		return next
+	}
+	return requestIDHandler{next}
+}
+
+// WithGroup returns a handler which puts later attributes into a group.
+// name: The name of the group.
+func (h requestIDHandler) WithGroup(name string) slog.Handler {
+	return requestIDHandler{h.Handler.WithGroup(name)}
 }
 
 // WithRequestID returns a context which carries the request ID.

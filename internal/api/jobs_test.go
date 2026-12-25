@@ -69,7 +69,7 @@ func withJobs(t *testing.T, h api.Handler, svc *briefing.Service) api.Handler {
 	return h.WithBriefingService(svc).WithJobWorker(worker)
 }
 
-func briefingStatus(ctx context.Context, t *testing.T, h api.Handler, flightID uuid.UUID) api.BriefingStatus {
+func briefingStatus(ctx context.Context, t testingT, h api.Handler, flightID uuid.UUID) api.BriefingStatus {
 	t.Helper()
 
 	resp, err := h.GetBriefingStatus(ctx, api.GetBriefingStatusRequestObject{Id: flightID})
@@ -79,17 +79,32 @@ func briefingStatus(ctx context.Context, t *testing.T, h api.Handler, flightID u
 	return ok.Body
 }
 
+// testingT is the test itself, or the collector of an eventually condition, which runs in its own goroutine.
+type testingT interface {
+	require.TestingT
+	Helper()
+}
+
+// eventually waits for a condition. The condition gets its own testingT, so that a helper in it does not end the
+// test from another goroutine.
+func eventually(t *testing.T, condition func(t testingT) bool, msgAndArgs ...any) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.True(c, condition(c))
+	}, runWait, runPoll, msgAndArgs...)
+}
+
 // awaitRun waits until the newest job of the flight ended and returns it.
 func awaitRun(ctx context.Context, t *testing.T, h api.Handler, flightID uuid.UUID) api.BriefingJob {
 	t.Helper()
 
 	var job api.BriefingJob
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		status := briefingStatus(ctx, t, h, flightID)
 		require.NotNil(t, status.BriefingJob)
 		job = *status.BriefingJob
 		return job.State != api.BriefingJobStateQueued && job.State != api.BriefingJobStateRunning
-	}, runWait, runPoll)
+	})
 	return job
 }
 
@@ -316,7 +331,7 @@ func TestFlights_BriefingStatusFollowsEveryChange(t *testing.T) {
 
 	startJobs(t, e.worker)
 	var status api.BriefingStatus
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		status = briefingStatus(e.ctx, t, e.h, flight.Id)
 		pending := 0
 		for _, station := range status.BriefingJob.Progress.Stations {
@@ -325,7 +340,7 @@ func TestFlights_BriefingStatusFollowsEveryChange(t *testing.T) {
 			}
 		}
 		return pending == 1
-	}, runWait, runPoll, "claim and progress writes")
+	}, "claim and progress writes")
 	assert.Equal(t, api.BriefingJobStateRunning, status.BriefingJob.State)
 	assert.Equal(t, api.BriefingJobStageFetching, status.BriefingJob.Progress.Stage)
 	assert.Nil(t, status.LatestSnapshotId)
@@ -665,9 +680,9 @@ func TestBriefingJobs_ListOverHTTP(t *testing.T) {
 	}
 
 	startJobs(t, e.worker)
-	require.Eventually(t, func() bool {
+	eventually(t, func(t testingT) bool {
 		return briefingStatus(e.ctx, t, e.h, flight.Id).BriefingJob.State == api.BriefingJobStateRunning
-	}, runWait, runPoll)
+	})
 	var workerID string
 	var leaseUntil time.Time
 	require.NoError(t, e.pool.QueryRow(context.Background(), `

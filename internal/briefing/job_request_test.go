@@ -182,9 +182,9 @@ func TestJobWorker_RefreshFlight(t *testing.T) {
 				RetentionSeconds: 60, ID: job.ID, FlightID: flightID, UserID: env.userID,
 			})
 			group.Go(func() { detail, existing, refreshErr = idle.RefreshFlight(ctx, env.userID, flightID) })
-			require.Eventually(t, func() bool {
+			eventually(t, func(t testingT) bool {
 				return env.count(t, `SELECT count(*) FROM pg_locks WHERE NOT granted`) > 0
-			}, jobWait, jobPoll, "the refresh waits for the cancel")
+			}, "the refresh waits for the cancel")
 			return cancelErr
 		})
 		group.Wait()

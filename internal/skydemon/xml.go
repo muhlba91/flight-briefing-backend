@@ -47,7 +47,7 @@ func (f file) reject(code, format string, args ...any) *Error {
 	return &Error{Code: code, Field: f.field, Message: f.name + " " + fmt.Sprintf(format, args...)}
 }
 
-// single returns the only child of a name, or nil when there is none.
+// single returns the only child of a name, nil when there is none and an error when there is more than one.
 func (f file) single(parent *element, name string) (*element, *Error) {
 	found := parent.childrenNamed(name)
 	switch len(found) {
