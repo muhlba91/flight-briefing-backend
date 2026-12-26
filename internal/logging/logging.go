@@ -41,6 +41,7 @@ const (
 	KeyAttempt     = "attempt"
 	KeyState       = "state"
 	KeyStack       = "stack"
+	KeyPause       = "pause"
 )
 
 type requestIDKey struct{}

@@ -29,10 +29,16 @@ type fakeAWC struct {
 	// status holds the status of the first requests of a station, which answer 200 afterwards
 	status map[string][]int
 	sent   map[string][]time.Duration
+	// delays and retryAfter replace the delay and add the Retry-After header for a station
+	delays     map[string]time.Duration
+	retryAfter map[string]string
 }
 
 func newFakeAWC() *fakeAWC {
-	return &fakeAWC{start: time.Now(), status: map[string][]int{}, sent: map[string][]time.Duration{}}
+	return &fakeAWC{
+		start: time.Now(), status: map[string][]int{}, sent: map[string][]time.Duration{},
+		delays: map[string]time.Duration{}, retryAfter: map[string]string{},
+	}
 }
 
 func (f *fakeAWC) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -44,6 +50,13 @@ func (f *fakeAWC) RoundTrip(req *http.Request) (*http.Response, error) {
 		status, f.status[icao] = queued[0], queued[1:]
 	}
 	delay := f.delay
+	if own, ok := f.delays[icao]; ok {
+		delay = own
+	}
+	header := http.Header{}
+	if value := f.retryAfter[icao]; value != "" && status != http.StatusOK {
+		header.Set("Retry-After", value)
+	}
 	f.mu.Unlock()
 
 	select {
@@ -53,7 +66,7 @@ func (f *fakeAWC) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return &http.Response{
 		StatusCode: status,
-		Header:     http.Header{},
+		Header:     header,
 		Body:       io.NopCloser(strings.NewReader("METAR " + icao + " 010000Z 31006KT CAVOK 05/01 Q1020")),
 		Request:    req,
 	}, nil

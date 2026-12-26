@@ -10,3 +10,11 @@ import "time"
 func OverlapsOutOfValidityForTest(aStart, aEnd, bStart, bEnd time.Time) bool {
 	return overlapsOutOfValidity(aStart, aEnd, bStart, bEnd)
 }
+
+// PauseEndForTest exposes the end of the pause of the requests.
+// c: The client.
+func PauseEndForTest(c *AWCClient) time.Time {
+	c.pause.mu.Lock()
+	defer c.pause.mu.Unlock()
+	return c.pause.until
+}

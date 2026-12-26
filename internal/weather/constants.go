@@ -109,6 +109,12 @@ const (
 	// MaxIssueLead is how far after the current time the issue time of a report may be, to allow for clock differences.
 	MaxIssueLead = 10 * time.Minute
 
+	// defaultPause is the length of the pause after a status 429 without a usable Retry-After header.
+	defaultPause = 5 * time.Second
+	// minReportedExtension is how much later than last reported a pause must end to be logged and counted again, as
+	// requests which were sent together and all get a status 429 are one event.
+	minReportedExtension = time.Second
+
 	defaultFailureCooldown = 5 * time.Second
 	maxRetryAfter          = 60 * time.Second
 	tafEndMargin           = time.Minute
