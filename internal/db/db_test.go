@@ -77,7 +77,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(6), version)
+	assert.Equal(t, int64(7), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -2541,6 +2541,47 @@ func TestRouteFlightsMigration_DownAndUpOnExistingData(t *testing.T) {
 		assertPGCode(t, err, "23514")
 
 		_, err = provider.DownTo(ctx, 5)
+		require.NoError(t, err)
+	}
+}
+
+func TestUnratedHazardsMigration_DownAndUpOnExistingData(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+
+	sqlDB := stdlib.OpenDBFromPool(env.ownerPool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.SQLFiles(),
+		goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+
+	flightID, snapshotID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.flight (id, user_id, target_aerodrome, etd_utc) VALUES ($1, $2, 'LZZ1', now())`,
+		flightID, env.userID)
+	require.NoError(t, err)
+	_, err = env.ownerPool.Exec(ctx, `
+		INSERT INTO app.briefing_snapshot (
+			id, flight_id, version_no, trigger, app_version, overall, auto_direction
+		) VALUES ($1, $2, 1, 'create', 'test', '{}', '{}')`, snapshotID, flightID)
+	require.NoError(t, err)
+	insert := func(reason string) error {
+		_, execErr := env.appPool.Exec(ctx, `
+			INSERT INTO app.not_checked_item (id, snapshot_id, item, reason)
+			VALUES (uuidv7(), $1, 'item', $2)`, snapshotID, reason)
+		return execErr
+	}
+
+	for range 2 {
+		require.NoError(t, insert("not_rated"))
+		require.NoError(t, insert("missing"))
+		assertPGCode(t, insert("other"), "23514")
+
+		// a stored briefing with the newer reason does not block the way back
+		_, err = provider.DownTo(ctx, 6)
+		require.NoError(t, err)
+		assertPGCode(t, insert("not_rated"), "23514")
+		_, err = provider.Up(ctx)
 		require.NoError(t, err)
 	}
 }

@@ -566,6 +566,7 @@ const (
 	NotCheckedReasonLaterPhase      NotCheckedReason = "later_phase"
 	NotCheckedReasonMissing         NotCheckedReason = "missing"
 	NotCheckedReasonNotProvided     NotCheckedReason = "not_provided"
+	NotCheckedReasonNotRated        NotCheckedReason = "not_rated"
 	NotCheckedReasonNotYetAvailable NotCheckedReason = "not_yet_available"
 	NotCheckedReasonStale           NotCheckedReason = "stale"
 	NotCheckedReasonUnknownGroup    NotCheckedReason = "unknown_group"
@@ -579,6 +580,8 @@ func (e NotCheckedReason) Valid() bool {
 	case NotCheckedReasonMissing:
 		return true
 	case NotCheckedReasonNotProvided:
+		return true
+	case NotCheckedReasonNotRated:
 		return true
 	case NotCheckedReasonNotYetAvailable:
 		return true
@@ -1760,7 +1763,9 @@ type MessageSeverity string
 
 // NotCheckedItem defines model for NotCheckedItem.
 type NotCheckedItem struct {
-	Item       string           `json:"item"`
+	Item string `json:"item"`
+
+	// Reason `not_rated`: a reported hazard which no check rates
 	Reason     NotCheckedReason `json:"reason"`
 	ResolvesAt *time.Time       `json:"resolves_at"`
 
@@ -1771,7 +1776,7 @@ type NotCheckedItem struct {
 	SubjectRole *SubjectRole `json:"subject_role"`
 }
 
-// NotCheckedReason defines model for NotCheckedReason.
+// NotCheckedReason `not_rated`: a reported hazard which no check rates
 type NotCheckedReason string
 
 // PersonalMinimaData defines model for PersonalMinimaData.
