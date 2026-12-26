@@ -216,6 +216,7 @@ func newEcho(logger *slog.Logger) *echo.Echo {
 		Logger:           logger,
 		HTTPErrorHandler: errorHandler(logger),
 		JSONSerializer:   strictJSONSerializer{},
+		Binder:           jsonBinder{},
 		IPExtractor: echo.ExtractIPFromXFFHeader(
 			echo.TrustLoopback(true),
 			echo.TrustLinkLocal(true),

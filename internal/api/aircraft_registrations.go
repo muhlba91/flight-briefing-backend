@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -43,37 +42,45 @@ func (h Handler) ListRegistrations(
 		}, nil
 	}
 
-	q := sqlc.New(h.pool)
-	settingsRow, err := loadSettingsOrEnsure(ctx, q, sess.UserID)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to load settings for registrations", slog.Any(logging.KeyError, err))
-		return ListRegistrationsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-	regRows, err := q.ListRegistrations(ctx, sess.UserID)
+	var resp ListRegistrations200JSONResponse
+	err := db.WithReadTx(ctx, h.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		var loadErr error
+		resp, loadErr = loadRegistrationList(txCtx, sqlc.New(tx), sess.UserID)
+		return loadErr
+	})
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to list registrations", slog.Any(logging.KeyError, err))
 		return ListRegistrationsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
+	return resp, nil
+}
 
-	lastUsed, err := q.GetLastUsedActiveRegistration(ctx, sess.UserID)
+func loadRegistrationList(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+) (ListRegistrations200JSONResponse, error) {
+	var none ListRegistrations200JSONResponse
+	preferredID, err := loadPreferredRegistrationID(ctx, q, userID)
+	if err != nil {
+		return none, err
+	}
+	regRows, err := q.ListRegistrations(ctx, userID)
+	if err != nil {
+		return none, fmt.Errorf("failed to query registrations: %w", err)
+	}
+	lastUsed, err := q.GetLastUsedActiveRegistration(ctx, userID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		h.log().ErrorContext(ctx, "failed to load last used registration", slog.Any(logging.KeyError, err))
-		return ListRegistrationsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
+		return none, fmt.Errorf("failed to load last used registration: %w", err)
 	}
 
 	// per-item revision queries are kept for simplicity given the small per-user registration count
 	items := make([]RegistrationDetail, 0, len(regRows))
 	for _, r := range regRows {
-		isPref := settingsRow.PreferredRegistrationID != nil && *settingsRow.PreferredRegistrationID == r.ID
+		isPref := preferredID != nil && *preferredID == r.ID
 		detail, loadErr := loadRegistrationDetail(ctx, q, regView{
 			ID:           r.ID,
 			Registration: r.Registration,
@@ -81,13 +88,9 @@ func (h Handler) ListRegistrations(
 			TypeCode:     r.TypeCode,
 			TypeName:     r.TypeName,
 			Active:       r.Active,
-		}, sess.UserID, isPref, nil)
+		}, userID, isPref, nil)
 		if loadErr != nil {
-			h.log().ErrorContext(ctx, "failed to load registration revisions", slog.Any(logging.KeyError, loadErr))
-			return ListRegistrationsdefaultJSONResponse{
-				Body:       statusError(http.StatusInternalServerError),
-				StatusCode: http.StatusInternalServerError,
-			}, nil
+			return none, loadErr
 		}
 		items = append(items, detail)
 	}
@@ -96,13 +99,13 @@ func (h Handler) ListRegistrations(
 	slices.SortStableFunc(items, compareRegistrationDetail)
 
 	resolvedID, source, prefInactive := resolvePreferredAircraft(
-		settingsRow.PreferredRegistrationID,
+		preferredID,
 		regRows,
 		lastUsed,
 	)
 	return ListRegistrations200JSONResponse{
 		Items:                   items,
-		PreferredRegistrationId: uuidPtrToOpenAPI(settingsRow.PreferredRegistrationID),
+		PreferredRegistrationId: uuidPtrToOpenAPI(preferredID),
 		ResolvedRegistrationId:  uuidPtrToOpenAPI(resolvedID),
 		ResolutionSource:        source,
 		PreferredInactive:       prefInactive,
@@ -172,8 +175,8 @@ func (h Handler) CreateRegistration(
 		}
 		h.log().ErrorContext(ctx, "failed to create registration", slog.Any(logging.KeyError, err))
 		return CreateRegistrationdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	if profiles.HasErrors(saved.messages) {
@@ -196,47 +199,55 @@ func (h Handler) GetRegistration(
 		return GetRegistration401JSONResponse{ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized)}, nil
 	}
 
-	q := sqlc.New(h.pool)
-	row, err := q.GetRegistrationByID(ctx, sqlc.GetRegistrationByIDParams{
-		ID:     request.Id,
-		UserID: sess.UserID,
+	var detail RegistrationDetail
+	err := db.WithReadTx(ctx, h.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		var loadErr error
+		detail, loadErr = loadOwnRegistration(txCtx, sqlc.New(tx), request.Id, sess.UserID)
+		return loadErr
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return GetRegistration404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
-		h.log().ErrorContext(ctx, "failed to fetch registration", slog.Any(logging.KeyError, err))
+		h.log().ErrorContext(ctx, "failed to load registration detail", slog.Any(logging.KeyError, err))
 		return GetRegistrationdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
+	return GetRegistration200JSONResponse(detail), nil
+}
 
-	settingsRow, err := loadSettingsOrEnsure(ctx, q, sess.UserID)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to load settings for registration", slog.Any(logging.KeyError, err))
-		return GetRegistrationdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
+// loadPreferredRegistrationID reads the preferred registration without creating a missing settings row, which a
+// read transaction cannot.
+func loadPreferredRegistrationID(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) (*uuid.UUID, error) {
+	row, err := q.GetSettings(ctx, userID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("failed to load settings: %w", err)
 	}
-	isPref := settingsRow.PreferredRegistrationID != nil && *settingsRow.PreferredRegistrationID == row.ID
-	detail, err := loadRegistrationDetail(ctx, q, regView{
+	return row.PreferredRegistrationID, nil
+}
+
+func loadOwnRegistration(
+	ctx context.Context,
+	q *sqlc.Queries,
+	regID, userID uuid.UUID,
+) (RegistrationDetail, error) {
+	row, err := q.GetRegistrationByID(ctx, sqlc.GetRegistrationByIDParams{ID: regID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RegistrationDetail{}, errNotFound
+	}
+	if err != nil {
+		return RegistrationDetail{}, fmt.Errorf("failed to fetch registration: %w", err)
+	}
+	return loadSavedRegistrationDetail(ctx, q, userID, regView{
 		ID:           row.ID,
 		Registration: row.Registration,
 		TypeID:       row.TypeID,
 		TypeCode:     row.TypeCode,
 		TypeName:     row.TypeName,
 		Active:       row.Active,
-	}, sess.UserID, isPref, nil)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to load registration detail", slog.Any(logging.KeyError, err))
-		return GetRegistrationdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-	return GetRegistration200JSONResponse(detail), nil
+	}, nil)
 }
 
 // UpdateRegistration updates a registration by appending a new unverified revision with optimistic locking.
@@ -310,8 +321,8 @@ func (h Handler) UpdateRegistration(
 		}
 		h.log().ErrorContext(ctx, "failed to update registration", slog.Any(logging.KeyError, err))
 		return UpdateRegistrationdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	if profiles.HasErrors(saved.messages) {
@@ -388,8 +399,8 @@ func (h Handler) DeleteRegistration(
 		}
 		h.log().ErrorContext(ctx, "failed to delete registration", slog.Any(logging.KeyError, err))
 		return DeleteRegistrationdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return DeleteRegistration204Response{}, nil
@@ -398,6 +409,8 @@ func (h Handler) DeleteRegistration(
 // ConfirmRegistrationRevision confirms the named revision of a registration if it is the latest unverified revision.
 // ctx: The request context.
 // request: The registration identifier and revision number.
+//
+//nolint:dupl // each confirm answers with its own generated response types
 func (h Handler) ConfirmRegistrationRevision(
 	ctx context.Context,
 	request ConfirmRegistrationRevisionRequestObject,
@@ -408,71 +421,57 @@ func (h Handler) ConfirmRegistrationRevision(
 			ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized),
 		}, nil
 	}
-	if request.Rev < 1 || request.Rev > math.MaxInt32 {
+	detail, err := confirmRevision(ctx, h.pool, request.Rev,
+		func(txCtx context.Context, q *sqlc.Queries, revNo int32) (RegistrationDetail, error) {
+			return confirmRegistrationRevisionTx(txCtx, q, request.Id, sess.UserID, revNo)
+		})
+	switch {
+	case errors.Is(err, errNotFound):
+		return ConfirmRegistrationRevision404JSONResponse(statusError(http.StatusNotFound)), nil
+	case errors.Is(err, errRevisionNotConfirmable):
 		return ConfirmRegistrationRevision409JSONResponse(
 			codedError(http.StatusConflict, ErrorCodeRevisionNotConfirmable),
 		), nil
-	}
-
-	q := sqlc.New(h.pool)
-	regRow, err := q.GetRegistrationByID(ctx, sqlc.GetRegistrationByIDParams{
-		ID:     request.Id,
-		UserID: sess.UserID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ConfirmRegistrationRevision404JSONResponse(statusError(http.StatusNotFound)), nil
-		}
-		h.log().ErrorContext(ctx, "failed to fetch registration for confirm", slog.Any(logging.KeyError, err))
-		return ConfirmRegistrationRevisiondefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	revNo := int32(request.Rev)
-	if _, err = q.ConfirmRegistrationRevisionByRev(ctx, sqlc.ConfirmRegistrationRevisionByRevParams{
-		ID:     request.Id,
-		UserID: sess.UserID,
-		RevNo:  revNo,
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ConfirmRegistrationRevision409JSONResponse(
-				codedError(http.StatusConflict, ErrorCodeRevisionNotConfirmable),
-			), nil
-		}
+	case err != nil:
 		h.log().ErrorContext(ctx, "failed to confirm registration revision", slog.Any(logging.KeyError, err))
 		return ConfirmRegistrationRevisiondefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	settingsRow, err := loadSettingsOrEnsure(ctx, q, sess.UserID)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to load settings for confirm", slog.Any(logging.KeyError, err))
-		return ConfirmRegistrationRevisiondefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-	isPref := settingsRow.PreferredRegistrationID != nil && *settingsRow.PreferredRegistrationID == regRow.ID
-	detail, err := loadRegistrationDetail(ctx, q, regView{
-		ID:           regRow.ID,
-		Registration: regRow.Registration,
-		TypeID:       regRow.TypeID,
-		TypeCode:     regRow.TypeCode,
-		TypeName:     regRow.TypeName,
-		Active:       regRow.Active,
-	}, sess.UserID, isPref, nil)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to load confirmed registration", slog.Any(logging.KeyError, err))
-		return ConfirmRegistrationRevisiondefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return ConfirmRegistrationRevision200JSONResponse(detail), nil
+}
+
+// confirmRegistrationRevisionTx locks the registration as an update does, so that it cannot change or be deleted
+// while its revision is confirmed.
+func confirmRegistrationRevisionTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	regID, userID uuid.UUID,
+	revNo int32,
+) (RegistrationDetail, error) {
+	_, err := q.GetRegistrationByIDForNoKeyUpdate(ctx, sqlc.GetRegistrationByIDForNoKeyUpdateParams{
+		ID:     regID,
+		UserID: userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RegistrationDetail{}, errNotFound
+	}
+	if err != nil {
+		return RegistrationDetail{}, fmt.Errorf("failed to lock registration for confirm: %w", err)
+	}
+	_, err = q.ConfirmRegistrationRevisionByRev(ctx, sqlc.ConfirmRegistrationRevisionByRevParams{
+		ID:     regID,
+		UserID: userID,
+		RevNo:  revNo,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RegistrationDetail{}, errRevisionNotConfirmable
+	}
+	if err != nil {
+		return RegistrationDetail{}, fmt.Errorf("failed to confirm the revision: %w", err)
+	}
+	return loadOwnRegistration(ctx, q, regID, userID)
 }
 
 func loadRegistrationDetail(
@@ -523,7 +522,7 @@ func buildRegistrationDetail(
 		Messages:              toPlausibilityMessages(msgs),
 	}
 	if len(revs) == 0 {
-		return detail, nil
+		return RegistrationDetail{}, fmt.Errorf("registration has no revision: %w", errNotFound)
 	}
 	cur, err := mapRegistrationRevision(revs[0])
 	if err != nil {

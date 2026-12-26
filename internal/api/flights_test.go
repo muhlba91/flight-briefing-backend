@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -293,7 +294,9 @@ func TestFlights_EndToEnd(t *testing.T) {
 
 	// star regActive in settings
 	_, err = h.PatchSettings(ctxA, api.PatchSettingsRequestObject{
-		Body: &api.SettingsPatch{PreferredRegistrationId: &regActive.Id},
+		Body: &api.SettingsPatch{
+			PreferredRegistrationId: api.Patch[openapi_types.UUID]{Set: true, Value: &regActive.Id},
+		},
 	})
 	require.NoError(t, err)
 

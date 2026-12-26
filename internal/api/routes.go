@@ -56,8 +56,8 @@ func (h Handler) PreviewRoute(
 		}
 		h.log().ErrorContext(ctx, "failed to preview route", slog.Any(logging.KeyError, err))
 		return PreviewRoutedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return PreviewRoute200JSONResponse(mapAPIRoutePreview(preview)), nil

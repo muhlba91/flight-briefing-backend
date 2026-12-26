@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 )
@@ -34,22 +35,22 @@ func (h Handler) ListAerodromes(
 		}
 	}
 
-	q := sqlc.New(h.pool)
-	rows, err := q.ListCurrentSeedAerodromes(ctx, query)
+	var rows []sqlc.ListCurrentSeedAerodromesRow
+	var refMeta ReferenceMetadata
+	err := db.WithReadTx(ctx, h.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		var readErr error
+		if rows, readErr = q.ListCurrentSeedAerodromes(txCtx, query); readErr != nil {
+			return fmt.Errorf("failed to list seed aerodromes: %w", readErr)
+		}
+		refMeta, readErr = h.loadSeedReferenceMetadata(txCtx, q)
+		return readErr
+	})
 	if err != nil {
-		h.log().ErrorContext(ctx, "failed to list seed aerodromes", slog.Any(logging.KeyError, err))
+		h.log().ErrorContext(ctx, "failed to list aerodromes", slog.Any(logging.KeyError, err))
 		return ListAerodromesdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	refMeta, err := h.loadSeedReferenceMetadata(ctx, q)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to load seed manifest", slog.Any(logging.KeyError, err))
-		return ListAerodromesdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -85,46 +86,41 @@ func (h Handler) GetAerodrome(
 	}
 
 	icao := strings.ToUpper(strings.TrimSpace(request.Icao))
-	q := sqlc.New(h.pool)
-	ad, err := q.GetCurrentSeedAerodromeByICAO(ctx, icao)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return GetAerodrome404JSONResponse(statusError(http.StatusNotFound)), nil
+	var ad sqlc.GetCurrentSeedAerodromeByICAORow
+	var runwayRows []sqlc.ReferenceRunway
+	var stationRows []sqlc.ListPinnedStationsForAerodromeRow
+	var refMeta ReferenceMetadata
+	err := db.WithReadTx(ctx, h.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		var readErr error
+		ad, readErr = q.GetCurrentSeedAerodromeByICAO(txCtx, icao)
+		if errors.Is(readErr, pgx.ErrNoRows) {
+			return errNotFound
 		}
-		h.log().ErrorContext(ctx, "failed to fetch aerodrome", slog.Any(logging.KeyError, err))
-		return GetAerodromedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	runwayRows, err := q.ListRunwaysByAerodromeID(ctx, ad.ID)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to list runways", slog.Any(logging.KeyError, err))
-		return GetAerodromedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	stationRows, err := q.ListPinnedStationsForAerodrome(ctx, sqlc.ListPinnedStationsForAerodromeParams{
-		UserID:        sess.UserID,
-		AerodromeIcao: ad.Icao,
+		if readErr != nil {
+			return fmt.Errorf("failed to fetch aerodrome: %w", readErr)
+		}
+		if runwayRows, readErr = q.ListRunwaysByAerodromeID(txCtx, ad.ID); readErr != nil {
+			return fmt.Errorf("failed to list runways: %w", readErr)
+		}
+		stationRows, readErr = q.ListPinnedStationsForAerodrome(txCtx, sqlc.ListPinnedStationsForAerodromeParams{
+			UserID:        sess.UserID,
+			AerodromeIcao: ad.Icao,
+		})
+		if readErr != nil {
+			return fmt.Errorf("failed to list pinned stations: %w", readErr)
+		}
+		refMeta, readErr = h.loadSeedReferenceMetadata(txCtx, q)
+		return readErr
 	})
 	if err != nil {
-		h.log().ErrorContext(ctx, "failed to list pinned stations", slog.Any(logging.KeyError, err))
+		if errors.Is(err, errNotFound) {
+			return GetAerodrome404JSONResponse(statusError(http.StatusNotFound)), nil
+		}
+		h.log().ErrorContext(ctx, "failed to load aerodrome", slog.Any(logging.KeyError, err))
 		return GetAerodromedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	refMeta, err := h.loadSeedReferenceMetadata(ctx, q)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to load seed manifest", slog.Any(logging.KeyError, err))
-		return GetAerodromedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 

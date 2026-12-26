@@ -37,8 +37,8 @@ func (h Handler) GetPilotProfile(
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load pilot profile", slog.Any(logging.KeyError, err))
 		return GetPilotProfiledefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -89,8 +89,8 @@ func (h Handler) PutPilotProfile(
 		}
 		h.log().ErrorContext(ctx, "failed to save pilot profile", slog.Any(logging.KeyError, err))
 		return PutPilotProfiledefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	if profiles.HasErrors(saved.messages) {
@@ -127,8 +127,8 @@ func (h Handler) GetPersonalMinima(
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load personal minima", slog.Any(logging.KeyError, err))
 		return GetPersonalMinimadefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	if len(rows) == 0 {
@@ -136,8 +136,8 @@ func (h Handler) GetPersonalMinima(
 		if err != nil {
 			h.log().ErrorContext(ctx, "failed to seed default personal minima", slog.Any(logging.KeyError, err))
 			return GetPersonalMinimadefaultJSONResponse{
-				Body:       statusError(http.StatusInternalServerError),
-				StatusCode: http.StatusInternalServerError,
+				Body:       statusError(failureStatus(err)),
+				StatusCode: failureStatus(err),
 			}, nil
 		}
 	}
@@ -191,8 +191,8 @@ func (h Handler) PutPersonalMinima(
 		}
 		h.log().ErrorContext(ctx, "failed to save personal minima", slog.Any(logging.KeyError, err))
 		return PutPersonalMinimadefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	if profiles.HasErrors(saved.messages) {

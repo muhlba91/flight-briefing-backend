@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -325,7 +326,7 @@ func TestAPI_EndToEnd(t *testing.T) {
 
 	// 2. settings validation (ETD window cap 1440 and display_name cap 128)
 	badETDResp, err := h.PatchSettings(ctxA, api.PatchSettingsRequestObject{
-		Body: &api.SettingsPatch{EtdBeforeMinDefault: intPtr(1441)},
+		Body: &api.SettingsPatch{EtdBeforeMinDefault: api.Patch[int]{Set: true, Value: intPtr(1441)}},
 	})
 	require.NoError(t, err)
 	_, ok = badETDResp.(api.PatchSettings422JSONResponse)
@@ -607,14 +608,14 @@ func TestAPI_EndToEnd(t *testing.T) {
 
 	// user B cannot star user A's registration
 	badStarResp, err := h.PatchSettings(ctxB, api.PatchSettingsRequestObject{
-		Body: &api.SettingsPatch{PreferredRegistrationId: &regID},
+		Body: &api.SettingsPatch{PreferredRegistrationId: api.Patch[openapi_types.UUID]{Set: true, Value: &regID}},
 	})
 	require.NoError(t, err)
 	_, ok = badStarResp.(api.PatchSettings404JSONResponse)
 	assert.True(t, ok)
 
 	starResp, err := h.PatchSettings(ctxA, api.PatchSettingsRequestObject{
-		Body: &api.SettingsPatch{PreferredRegistrationId: &regID},
+		Body: &api.SettingsPatch{PreferredRegistrationId: api.Patch[openapi_types.UUID]{Set: true, Value: &regID}},
 	})
 	require.NoError(t, err)
 	starOK, ok := starResp.(api.PatchSettings200JSONResponse)
@@ -855,7 +856,7 @@ weight_and_balance:
 	})
 	require.NoError(t, err)
 	_, err = h.PatchSettings(ctxA, api.PatchSettingsRequestObject{
-		Body: &api.SettingsPatch{PreferredRegistrationId: &usedRegID},
+		Body: &api.SettingsPatch{PreferredRegistrationId: api.Patch[openapi_types.UUID]{Set: true, Value: &usedRegID}},
 	})
 	require.NoError(t, err)
 
@@ -2059,7 +2060,7 @@ func runSingleSettingsDeleteRace(
 		defer wg.Done()
 		<-start
 		resp, patchErr := h.PatchSettings(sessCtx, api.PatchSettingsRequestObject{
-			Body: &api.SettingsPatch{PreferredRegistrationId: &regID},
+			Body: &api.SettingsPatch{PreferredRegistrationId: api.Patch[openapi_types.UUID]{Set: true, Value: &regID}},
 		})
 		if patchErr != nil {
 			errCh <- patchErr

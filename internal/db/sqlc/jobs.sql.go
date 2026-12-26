@@ -254,7 +254,7 @@ func (q *Queries) EnqueueBriefingJob(ctx context.Context, arg EnqueueBriefingJob
 	return i, err
 }
 
-const expireOverdueBriefingJob = `-- name: ExpireOverdueBriefingJob :execrows
+const expireOverdueBriefingJob = `-- name: ExpireOverdueBriefingJob :one
 UPDATE app.briefing_job
 SET state = 'expired',
     claimed_by = NULL,
@@ -265,6 +265,10 @@ WHERE flight_id = $2
   AND user_id = $3
   AND state IN ('queued', 'running')
   AND expires_at <= statement_timestamp()
+RETURNING
+    id, flight_id, user_id, trigger, state, attempt, claimed_by, lease_until,
+    progress, error_code, cancel_reason, snapshot_id, enqueued_at, started_at,
+    finished_at, expires_at, retain_until
 `
 
 type ExpireOverdueBriefingJobParams struct {
@@ -273,12 +277,29 @@ type ExpireOverdueBriefingJobParams struct {
 	UserID           uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) ExpireOverdueBriefingJob(ctx context.Context, arg ExpireOverdueBriefingJobParams) (int64, error) {
-	result, err := q.db.Exec(ctx, expireOverdueBriefingJob, arg.RetentionSeconds, arg.FlightID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) ExpireOverdueBriefingJob(ctx context.Context, arg ExpireOverdueBriefingJobParams) (AppBriefingJob, error) {
+	row := q.db.QueryRow(ctx, expireOverdueBriefingJob, arg.RetentionSeconds, arg.FlightID, arg.UserID)
+	var i AppBriefingJob
+	err := row.Scan(
+		&i.ID,
+		&i.FlightID,
+		&i.UserID,
+		&i.Trigger,
+		&i.State,
+		&i.Attempt,
+		&i.ClaimedBy,
+		&i.LeaseUntil,
+		&i.Progress,
+		&i.ErrorCode,
+		&i.CancelReason,
+		&i.SnapshotID,
+		&i.EnqueuedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ExpiresAt,
+		&i.RetainUntil,
+	)
+	return i, err
 }
 
 const failBriefingJob = `-- name: FailBriefingJob :execrows

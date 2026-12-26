@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 )
 
@@ -177,7 +178,7 @@ func TestJobWorker_RefreshFlight(t *testing.T) {
 		var existing bool
 		var refreshErr error
 		var group sync.WaitGroup
-		err := briefing.JobTxForTest(ctx, idle.JobWorker, func(txCtx context.Context, tx pgx.Tx) error {
+		err := db.WithTx(ctx, env.app, func(txCtx context.Context, tx pgx.Tx) error {
 			_, cancelErr := sqlc.New(tx).CancelBriefingJob(txCtx, sqlc.CancelBriefingJobParams{
 				RetentionSeconds: 60, ID: &job.ID, FlightID: flightID, UserID: env.userID, CancelReason: "user",
 			})
@@ -380,4 +381,22 @@ func TestJobWorker_ProgressFailureDoesNotEndTheRun(t *testing.T) {
 	assert.Equal(t, int32(1), done.Attempt)
 	assert.Equal(t, int64(1), env.snapshots(t, flightID))
 	assert.Contains(t, env.logs.String(), "failed to write briefing job progress")
+}
+
+func TestJobWorker_ReplacedOverdueRunStops(t *testing.T) {
+	env := newJobEnv(t)
+	held := env.fetcher.holdFirst()
+	worker := env.start(t, idleConfig())
+	flightID := env.flight(t, "LZZ1", nil)
+	overdue := env.enqueue(t, worker, flightID)
+	await(t, held.entered)
+	env.exec(t, `UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, overdue.ID)
+
+	_, existing, err := worker.RefreshFlight(context.Background(), env.userID, flightID)
+	require.NoError(t, err)
+	require.False(t, existing)
+
+	await(t, held.stopped)
+	assert.InDelta(t, 1, worker.metric(t, "briefing_job_outcomes_total",
+		map[string]string{"outcome": briefing.JobStateExpired}), 0)
 }

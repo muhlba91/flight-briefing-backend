@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 )
@@ -55,7 +56,7 @@ func (w *JobWorker) claim(ctx context.Context) (sqlc.AppBriefingJob, bool, error
 	var job sqlc.AppBriefingJob
 	var sequence int64
 	var found bool
-	err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	err := db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		var err error
 		job, err = q.ClaimNextBriefingJob(txCtx, sqlc.ClaimNextBriefingJobParams{
@@ -154,7 +155,7 @@ func (w *JobWorker) sweep(ctx context.Context) error {
 		var job sqlc.AppBriefingJob
 		var sequence int64
 		var found bool
-		err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+		err := db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 			q := sqlc.New(tx)
 			var err error
 			job, err = q.SweepStaleBriefingJob(txCtx, sqlc.SweepStaleBriefingJobParams{
@@ -176,6 +177,9 @@ func (w *JobWorker) sweep(ctx context.Context) error {
 			return err
 		}
 
+		// a newer attempt of the job may run here already
+		swept := runKey{jobID: job.ID, attempt: job.Attempt}
+		w.stopRuns(func(key runKey) bool { return key == swept })
 		if job.State == JobStateExpired {
 			w.metrics.recordOutcome(job.State, "")
 		} else {
@@ -232,7 +236,7 @@ func (w *JobWorker) measureQueue(ctx context.Context) error {
 func (w *JobWorker) release(ctx context.Context) error {
 	var jobs []sqlc.AppBriefingJob
 	var sequences []int64
-	err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	err := db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		var err error
 		jobs, err = q.ReleaseBriefingJobsByWorker(txCtx, sqlc.ReleaseBriefingJobsByWorkerParams{

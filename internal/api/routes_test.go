@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -605,7 +606,7 @@ func TestPreviewRoute_AircraftOrder(t *testing.T) {
 	assert.Contains(t, warningCodes(preview), api.RouteWarningCodeUnmatchedRegistration)
 
 	_, err := e.h.PatchSettings(e.ctx, api.PatchSettingsRequestObject{
-		Body: &api.SettingsPatch{PreferredRegistrationId: &preferred},
+		Body: &api.SettingsPatch{PreferredRegistrationId: api.Patch[openapi_types.UUID]{Set: true, Value: &preferred}},
 	})
 	require.NoError(t, err)
 	preview = previewRoute(t, send, plan)

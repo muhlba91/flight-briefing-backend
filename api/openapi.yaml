@@ -82,7 +82,8 @@ paths:
           description: >-
             redirect back to the application after establishing the session, or to `/login?error=access_denied` when the
             provider refuses the sign-in, `account_not_allowed` when the account is not allowed, `invalid_state` or
-            `auth_failed` on callback errors and `rate_limited` after too many requests
+            `auth_failed` on callback errors, `login_unavailable` when the database does not store the login in time
+            and `rate_limited` after too many requests
           headers:
             Location:
               required: true
@@ -100,6 +101,8 @@ paths:
       responses:
         "204":
           description: session revoked
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
         "429":
@@ -653,6 +656,9 @@ paths:
     post:
       operationId: createImport
       summary: Validate and import a YAML or JSON profile document
+      description: >-
+        The request body is at most 2 MiB, a larger one answers 413. The document is at most 1 MiB, a larger one is
+        rejected with 422 and `payload_too_large`.
       requestBody:
         required: true
         content:
@@ -671,6 +677,8 @@ paths:
         "401":
           $ref: "#/components/responses/ErrorResponse"
         "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "413":
           $ref: "#/components/responses/ErrorResponse"
         "422":
           description: import rejected due to validation or plausibility errors
@@ -786,7 +794,9 @@ paths:
       summary: Read a SkyDemon route and return its distances and still air times without storing anything
       description: >-
         The request body is at most 5 MiB and each file at most 2 MiB. `registration_id`, `etd_utc` and
-        `alternate_icao` replace the values of the `.flightplan` file; when one is missing, the file counts.
+        `alternate_icao` replace the values of the `.flightplan` file; when one is missing, the file counts. When neither
+        `registration_id` nor the file names an active aircraft of the user, the preferred one is chosen, else the one
+        used last.
       requestBody:
         required: true
         content:
@@ -845,11 +855,12 @@ paths:
       description: >-
         Works at any time, also while a briefing run is active. A name or description starts no run and changes no
         snapshot, rating, `briefed_at` or `briefing_sequence`, and neither does a value which the flight already has.
-        Another departure time, aircraft or alternate removes the mark, cancels an active run and queues a new one with
-        the trigger `edit`. From then on the earlier snapshots are not returned, so `latest_snapshot` is `null` until a
-        run succeeds, also when the old values are set again. A change of these three is checked like a new flight, so a
-        flight whose departure window has ended also needs a later `etd_utc`. Either all changes of a request are saved
-        or none. The refresh cooldown does not apply.
+        Another departure time, aircraft or alternate removes the mark, cancels an active run, or lets one past its
+        `expires_at` become `expired`, and queues a new one with the trigger `edit`. From then on the earlier
+        snapshots are not returned, so `latest_snapshot` is `null` until a run succeeds, also when the old values are
+        set again. A change of these three is checked like a new flight, so a flight whose departure window has ended
+        also needs a later `etd_utc`. Either all changes of a request are saved or none. The refresh cooldown does not
+        apply.
       parameters:
         - name: id
           in: path
@@ -911,7 +922,8 @@ paths:
       description: >-
         Weather comes from the same cache as for a new flight, so a report can be the one already shown.
         While a run of the flight is queued or running, that run is returned with `already_running: true`,
-        and neither the cooldown nor the queue limits apply.
+        and neither the cooldown nor the queue limits apply. A run past its `expires_at` is not returned: it becomes
+        `expired`, is stopped and a new one is queued, unless the cooldown or a queue limit refuses it.
       parameters:
         - name: id
           in: path
@@ -1145,7 +1157,11 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     TooManyRequestsResponse:
-      description: too many requests
+      description: >-
+        too many requests of one client on `/api/auth/*`: `rate_limited`, `Retry-After` holds the seconds to wait
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/json:
           schema:
@@ -1169,8 +1185,10 @@ components:
             $ref: "#/components/schemas/Error"
     BriefingUnavailableResponse:
       description: >-
-        nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After`
-        is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+        with a `code`, nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is
+        full, `Retry-After` is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+        Without a `code`, the request ran longer than the limit of 10 s for a transaction, or a gateway answered, and
+        whether the change was saved is unknown.
       headers:
         Retry-After:
           description: seconds to wait before the request can succeed
@@ -1215,7 +1233,7 @@ components:
       type: string
       description: >-
         Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also
-        from the answer of a gateway.
+        from the answer of a gateway and from the 503 of a transaction which ran into its limit.
         `refresh_cooldown`: the newest run of the flight succeeded too recently.
         `rate_limited`: too many requests to `/api/auth/`.
         `briefing_queue_full`: nothing was created, changed or queued.
@@ -1293,7 +1311,9 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: the aircraft of the times, instead of the one of the file; `null` keeps the one of the file
+          description: >-
+            the aircraft of the times, instead of the one of the file. `null` keeps the active aircraft of the file, else
+            the preferred or the last used one is chosen
         etd_utc:
           type: string
           format: date-time
@@ -1851,22 +1871,28 @@ components:
           type: string
           format: uuid
           nullable: true
-        clear_preferred_registration:
-          type: boolean
+          x-go-type: Patch[openapi_types.UUID]
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: "`null` removes it, a missing field stays as it is"
         etd_before_min_default:
           type: integer
           minimum: 0
           maximum: 1440
           nullable: true
-        clear_etd_before_min_default:
-          type: boolean
+          x-go-type: Patch[int]
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: "`null` removes it, a missing field stays as it is"
         etd_after_min_default:
           type: integer
           minimum: 0
           maximum: 1440
           nullable: true
-        clear_etd_after_min_default:
-          type: boolean
+          x-go-type: Patch[int]
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: "`null` removes it, a missing field stays as it is"
 
     MeResponse:
       type: object
@@ -3270,7 +3296,9 @@ components:
       enum:
         - incomplete
         - judgement
-        - stale
+      x-enum-varnames:
+        - RatingSubTypeIncomplete
+        - RatingSubTypeJudgement
 
     FindingBasis:
       type: string
@@ -3306,7 +3334,6 @@ components:
         - own
         - reference
         - distant_proxy
-        - taf
 
     InputStatus:
       type: string
@@ -3506,12 +3533,6 @@ components:
             - $ref: "#/components/schemas/SubjectRole"
         reason:
           $ref: "#/components/schemas/NotCheckedReason"
-        scope:
-          type: string
-          nullable: true
-        detail:
-          type: string
-          nullable: true
         resolves_at:
           type: string
           format: date-time
@@ -4119,7 +4140,7 @@ components:
           format: int64
           description: >-
             rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two
-            answers about a flight, the one with the lower value is outdated. A new name does not raise it
+            answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
 
     FlightList:
       type: object
@@ -4346,7 +4367,7 @@ components:
           description: >-
             one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty.
             The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in
-            `LOAV → LOLW`, or `LOAV local` for a round trip.
+            `LZZ1 → LZZ2`, or `LZZ1 local` for a round trip.
             Control and text direction characters are refused, and a text without a visible character counts as empty
         description:
           type: string
@@ -4390,7 +4411,7 @@ components:
           type: string
           format: uuid
           nullable: true
-          x-go-type: UUIDPatch
+          x-go-type: Patch[openapi_types.UUID]
           x-go-type-skip-optional-pointer: true
           x-omitempty: true
           description: the aircraft; `null` removes it from a quick check, a route flight needs one with a cruise speed

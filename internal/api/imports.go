@@ -172,8 +172,8 @@ func (h Handler) commitImport(
 		}
 		h.log().ErrorContext(ctx, "failed to persist import", slog.Any(logging.KeyError, err))
 		return CreateImportdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 

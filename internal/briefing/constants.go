@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/crosswind"
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 )
 
 const (
@@ -103,7 +104,7 @@ const (
 
 	// JobFinalizeTimeout bounds every transaction and maintenance statement of the worker. The final transaction
 	// is the longest step without lease renewal.
-	JobFinalizeTimeout = 10 * time.Second
+	JobFinalizeTimeout = db.TxLimit
 
 	// FlightKindQuickCheck identifies a single-aerodrome route-less briefing.
 	FlightKindQuickCheck = "quick_check"

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
@@ -213,7 +214,7 @@ func (w *JobWorker) writeProgress(
 		if err != nil {
 			return fmt.Errorf("failed to encode the progress: %w", err)
 		}
-		return w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+		return db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 			q := sqlc.New(tx)
 			rows, err = q.SetBriefingJobProgress(txCtx, sqlc.SetBriefingJobProgressParams{
 				Progress:  encoded,
@@ -285,7 +286,7 @@ func (w *JobWorker) finalize(
 	prepared preparedRun,
 ) (int64, error) {
 	var sequence int64
-	err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	err := db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		flight, err := lockFlightForUpdate(txCtx, q, job.UserID, job.FlightID)
 		if err != nil {
@@ -429,7 +430,7 @@ func (w *JobWorker) requeueOrFail(
 ) (string, error) {
 	outcome := outcomeDiscarded
 	var sequence int64
-	err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	err := db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		state := JobStateFailed
 		var err error

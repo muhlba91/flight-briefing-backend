@@ -272,11 +272,8 @@ func (s *Service) loadRouteData(
 	requireSeed bool,
 ) (routeData, error) {
 	var data routeData
-	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
-		// one view of the data: a reference import or a saved aircraft must not change it in between
-		if _, err := tx.Exec(txCtx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); err != nil {
-			return fmt.Errorf("failed to set read transaction isolation level: %w", err)
-		}
+	// one view of the data: a reference import or a saved aircraft must not change it in between
+	err := db.WithReadTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		var err error
 		if data.seed, _, err = loadSeedInfo(txCtx, q); err != nil {

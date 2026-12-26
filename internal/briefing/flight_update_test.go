@@ -179,3 +179,18 @@ func TestJobWorker_UpdateFlightRouteTitle(t *testing.T) {
 	_, err = env.service.GetFlight(ctx, env.userID, flightID)
 	require.ErrorContains(t, err, "has no level for point 1")
 }
+
+func TestJobWorker_UpdateFlightStopsAnOverdueRun(t *testing.T) {
+	env := newJobEnv(t)
+	held := env.fetcher.holdFirst()
+	worker := env.start(t, idleConfig())
+	flightID := env.flight(t, "LZZ1", nil)
+	before := env.enqueue(t, worker, flightID)
+	await(t, held.entered)
+	env.exec(t, `UPDATE app.briefing_job SET expires_at = clock_timestamp() WHERE id = $1`, before.ID)
+
+	env.delay(t, worker, flightID)
+
+	await(t, held.stopped)
+	assert.Equal(t, briefing.JobStateExpired, env.job(t, before.ID).State)
+}

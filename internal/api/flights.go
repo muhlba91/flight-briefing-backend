@@ -44,8 +44,8 @@ func (h Handler) GetQuickCheckDefaults(
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load quick-check defaults", slog.Any(logging.KeyError, err))
 		return GetQuickCheckDefaultsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -96,8 +96,8 @@ func (h Handler) ListFlights(
 		}
 		h.log().ErrorContext(ctx, "failed to list flights", slog.Any(logging.KeyError, err))
 		return ListFlightsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -202,8 +202,8 @@ func (h Handler) GetFlight(
 		}
 		h.log().ErrorContext(ctx, "failed to get flight", slog.Any(logging.KeyError, err))
 		return GetFlightdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return GetFlight200JSONResponse(mapAPIFlightDetail(detail)), nil
@@ -273,8 +273,8 @@ func (h Handler) DeleteFlight(
 		}
 		h.log().ErrorContext(ctx, "failed to delete flight", slog.Any(logging.KeyError, err))
 		return DeleteFlightdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return DeleteFlight204Response{}, nil
@@ -334,8 +334,8 @@ func (h Handler) GetBriefingStatus(
 		}
 		h.log().ErrorContext(ctx, "failed to get briefing status", slog.Any(logging.KeyError, err))
 		return GetBriefingStatusdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -386,8 +386,8 @@ func (h Handler) CancelBriefingJob(
 		}
 		h.log().ErrorContext(ctx, "failed to cancel briefing job", slog.Any(logging.KeyError, err))
 		return CancelBriefingJobdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return CancelBriefingJob200JSONResponse(mapAPIBriefingStatus(status)), nil
@@ -423,8 +423,8 @@ func (h Handler) ListBriefingJobs(
 		}
 		h.log().ErrorContext(ctx, "failed to list briefing jobs", slog.Any(logging.KeyError, err))
 		return ListBriefingJobsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -487,8 +487,8 @@ func (h Handler) MarkFlightBriefed(
 		}
 		h.log().ErrorContext(ctx, "failed to mark flight briefed", slog.Any(logging.KeyError, err))
 		return MarkFlightBriefeddefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return MarkFlightBriefed200JSONResponse(mapAPIFlightDetail(detail)), nil
@@ -521,8 +521,8 @@ func (h Handler) UnmarkFlightBriefed(
 		}
 		h.log().ErrorContext(ctx, "failed to unmark flight", slog.Any(logging.KeyError, err))
 		return UnmarkFlightBriefeddefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return UnmarkFlightBriefed200JSONResponse(mapAPIFlightDetail(detail)), nil
@@ -555,8 +555,8 @@ func (h Handler) mapCreateFlightError(ctx context.Context, err error) CreateFlig
 	}
 	h.log().ErrorContext(ctx, "failed to create flight", slog.Any(logging.KeyError, err))
 	return CreateFlightdefaultJSONResponse{
-		Body:       statusError(http.StatusInternalServerError),
-		StatusCode: http.StatusInternalServerError,
+		Body:       statusError(failureStatus(err)),
+		StatusCode: failureStatus(err),
 	}
 }
 
@@ -590,8 +590,8 @@ func (h Handler) mapUpdateFlightError(ctx context.Context, err error) UpdateFlig
 	}
 	h.log().ErrorContext(ctx, "failed to update flight", slog.Any(logging.KeyError, err))
 	return UpdateFlightdefaultJSONResponse{
-		Body:       statusError(http.StatusInternalServerError),
-		StatusCode: http.StatusInternalServerError,
+		Body:       statusError(failureStatus(err)),
+		StatusCode: failureStatus(err),
 	}
 }
 
@@ -1033,7 +1033,7 @@ func (h Handler) mapRefreshFlightError(ctx context.Context, err error) RefreshFl
 	}
 	h.log().ErrorContext(ctx, "failed to refresh flight", slog.Any(logging.KeyError, err))
 	return RefreshFlightdefaultJSONResponse{
-		Body:       statusError(http.StatusInternalServerError),
-		StatusCode: http.StatusInternalServerError,
+		Body:       statusError(failureStatus(err)),
+		StatusCode: failureStatus(err),
 	}
 }

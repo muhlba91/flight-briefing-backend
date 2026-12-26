@@ -25,6 +25,7 @@ import (
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 )
 
@@ -312,6 +313,14 @@ func (s *Service) HandleCallback(c *echo.Context) error {
 	return s.establishSession(c, sub, email, sanitizeNext(tx.Next))
 }
 
+// storeErrorCode tells a login which can be tried again, as the database did not answer in time, from a failed one.
+func storeErrorCode(err error) string {
+	if db.IsTxLimit(err) {
+		return loginErrUnavailable
+	}
+	return callbackErrAuthFailed
+}
+
 // HandleLogout revokes the active server-side session and clears the session cookie.
 // c: The Echo request context.
 func (s *Service) HandleLogout(c *echo.Context) error {
@@ -323,7 +332,11 @@ func (s *Service) HandleLogout(c *echo.Context) error {
 	}
 	if err := s.store.RevokeSession(ctx, sess.ID, sess.UserID); err != nil {
 		s.logger.ErrorContext(ctx, "failed to revoke session", slog.Any(logging.KeyError, err))
-		return writeStatusError(c, http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if db.IsTxLimit(err) {
+			status = http.StatusServiceUnavailable
+		}
+		return writeStatusError(c, status)
 	}
 	s.clearSessionCookie(c)
 	s.metrics.recordOIDCEvent(eventLogoutOK)
@@ -395,7 +408,7 @@ func (s *Service) establishSession(c *echo.Context, sub string, email string, re
 	user, err := s.store.UpsertUserAndBootstrap(ctx, sub, email)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to upsert user on callback", slog.Any(logging.KeyError, err))
-		return redirectLoginError(c, callbackErrAuthFailed)
+		return redirectLoginError(c, storeErrorCode(err))
 	}
 
 	rawSessionToken, err := randomToken()
@@ -418,7 +431,7 @@ func (s *Service) establishSession(c *echo.Context, sub string, email string, re
 		HardExpiresAt: now.Add(s.cfg.SessionMaxTTL),
 	}); err != nil {
 		s.logger.ErrorContext(ctx, "failed to store session", slog.Any(logging.KeyError, err))
-		return redirectLoginError(c, callbackErrAuthFailed)
+		return redirectLoginError(c, storeErrorCode(err))
 	}
 
 	// cookie MaxAge uses the hard TTL so browsers keep the cookie while server-side sliding extends expires_at
@@ -537,7 +550,7 @@ func (s *Service) sessionLookupStatus(ctx context.Context, err error) int {
 		return http.StatusUnauthorized
 	}
 	s.logger.ErrorContext(ctx, "session lookup failed", slog.Any(logging.KeyError, err))
-	if errors.Is(err, ErrDatabaseUnavailable) {
+	if errors.Is(err, ErrDatabaseUnavailable) || db.IsTxLimit(err) {
 		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError

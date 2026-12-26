@@ -113,7 +113,7 @@ func (w *JobWorker) CreateQuickCheck(
 
 	var detail FlightDetail
 	var sequence int64
-	err = w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	err = db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		if limitErr := w.checkQueueLimits(txCtx, q, userID); limitErr != nil {
 			return limitErr
@@ -151,7 +151,8 @@ func (w *JobWorker) CreateQuickCheck(
 }
 
 // RefreshFlight queues a briefing job which re-fetches the weather of a flight. When the flight already has an
-// active job, nothing is queued and the second result is true.
+// active job, nothing is queued and the second result is true. An active job past its expiry is expired, its
+// run is stopped and a new job is queued.
 // ctx: Request context.
 // userID: Authenticated user UUID.
 // flightID: Target flight UUID.
@@ -233,20 +234,15 @@ func (w *JobWorker) enqueue(
 	var job sqlc.AppBriefingJob
 	var sequence int64
 	var existing bool
-	var expired int64
-	err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	var expired *sqlc.AppBriefingJob
+	err := db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		flight, err := lockFlightForUpdate(txCtx, q, userID, flightID)
 		if err != nil {
 			return err
 		}
-		expired, err = q.ExpireOverdueBriefingJob(txCtx, sqlc.ExpireOverdueBriefingJobParams{
-			RetentionSeconds: w.cfg.Retention.Seconds(),
-			FlightID:         flightID,
-			UserID:           userID,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to expire overdue briefing job: %w", err)
+		if expired, err = w.expireOverdueJob(txCtx, q, userID, flightID); err != nil {
+			return err
 		}
 		job, existing, sequence, err = w.queueUnlessActive(txCtx, q, flight, trigger, admit)
 		if err != nil {
@@ -260,13 +256,32 @@ func (w *JobWorker) enqueue(
 	if err != nil {
 		return sqlc.AppBriefingJob{}, false, err
 	}
-	if expired > 0 {
-		w.metrics.recordOutcome(JobStateExpired, "")
+	if expired != nil {
+		w.endCanceled(*expired)
 	}
 	if !existing {
 		w.Publish(flightID, sequence)
 	}
 	return job, existing, nil
+}
+
+func (w *JobWorker) expireOverdueJob(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID, flightID uuid.UUID,
+) (*sqlc.AppBriefingJob, error) {
+	job, err := q.ExpireOverdueBriefingJob(ctx, sqlc.ExpireOverdueBriefingJobParams{
+		RetentionSeconds: w.cfg.Retention.Seconds(),
+		FlightID:         flightID,
+		UserID:           userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil //nolint:nilnil // no overdue job is not an error
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to expire overdue briefing job: %w", err)
+	}
+	return &job, nil
 }
 
 // queueUnlessActive returns the active job of the flight and true, or queues a new one if admit allows it.
@@ -376,7 +391,7 @@ func (w *JobWorker) CancelJob(ctx context.Context, userID, flightID, jobID uuid.
 
 	var job sqlc.AppBriefingJob
 	var sequence int64
-	err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	err := db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		var err error
 		job, err = q.CancelBriefingJob(txCtx, sqlc.CancelBriefingJobParams{
@@ -406,15 +421,18 @@ func (w *JobWorker) CancelJob(ctx context.Context, userID, flightID, jobID uuid.
 
 // endCanceled stops a run of a canceled or expired job in this process, after the change was committed.
 func (w *JobWorker) endCanceled(job sqlc.AppBriefingJob) {
+	w.stopRuns(func(key runKey) bool { return key.jobID == job.ID })
+	w.metrics.recordOutcome(job.State, "")
+}
+
+func (w *JobWorker) stopRuns(matches func(runKey) bool) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	for key, cancel := range w.runs {
-		if key.jobID == job.ID {
+		if matches(key) {
 			cancel()
 		}
 	}
-	w.mu.Unlock()
-
-	w.metrics.recordOutcome(job.State, "")
 }
 
 // Publish announces a new briefing sequence of a flight after it was committed. It does nothing until
@@ -422,21 +440,6 @@ func (w *JobWorker) endCanceled(job sqlc.AppBriefingJob) {
 // flightID: Flight UUID whose job or snapshots changed.
 // sequence: New value of the flight's briefing sequence.
 func (w *JobWorker) Publish(_ uuid.UUID, _ int64) {}
-
-// withTx runs fn in a transaction which ends after the limit on both sides. The database limit also covers a
-// paused process or a lost node, which would otherwise keep the flight lock or commit late.
-func (w *JobWorker) withTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	ctx, cancel := context.WithTimeout(ctx, w.txLimit)
-	defer cancel()
-
-	return db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
-		limit := fmt.Sprintf("SET LOCAL transaction_timeout = %d", w.txLimit.Milliseconds())
-		if _, err := tx.Exec(txCtx, limit); err != nil {
-			return fmt.Errorf("failed to limit the transaction: %w", err)
-		}
-		return fn(txCtx, tx)
-	})
-}
 
 // raiseSequence only updates: inserting the row would lock the flight after the job and deadlock with its deletion.
 func raiseSequence(ctx context.Context, q *sqlc.Queries, flightID uuid.UUID) (int64, error) {
