@@ -248,27 +248,42 @@ func TestAWCClient_CacheTimesAreConfigurable(t *testing.T) {
 	}
 }
 
-func TestAWCClient_FailedFetchIsRememberedFiveSeconds(t *testing.T) {
+func TestAWCClient_FailedAnswerIsRemembered(t *testing.T) {
 	t.Parallel()
 
-	var hits atomic.Int32
-	clock := newCacheClock(0)
-	cfg := scheduleConfig()
-	cfg.Now = clock.Now
-	cfg.HTTPClient = newTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits.Add(1)
-		w.WriteHeader(http.StatusBadRequest)
-	}), 5*time.Second)
-	client := weather.NewAWCClient(cfg, nil)
+	for name, tc := range map[string]struct {
+		status   int
+		body     string
+		want     error
+		lifetime time.Duration
+	}{
+		"failed fetch":       {http.StatusBadRequest, "", weather.ErrUpstreamStatus, 5 * time.Second},
+		"invalid characters": {http.StatusOK, "METAR LZA1\x00", weather.ErrInvalidWeatherText, time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	for _, step := range []struct {
-		advance time.Duration
-		hits    int32
-	}{{0, 1}, {4 * time.Second, 1}, {time.Second, 2}} {
-		clock.Advance(step.advance)
-		_, err := client.FetchMetar(context.Background(), "LZA1")
-		require.ErrorIs(t, err, weather.ErrUpstreamStatus)
-		assert.Equal(t, step.hits, hits.Load())
+			var hits atomic.Int32
+			clock := newCacheClock(0)
+			cfg := scheduleConfig()
+			cfg.Now = clock.Now
+			cfg.HTTPClient = newTestHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}), 5*time.Second)
+			client := weather.NewAWCClient(cfg, nil)
+
+			for _, step := range []struct {
+				advance time.Duration
+				hits    int32
+			}{{0, 1}, {tc.lifetime - time.Second, 1}, {time.Second, 2}} {
+				clock.Advance(step.advance)
+				_, err := client.FetchMetar(context.Background(), "LZA1")
+				require.ErrorIs(t, err, tc.want)
+				assert.Equal(t, step.hits, hits.Load())
+			}
+		})
 	}
 }
 

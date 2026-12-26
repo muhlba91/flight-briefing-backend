@@ -182,6 +182,8 @@ func prepareAerodromeWeather(
 	}
 
 	for _, sr := range ad.Stations {
+		sr.MetarFetchErr, sr.MetarParseErr = classifyReportErrors(sr.MetarFetchErr, sr.MetarParseErr)
+		sr.TafFetchErr, sr.TafParseErr = classifyReportErrors(sr.TafFetchErr, sr.TafParseErr)
 		if sr.MetarFetched || sr.Selected.Station.SupportsReport(sourceMetar) {
 			processStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
 		}
@@ -192,6 +194,15 @@ func prepareAerodromeWeather(
 
 	finalizeWeatherContext(&wctx)
 	return wctx
+}
+
+// classifyReportErrors makes a fetch error for invalid characters a parse error: the answer arrived, so it prevents
+// green like any other report which cannot be read.
+func classifyReportErrors(fetchErr, parseErr error) (error, error) {
+	if errors.Is(fetchErr, weather.ErrInvalidWeatherText) {
+		return nil, fetchErr
+	}
+	return fetchErr, parseErr
 }
 
 func resolveMetarMode(ad AerodromeEvalInput, in EvalInput) (metarEvalMode, bool) {
