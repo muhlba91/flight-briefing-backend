@@ -3347,6 +3347,7 @@ components:
 
     NotCheckedReason:
       type: string
+      description: "`not_rated`: a reported hazard which no check rates"
       enum:
         - later_phase
         - missing
@@ -3354,6 +3355,7 @@ components:
         - unknown_group
         - not_yet_available
         - not_provided
+        - not_rated
 
     SnapshotTrigger:
       type: string

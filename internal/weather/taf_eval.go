@@ -658,6 +658,8 @@ func rateSingleGustSpread(w Wind, th TafThresholds, source string) CheckRating {
 
 func mergeBecmgElements(before Elements, g TafGroup) Elements {
 	after := cloneElements(before)
+	// nothing in a change group ends a wind shear
+	after.WindShear = append(after.WindShear, g.Elements.WindShear...)
 	if g.Elements.CAVOK {
 		applyCAVOK(&after)
 		if g.HasWind {

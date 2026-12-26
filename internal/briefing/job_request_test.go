@@ -400,3 +400,17 @@ func TestJobWorker_ReplacedOverdueRunStops(t *testing.T) {
 	assert.InDelta(t, 1, worker.metric(t, "briefing_job_outcomes_total",
 		map[string]string{"outcome": briefing.JobStateExpired}), 0)
 }
+
+func TestJobWorker_StoresAHazardWithoutACheck(t *testing.T) {
+	env := newJobEnv(t)
+	env.fetcher.raw = map[string]string{"metar:LZZ1": "METAR LZZ1 260900Z 09006KT 9999 SQ FEW045 04/M02 Q1022"}
+	worker := env.start(t, requestConfig())
+	job := env.enqueue(t, worker, env.flight(t, "LZZ1", nil))
+	done := env.awaitState(t, job.ID, briefing.JobStateSucceeded)
+
+	var item string
+	require.NoError(t, env.owner.QueryRow(context.Background(), `
+		SELECT item FROM app.not_checked_item WHERE snapshot_id = $1 AND reason = 'not_rated'`,
+		done.SnapshotID).Scan(&item))
+	assert.Equal(t, "LZZ1 METAR: SQ", item)
+}

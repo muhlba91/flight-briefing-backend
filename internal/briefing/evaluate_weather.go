@@ -73,6 +73,7 @@ type aerodromeWeatherContext struct {
 	hasCurrentOwnOrRefMet bool
 	distantProxyOnly      bool
 	hasUnknownTokens      bool
+	hasUnratedHazards     bool
 	hasUsableWeather      bool
 	// failedInputs are reports which cannot be trusted, failedCapReason says why they bar green
 	failedInputs           []InputsStatusMissingItem
@@ -478,6 +479,12 @@ func recordRatedMetar(
 		return
 	}
 
+	hazards := append(metar.Elements.UnratedHazards(), metar.RecentHazards()...)
+	for _, trend := range evalRes.OverlappingTrends {
+		hazards = append(hazards, trend.Elements.UnratedHazards()...)
+	}
+	recordUnratedHazards(wctx, stICAO, sourceMetar, hazards)
+
 	if metarHasWeatherUnknown(metar, evalRes.OverlappingTrends) {
 		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
 			ID:     mustUUIDv7(),
@@ -643,6 +650,27 @@ func recordUnknownMetarTokens(wctx *aerodromeWeatherContext, stICAO string, m *w
 	return hasUnknown
 }
 
+// recordUnratedHazards lists the hazards of a report which counts for the flight window and which no check rates. They
+// bar green.
+func recordUnratedHazards(wctx *aerodromeWeatherContext, stICAO, source string, groups []string) {
+	var listed []string
+	for _, group := range groups {
+		if !slices.Contains(listed, group) {
+			listed = append(listed, group)
+		}
+	}
+	if len(listed) == 0 {
+		return
+	}
+	wctx.hasUnratedHazards = true
+	item := fmt.Sprintf("%s %s: %s", stICAO, strings.ToUpper(source), strings.Join(listed, ", "))
+	// reports with the same issue time can name the same hazards
+	if slices.ContainsFunc(wctx.notChecked, func(n NotCheckedItem) bool { return n.Item == item }) {
+		return
+	}
+	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonNotRated})
+}
+
 func recordUnparseableMetarLines(wctx *aerodromeWeatherContext, stICAO string, lines []string) {
 	if len(lines) == 0 {
 		return
@@ -781,6 +809,18 @@ func rateStationTaf(
 		return
 	}
 
+	var hazards []string
+	for _, seg := range evalRes.PrevailingSegments {
+		if seg.Before != nil {
+			hazards = append(hazards, seg.Before.UnratedHazards()...)
+		}
+		hazards = append(hazards, seg.Elements.UnratedHazards()...)
+	}
+	for _, group := range evalRes.OverlappingChangeGroups {
+		hazards = append(hazards, group.Elements.UnratedHazards()...)
+	}
+	recordUnratedHazards(wctx, stICAO, sourceTaf, hazards)
+
 	wctx.overlappingTafs = append(wctx.overlappingTafs, preparedTaf{
 		inputID:        inputID,
 		selected:       st,
@@ -906,6 +946,8 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 		wctx.weatherGapCapReason = "only distant proxy station available"
 	case wctx.failedCapReason != "":
 		wctx.weatherGapCapReason = wctx.failedCapReason
+	case wctx.hasUnratedHazards:
+		wctx.weatherGapCapReason = "reported hazard without a check"
 	case wctx.hasUnknownTokens:
 		wctx.weatherGapCapReason = "unrecognized group in weather report"
 	case wctx.requiresCurrentMetar && !wctx.hasCurrentOwnOrRefMet:

@@ -143,6 +143,8 @@ const (
 	ReasonUnknownGroup = "unknown_group"
 	// ReasonNotYetAvailable marks a station outside opening hours or a forecast beyond current horizon.
 	ReasonNotYetAvailable = "not_yet_available"
+	// ReasonNotRated marks a reported hazard which no check rates.
+	ReasonNotRated = "not_rated"
 	// ReasonNotProvided marks an optional input omitted by the user or report format.
 	ReasonNotProvided = "not_provided"
 

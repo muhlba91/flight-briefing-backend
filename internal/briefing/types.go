@@ -129,7 +129,7 @@ type NotCheckedItem struct {
 	Subject *string `json:"subject"`
 	// SubjectRole is what the aerodrome is to the flight, or nil with a nil Subject.
 	SubjectRole *string `json:"subject_role"`
-	// Reason is later_phase, missing, stale, unknown_group, not_yet_available, or not_provided.
+	// Reason is later_phase, missing, stale, unknown_group, not_yet_available, not_provided or not_rated.
 	Reason string `json:"reason"`
 	// ResolvesAt is the expected resolution timestamp in UTC when Reason is not_yet_available.
 	ResolvesAt *time.Time `json:"resolves_at,omitempty"`

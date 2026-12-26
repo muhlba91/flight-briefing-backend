@@ -12,7 +12,7 @@ Each active safety check produces one finding per evaluated aerodrome with a rat
 | `unknown` | none | All critical weather or geometry inputs for the check are absent or failed |
 | `amber` | none or `incomplete` | Value breaches a personal minimum, triggers a transition/probability callout or carries an unverified-aircraft gap |
 | `purple` | `judgement` | Steady wind is within limits while gusts meet or exceed a personal or red boundary (`exceeds_red: true` when gusts reach a red boundary) |
-| `purple` | `incomplete` | Data looks clear (`green`) but a gap, unknown token, distant proxy, missing aircraft limit, unverified aircraft or expired seed prevents a clear rating |
+| `purple` | `incomplete` | Data looks clear (`green`) but a gap, unknown token, [hazard without a check](#hazards-without-a-check), distant proxy, missing aircraft limit, unverified aircraft or expired seed prevents a clear rating |
 | `green` | none | All contributing inputs meet personal and fixed boundaries |
 | `purple` | `stale` | Client-side only, in place of a `green` whose end has passed or is not known, see [Stale in the App](#stale-in-the-app). `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
 
@@ -63,6 +63,24 @@ All numeric checks evaluate raw unrounded values.
 | `daylight` | `min` | landing `<= sunset - 30 min` and takeoff `>= BCMT` | `sunset - 30 min < landing <= ECET` and takeoff `>= BCMT` | takeoff `< BCMT` or landing `> ECET` | `legal` |
 
 `TCU` alone does not trigger `thunderstorm`. Freezing fog (`FZFG`) does not trigger `freezing_precip`; it is evaluated under visibility and ceiling. When no METAR is rated, `dewpoint_spread` emits a `not_provided` entry in `not_checked` with the label `TAF has no T/Td` and no `green` finding row. Whenever at least one rated METAR exists and none provides both temperature and dewpoint, `dewpoint_spread` emits a `purple` `incomplete` finding stating `METAR missing temperature/dewpoint` plus a `missing` entry in `not_checked`, so the briefing cannot rate `green`.
+
+## Hazards Without a Check
+
+No check rates these reported hazards. Each one is listed in `not_checked` with its group as reported (`not_rated`), and no weather check rates `green`. Worse ratings stand.
+
+| Hazard | Groups |
+| --- | --- |
+| Hail, small hail or snow pellets, ice pellets | `GR`, `GS`, `PL` |
+| Squall, funnel cloud | `SQ`, `FC` |
+| Volcanic ash | `VA` |
+| Dust or sand whirls, sandstorm, dust storm | `PO`, `SS`, `DS` |
+| Wind shear | `WS` groups, such as `WS R29`, `WS ALL RWY` and `WS020/24045KT` |
+| Recent weather in a METAR | `REGR`, `REGS`, `REPL`, `RESQ`, `REFC`, `REVA`, `REPO`, `RESS`, `REDS`, `RETS`, `REFZRA`, `REFZDZ`, `REFZUP`, also with further descriptors or weather, such as `RETSRA` |
+
+- A code counts with any intensity or descriptor and beside other weather, such as `+FC`, `VCFC`, `SHGR` or `-RAPL`.
+- A METAR counts while it is used for the rating, its trends when they overlap the window.
+- A TAF counts with the conditions and change groups which overlap the window. Wind shear stays until the next `FM` group.
+- Rain and snow of any intensity are not in the list: the visibility and ceiling checks rate their effect.
 
 ## METAR and TAF Evaluation
 
