@@ -247,6 +247,10 @@ func recordStationFetchOrParseFailure(
 			recordInvalidWeatherTextRejection(wctx, stationICAO, source)
 			return true
 		}
+		if errors.Is(fetchErr, weather.ErrRequestsPaused) {
+			recordRetryableFetchFailure(wctx, stationICAO, source, "the weather service asked to wait")
+			return true
+		}
 		if errors.Is(fetchErr, weather.ErrRequestWait) {
 			recordRetryableFetchFailure(wctx, stationICAO, source, "too many weather requests right now")
 			return true

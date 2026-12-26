@@ -92,7 +92,9 @@ Weather is fetched by briefing jobs, not inside HTTP requests. The budgets are:
 
 A job which is not released, for example after `SIGKILL`, is taken over by a sweeper once its lease expires.
 
-When the NOAA AWC request limit is reached, up to `AWC_MAX_CONCURRENCY` requests wait for it, measured by `weather_awc_rate_limit_wait_seconds`. All others wait for a slot, measured by `weather_awc_semaphore_wait_seconds`. A request which is refused because its turn would come too late counts as about 0 s in the first one.
+When the NOAA AWC request limit is reached, up to `AWC_MAX_CONCURRENCY` requests wait for it, measured by `weather_awc_rate_limit_wait_seconds`. All others wait for a slot, measured by `weather_awc_semaphore_wait_seconds`. For a request which is refused because its turn would come too late, `weather_awc_rate_limit_wait_seconds` has only the time it waited behind other requests.
+
+When NOAA AWC answers with status 429, the instance sends it no request for the `Retry-After` time (at most 60 s, 5 s without a usable header), and briefings which need an uncached report list it as `could not be checked: the weather service asked to wait, refresh in a minute`. The start of a pause logs `weather requests paused` and a later 429 logs `pause of weather requests extended` once the end is at least 1 s later than last logged, both at `warn` with the length from then on in `pause` (nanoseconds). `weather_awc_pauses_total` counts both. The pause ends by itself; a restart also ends it, but invites the next 429. If it recurs, lower `AWC_REQUESTS_PER_MINUTE` and `AWC_REQUEST_BURST` and check whether other instances or clients use the same outbound address, as the limit holds per process.
 
 ## Briefing Job Metrics and Alerts
 

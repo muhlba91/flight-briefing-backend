@@ -401,7 +401,7 @@ func TestAWCClient_BatchCooldownAndResilience(t *testing.T) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hits.Add(1)
 			w.Header().Set("Retry-After", "10")
-			w.WriteHeader(http.StatusTooManyRequests)
+			w.WriteHeader(http.StatusServiceUnavailable)
 		})
 		var clockMu sync.Mutex
 		now := time.Date(2026, 12, 19, 13, 0, 0, 0, time.UTC)
@@ -546,7 +546,7 @@ func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 			} else {
 				w.Header().Set("Retry-After", "120")
 			}
-			w.WriteHeader(http.StatusTooManyRequests)
+			w.WriteHeader(http.StatusServiceUnavailable)
 		})
 
 		var clockMu sync.Mutex

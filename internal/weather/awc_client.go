@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -49,6 +50,8 @@ type AWCConfig struct {
 	HTTPClient *http.Client
 	// Now optionally supplies an injected UTC clock; defaults to time.Now.
 	Now func() time.Time
+	// Logger receives the pauses after a status 429; without one they are discarded.
+	Logger *slog.Logger
 }
 
 // cacheEntry holds either the result of a fetch or its failure.
@@ -66,6 +69,10 @@ type AWCClient struct {
 	now     func() time.Time
 	sem     chan struct{}
 	limiter *rate.Limiter
+	// tokenTurn lets one request at a time wait for the rate limit
+	tokenTurn chan struct{}
+	pause     *pause
+	logger    *slog.Logger
 
 	mu    sync.RWMutex
 	cache map[string]cacheEntry
@@ -94,9 +101,12 @@ func NewAWCClient(cfg AWCConfig, metrics *Metrics) *AWCClient {
 		metrics: metrics,
 		now:     normalized.Now,
 		sem:     make(chan struct{}, normalized.MaxConcurrency),
+		logger:  normalized.Logger,
+		pause:   newPause(normalized.Now),
 		limiter: rate.NewLimiter(rate.Limit(float64(normalized.RequestsPerMinute)/time.Minute.Seconds()),
 			normalized.RequestBurst),
-		cache: make(map[string]cacheEntry),
+		tokenTurn: make(chan struct{}, 1),
+		cache:     make(map[string]cacheEntry),
 	}
 }
 
@@ -167,8 +177,8 @@ func (c *AWCClient) fetch(ctx context.Context, request FetchRequest) (FetchResul
 		// detached, so that the cancel of the first caller does not end the fetch which others share
 		res, retryAfter, fetchErr := c.doFetchWithRetry(context.WithoutCancel(ctx), kind, icao)
 		if fetchErr != nil {
-			// a fetch which got no turn says nothing about the station, so the next one asks again
-			if !errors.Is(fetchErr, ErrRequestWait) {
+			// a fetch which got no turn or met the pause says nothing about the station, so the next one asks again
+			if !errors.Is(fetchErr, ErrRequestWait) && !errors.Is(fetchErr, ErrRequestsPaused) {
 				c.storeFailureCooldown(key, c.now().UTC(), fetchErr, retryAfter)
 			}
 			return FetchResult{}, fetchErr
@@ -268,20 +278,52 @@ func (c *AWCClient) evictCacheLocked(now time.Time, incomingKey string) {
 	}
 }
 
-// awaitRequest waits for a concurrency slot, which the caller releases, and then for a request token of the rate
-// limit. The token comes last, so that it stands for a request which is sent now.
-func (c *AWCClient) awaitRequest(ctx context.Context) error {
-	if err := c.acquireSem(ctx); err != nil {
-		return err
+// awaitRequest waits for the backoff of a retry, then for a concurrency slot, which the caller releases, and then
+// for a request token of the rate limit. The token comes last, so that it stands for a request which is sent now.
+// A pause ends each of these waits.
+func (c *AWCClient) awaitRequest(ctx context.Context, backoff time.Duration) error {
+	ctx, release := c.pause.bind(ctx)
+	defer release()
+
+	// without a slot, so that other stations are fetched in the meantime
+	if backoff > 0 {
+		select {
+		case <-time.After(backoff):
+		case <-ctx.Done():
+		}
 	}
-	waitStart := time.Now()
-	// fails at once, without taking a token, when the token would come after the deadline
-	err := c.limiter.Wait(ctx)
-	c.metrics.recordRateLimitWait(time.Since(waitStart).Seconds())
-	if err != nil {
+	err := c.acquireSem(ctx)
+	acquired := err == nil
+	if acquired {
+		waitStart := time.Now()
+		err = c.takeToken(ctx)
+		c.metrics.recordRateLimitWait(time.Since(waitStart).Seconds())
+	}
+	// asked last, as a pause may have started during the waits
+	if c.pause.active() || errors.Is(context.Cause(ctx), ErrRequestsPaused) {
+		err = ErrRequestsPaused
+	}
+	if err != nil && acquired {
 		c.releaseSem()
 	}
 	return err
+}
+
+// takeToken waits for a request token. Only one request at a time holds a reservation, as the limiter gives the
+// token of a canceled one back only while no later reservation exists.
+func (c *AWCClient) takeToken(ctx context.Context) error {
+	select {
+	case c.tokenTurn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-c.tokenTurn }()
+	// the context of a pause which just started may not be canceled yet
+	if c.pause.active() {
+		return ErrRequestsPaused
+	}
+	// fails at once, without taking a token, when the token would come after the deadline
+	return c.limiter.Wait(ctx)
 }
 
 func (c *AWCClient) acquireSem(ctx context.Context) error {
@@ -316,17 +358,17 @@ func (c *AWCClient) doFetchWithRetry(ctx context.Context, kind, icao string) (Fe
 		lastRetryAfter time.Duration
 	)
 	for attempt := range DefaultMaxRetryAttempts {
+		var backoff time.Duration
 		if attempt > 0 {
-			// without a slot, so that other stations are fetched in the meantime
-			select {
-			case <-time.After(c.cfg.RetryBackoff):
-			case <-waitCtx.Done():
-			}
+			backoff = c.cfg.RetryBackoff
 		}
-		if err := c.awaitRequest(waitCtx); err != nil {
+		if err := c.awaitRequest(waitCtx, backoff); err != nil {
 			// the failure of a first request stands, so that it is remembered
 			if lastErr != nil {
 				break
+			}
+			if errors.Is(err, ErrRequestsPaused) {
+				return FetchResult{}, 0, fmt.Errorf("%w for %s %s", err, kind, icao)
 			}
 			return FetchResult{}, 0, fmt.Errorf("%w for %s %s: %w", ErrRequestWait, kind, icao, err)
 		}
@@ -403,6 +445,12 @@ func (c *AWCClient) doSingleRequest(
 	}
 
 	retryAfter := parseRetryAfter(resp, fetchedAt)
+	// before the slot is released, so that the next request sees the pause
+	if resp.StatusCode == http.StatusTooManyRequests {
+		c.pauseRequests(ctx, retryAfter)
+		return FetchResult{}, false, 0, fmt.Errorf("%w: %w: status %d for %s %s",
+			ErrRequestsPaused, ErrUpstreamStatus, resp.StatusCode, kind, icao)
+	}
 	if resp.StatusCode >= httpServerErrMin {
 		return FetchResult{}, retryAfter == 0, retryAfter, fmt.Errorf("%w: status %d for %s %s",
 			ErrUpstreamStatus, resp.StatusCode, kind, icao)
@@ -540,11 +588,13 @@ func parseRetryAfter(resp *http.Response, now time.Time) time.Duration {
 	if raw == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(raw); err == nil {
+	// a number out of range comes back as the nearest one in range
+	if secs, err := strconv.Atoi(raw); err == nil || errors.Is(err, strconv.ErrRange) {
 		if secs <= 0 {
 			return 0
 		}
-		return time.Duration(secs) * time.Second
+		// capped, as a huge number would overflow the duration
+		return time.Duration(min(secs, int(maxRetryAfter/time.Second))) * time.Second
 	}
 	if t, err := http.ParseTime(raw); err == nil {
 		if d := t.Sub(now); d > 0 {
@@ -603,6 +653,9 @@ func normalizeAWCConfig(cfg AWCConfig) AWCConfig {
 	}
 	if out.Now == nil {
 		out.Now = time.Now
+	}
+	if out.Logger == nil {
+		out.Logger = slog.New(slog.DiscardHandler)
 	}
 	return out
 }

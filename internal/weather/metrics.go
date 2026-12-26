@@ -9,6 +9,7 @@ type Metrics struct {
 	awcCacheEventsTotal      *prometheus.CounterVec
 	awcSemaphoreWaitDuration prometheus.Histogram
 	awcRateLimitWaitDuration prometheus.Histogram
+	awcPausesTotal           prometheus.Counter
 	parseUnknownTokensTotal  *prometheus.CounterVec
 }
 
@@ -30,13 +31,17 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}, []string{metricLabelKind, "event"}),
 		awcSemaphoreWaitDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "weather_awc_semaphore_wait_seconds",
-			Help:    "Time in seconds spent waiting for a NOAA AWC concurrency slot, also while the slots wait for the rate limit.",
+			Help:    "Time in seconds spent waiting for a NOAA AWC concurrency slot, also while the slots wait for the rate limit; a pause ends the wait.",
 			Buckets: waitBuckets(),
 		}),
 		awcRateLimitWaitDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "weather_awc_rate_limit_wait_seconds",
-			Help:    "Time in seconds a request with a concurrency slot spent waiting for the NOAA AWC rate limit; a refused one counts as about 0.",
+			Help:    "Time in seconds a request with a concurrency slot spent waiting for the NOAA AWC rate limit, also behind other requests; a pause ends the wait.",
 			Buckets: waitBuckets(),
+		}),
+		awcPausesTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "weather_awc_pauses_total",
+			Help: "Number of pauses of all NOAA AWC requests after a status 429; a running pause counts again each time its end has moved by at least 1 s.",
 		}),
 		parseUnknownTokensTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "weather_parse_unknown_tokens_total",
@@ -50,6 +55,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			m.awcCacheEventsTotal,
 			m.awcSemaphoreWaitDuration,
 			m.awcRateLimitWaitDuration,
+			m.awcPausesTotal,
 			m.parseUnknownTokensTotal,
 		)
 	}
@@ -86,6 +92,12 @@ func (m *Metrics) recordCacheEvent(kind, event string) {
 func (m *Metrics) recordSemaphoreWait(durationSeconds float64) {
 	if m != nil {
 		m.awcSemaphoreWaitDuration.Observe(max(durationSeconds, 0))
+	}
+}
+
+func (m *Metrics) recordPause() {
+	if m != nil {
+		m.awcPausesTotal.Inc()
 	}
 }
 

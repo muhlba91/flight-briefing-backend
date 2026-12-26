@@ -71,6 +71,7 @@ flowchart TD
     briefing --> daylight["internal/daylight"]
     briefing --> logging
     weather --> daylight
+    weather --> logging
     profiles --> rules
     auth --> db
     auth --> profiles
@@ -88,7 +89,7 @@ flowchart TD
 - `internal/daylight`: Meeus/NOAA solar ephemeris for BCMT, sunrise, sunset, ECET and daylight margin checks
 - `internal/crosswind`: runway filtering, analytical worst-case wind sweeps, conservative rounding and tie-breaking
 - `internal/skydemon`: strict readers of the SkyDemon `.flightplan` and `.gpx` route files
-- `internal/weather`: NOAA AWC single-station HTTP client with a request rate limit and a cache which follows the report schedule, strict METAR/TAF parsers, station selector with a station limit per briefing and TAF timeline evaluator
+- `internal/weather`: NOAA AWC single-station HTTP client with a request rate limit, a pause of all requests after a 429 and a cache which follows the report schedule, strict METAR/TAF parsers, station selector with a station limit per briefing and TAF timeline evaluator
 - `internal/briefing`: deterministic minima engine, quick-check and route flight orchestration, snapshot persistence, change-since-mark diffing, the route preview and the briefing job worker
 - `internal/auth`: generic OIDC PKCE login with lazy discovery, server-side sessions, CSRF protection, per-IP auth rate limiting and auth metrics
 - `internal/profiles`: YAML and JSON import parser, plausibility and raise-only validation, canonical hashing and revision diffing
@@ -213,9 +214,10 @@ stateDiagram-v2
   - `auth_rate_limit_rejections_total`: `/api/auth/*` requests rejected by the per-IP rate limiter
   - `weather_awc_requests_total`: outbound NOAA AWC requests by `kind` (`metar` or `taf`) and `outcome`: `ok`, `empty` or `error`
   - `weather_awc_request_duration_seconds`: outbound NOAA AWC request latency histogram by `kind` and `outcome`
-  - `weather_awc_cache_events_total`: weather cache lookups by `kind` and `event` (`hit`, `miss`, `cooldown`)
+  - `weather_awc_cache_events_total`: weather cache lookups by `kind` and `event` (`hit`, `miss`, `cooldown`); `cooldown` is a remembered failure of the station, not the pause after a 429
   - `weather_awc_rate_limit_wait_seconds`: time in seconds a request with a concurrency slot spent waiting for the NOAA AWC rate limit
   - `weather_awc_semaphore_wait_seconds`: time in seconds spent waiting for a NOAA AWC concurrency slot, also while the slots wait for the rate limit
+  - `weather_awc_pauses_total`: pauses of all NOAA AWC requests after a 429; a running pause counts again each time its end has moved by at least 1 s
   - `weather_parse_unknown_tokens_total`: unrecognized weather report tokens by `report_kind` (`METAR`, `SPECI`, `TAF`)
   - `briefing_job_*`: the job queue and its runs, listed in [`operations.md`](operations.md#briefing-job-metrics-and-alerts)
   - Standard Go runtime and process collectors
