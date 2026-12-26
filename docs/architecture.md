@@ -70,6 +70,7 @@ flowchart TD
     briefing --> crosswind["internal/crosswind"]
     briefing --> daylight["internal/daylight"]
     briefing --> logging
+    db --> profiles
     weather --> daylight
     weather --> logging
     profiles --> rules

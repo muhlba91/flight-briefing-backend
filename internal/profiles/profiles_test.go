@@ -147,6 +147,16 @@ func TestValidateAircraftType(t *testing.T) {
 		assert.Empty(t, msgs)
 	})
 
+	t.Run("invalid code names what is allowed", func(t *testing.T) {
+		t.Parallel()
+
+		msgs := profiles.ValidateAircraftType("_TST", "Test 180", validAircraftTypeData())
+		require.Len(t, msgs, 1)
+		assert.Equal(t, "invalid_aircraft_code", msgs[0].Code)
+		assert.Equal(t, "code must be 1 to 32 uppercase letters, digits, hyphens and underscores, "+
+			"starting with a letter or digit", msgs[0].Message)
+	})
+
 	t.Run("inconsistent fuel capacity rejected", func(t *testing.T) {
 		t.Parallel()
 

@@ -47,8 +47,6 @@ const (
 	TriggerRefresh = "refresh"
 	// TriggerEdit identifies a snapshot created after a change of the flight.
 	TriggerEdit = "edit"
-	// TriggerScheduled identifies a snapshot created by a scheduled refresh.
-	TriggerScheduled = "scheduled"
 
 	// JobStateQueued marks a briefing job waiting for a worker.
 	JobStateQueued = "queued"

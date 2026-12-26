@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
@@ -98,7 +99,7 @@ func loadRegistrationList(
 	// sort active preferred first, then active alphabetical, then inactive alphabetical
 	slices.SortStableFunc(items, compareRegistrationDetail)
 
-	resolvedID, source, prefInactive := resolvePreferredAircraft(
+	resolvedID, source, prefInactive := briefing.ResolvePreferredAircraft(
 		preferredID,
 		regRows,
 		lastUsed,
@@ -107,7 +108,7 @@ func loadRegistrationList(
 		Items:                   items,
 		PreferredRegistrationId: uuidPtrToOpenAPI(preferredID),
 		ResolvedRegistrationId:  uuidPtrToOpenAPI(resolvedID),
-		ResolutionSource:        source,
+		ResolutionSource:        AircraftResolutionSource(source),
 		PreferredInactive:       prefInactive,
 	}, nil
 }
@@ -614,31 +615,6 @@ func mapRegistrationRevision(r sqlc.AppRegistrationRevision) (RegistrationRevisi
 		ConfirmedAt:  r.ConfirmedAt,
 		CreatedAt:    r.CreatedAt,
 	}, nil
-}
-
-func resolvePreferredAircraft(
-	preferredID *uuid.UUID,
-	regs []sqlc.ListRegistrationsRow,
-	lastUsed *uuid.UUID,
-) (*uuid.UUID, AircraftResolutionSource, bool) {
-	if preferredID != nil {
-		for _, r := range regs {
-			if r.ID == *preferredID && r.Active {
-				id := r.ID
-				return &id, Preferred, false
-			}
-		}
-		if lastUsed != nil {
-			id := *lastUsed
-			return &id, LastUsed, true
-		}
-		return nil, None, true
-	}
-	if lastUsed != nil {
-		id := *lastUsed
-		return &id, LastUsed, false
-	}
-	return nil, None, false
 }
 
 func compareRegistrationDetail(a, b RegistrationDetail) int {

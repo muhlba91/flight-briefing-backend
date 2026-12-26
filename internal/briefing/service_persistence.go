@@ -239,8 +239,8 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		RouteID:                 r.RouteID,
 		TargetAerodrome:         r.TargetAerodrome,
 		ETDUTC:                  r.EtdUtc.UTC(),
-		ETDBeforeMin:            toIntPtr(r.EtdBeforeMin),
-		ETDAfterMin:             toIntPtr(r.EtdAfterMin),
+		ETDBeforeMin:            db.ToIntPtr(r.EtdBeforeMin),
+		ETDAfterMin:             db.ToIntPtr(r.EtdAfterMin),
 		AlternateICAO:           r.AlternateIcao,
 		RegistrationID:          r.RegistrationID,
 		Registration:            regLabel,
@@ -339,7 +339,7 @@ func (s *Service) loadTimeInputs(
 ) (loadedEvalInputs, error) {
 	nowUTC := s.nowUTC()
 
-	settingsRow, err := loadSettingsOrEnsure(ctx, q, userID)
+	settingsRow, err := db.LoadSettingsOrEnsure(ctx, q, userID)
 	if err != nil {
 		return loadedEvalInputs{}, err
 	}
@@ -982,8 +982,8 @@ func persistSnapshotInputsTx(
 			ExpectedAt:      inp.ExpectedAt,
 			Payload:         payloadBytes,
 			DistanceNm:      inp.DistanceNM,
-			BearingDeg:      toInt32Ptr(inp.BearingDeg),
-			ElevDiffFt:      toInt32Ptr(inp.ElevDiffFt),
+			BearingDeg:      db.ToInt32Ptr(inp.BearingDeg),
+			ElevDiffFt:      db.ToInt32Ptr(inp.ElevDiffFt),
 			StationCategory: inp.StationCategory,
 			SubjectRole:     inp.SubjectRole,
 		}); err != nil {
@@ -1495,17 +1495,6 @@ func loadSeedInfo(ctx context.Context, q *sqlc.Queries) (SeedInfo, SeedSourceSta
 	return info, state, nil
 }
 
-func loadSettingsOrEnsure(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) (sqlc.AppSetting, error) {
-	row, err := q.GetSettings(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		row, err = q.EnsureSettings(ctx, userID)
-	}
-	if err != nil {
-		return sqlc.AppSetting{}, fmt.Errorf("failed to load settings: %w", err)
-	}
-	return row, nil
-}
-
 func loadPilotHomeBase(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) (string, bool, error) {
 	row, err := q.GetLatestPilotProfileRevision(ctx, userID)
 	if err != nil {
@@ -1543,7 +1532,12 @@ func loadRegistrationLabel(
 	return row.Registration, nil
 }
 
-func resolvePreferredAircraft(
+// ResolvePreferredAircraft returns the registration to suggest, where it comes from and whether the preferred one is
+// inactive or deleted.
+// preferredID: Registration of the settings; may be nil.
+// regs: Registrations of the user.
+// lastUsed: Registration of the last flight; may be nil.
+func ResolvePreferredAircraft(
 	preferredID *uuid.UUID,
 	regs []sqlc.ListRegistrationsRow,
 	lastUsed *uuid.UUID,
@@ -1621,7 +1615,7 @@ func validateCreateQuickCheckParams(params CreateQuickCheckParams) (CreateQuickC
 	case params.TargetAerodrome == "":
 		msgs = append(msgs, invalidText(fieldTargetAerodrome, "required",
 			"give target_aerodrome or the route files")...)
-	case !strings.ContainsRune(params.TargetAerodrome, '\x00') && !isValidICAO(icao):
+	case !strings.ContainsRune(params.TargetAerodrome, '\x00') && !profiles.IsValidICAO(icao):
 		msgs = append(msgs, invalidText(fieldTargetAerodrome, "invalid_aerodrome_icao",
 			"target_aerodrome must be a 4-character alphanumeric ICAO code")...)
 	}
@@ -1815,7 +1809,7 @@ func mapSeedStations(rows []sqlc.ReferenceStation) []weather.Station {
 			ElevationFt:  int(r.ElevationFt),
 			Reports:      r.Reports,
 			Hours:        hours,
-			TafValidityH: toIntPtr(r.TafValidityH),
+			TafValidityH: db.ToIntPtr(r.TafValidityH),
 		})
 	}
 	return out
@@ -1871,8 +1865,8 @@ func mapFlightSummary(
 		RouteID:           row.RouteID,
 		TargetAerodrome:   row.TargetAerodrome,
 		ETDUTC:            row.EtdUtc.UTC(),
-		ETDBeforeMin:      toIntPtr(row.EtdBeforeMin),
-		ETDAfterMin:       toIntPtr(row.EtdAfterMin),
+		ETDBeforeMin:      db.ToIntPtr(row.EtdBeforeMin),
+		ETDAfterMin:       db.ToIntPtr(row.EtdAfterMin),
 		AlternateICAO:     row.AlternateIcao,
 		RegistrationID:    row.RegistrationID,
 		Registration:      regLabel,
@@ -1966,8 +1960,8 @@ func mapDBSnapshotInputs(rows []sqlc.AppSnapshotInput) []SnapshotInput {
 			FetchedAt:       r.FetchedAt.UTC(),
 			ExpectedAt:      r.ExpectedAt,
 			DistanceNM:      r.DistanceNm,
-			BearingDeg:      toIntPtr(r.BearingDeg),
-			ElevDiffFt:      toIntPtr(r.ElevDiffFt),
+			BearingDeg:      db.ToIntPtr(r.BearingDeg),
+			ElevDiffFt:      db.ToIntPtr(r.ElevDiffFt),
 			Payload:         rawPayload,
 			SubjectRole:     r.SubjectRole,
 		})
@@ -2060,37 +2054,4 @@ func mapDBNotCheckedItems(rows []sqlc.AppNotCheckedItem) []NotCheckedItem {
 		})
 	}
 	return out
-}
-
-func isValidICAO(icao string) bool {
-	const icaoLen = 4
-	if len(icao) != icaoLen {
-		return false
-	}
-	for i := range icaoLen {
-		ch := icao[i]
-		isUpper := ch >= 'A' && ch <= 'Z'
-		isDigit := ch >= '0' && ch <= '9'
-		if !isUpper && !isDigit {
-			return false
-		}
-	}
-	return true
-}
-
-func toIntPtr(v *int32) *int {
-	if v == nil {
-		return nil
-	}
-	n := int(*v)
-	return &n
-}
-
-func toInt32Ptr(v *int) *int32 {
-	if v == nil {
-		return nil
-	}
-	//nolint:gosec // values are validated within bounded minute/degree/elevation ranges
-	n := int32(*v)
-	return &n
 }

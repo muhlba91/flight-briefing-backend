@@ -110,7 +110,7 @@ func (s *Service) GetQuickCheckDefaults(ctx context.Context, userID uuid.UUID) (
 	}
 
 	q := sqlc.New(s.pool)
-	settingsRow, err := loadSettingsOrEnsure(ctx, q, userID)
+	settingsRow, err := db.LoadSettingsOrEnsure(ctx, q, userID)
 	if err != nil {
 		return QuickCheckDefaults{}, err
 	}
@@ -141,7 +141,7 @@ func (s *Service) GetQuickCheckDefaults(ctx context.Context, userID uuid.UUID) (
 		return QuickCheckDefaults{}, fmt.Errorf("failed to load last used registration: %w", err)
 	}
 
-	resolvedID, resSource, prefInactive := resolvePreferredAircraft(
+	resolvedID, resSource, prefInactive := ResolvePreferredAircraft(
 		settingsRow.PreferredRegistrationID,
 		regs,
 		lastUsed,

@@ -208,7 +208,7 @@ func trendIntervalOverlaps(tStart, tEnd, wStart, wEnd time.Time) bool {
 	if tStart.Equal(tEnd) {
 		return !tStart.Before(wStart) && !tStart.After(wEnd)
 	}
-	return overlaps(tStart, tEnd, wStart, wEnd)
+	return IntervalsOverlap(tStart, tEnd, wStart, wEnd)
 }
 
 func classifyTrendOverlap(

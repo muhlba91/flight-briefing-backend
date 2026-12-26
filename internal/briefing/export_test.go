@@ -25,15 +25,6 @@ func FetchAndParseStationsForTest(
 	return s.fetchAndParseStations(ctx, selected, nowUTC)
 }
 
-// IntervalsOverlapOutOfValidityForTest exposes intervalsOverlapOutOfValidity to external tests.
-// aStart: Start of the out-of-validity interval.
-// aEnd: End of the out-of-validity interval.
-// bStart: Start of the evaluation window.
-// bEnd: End of the evaluation window.
-func IntervalsOverlapOutOfValidityForTest(aStart, aEnd, bStart, bEnd time.Time) bool {
-	return intervalsOverlapOutOfValidity(aStart, aEnd, bStart, bEnd)
-}
-
 // SetJobTxLimitForTest shortens the limit of the worker's statements outside a transaction.
 // w: Job worker under test.
 // limit: New limit of the context.

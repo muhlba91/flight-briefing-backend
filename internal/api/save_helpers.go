@@ -1120,8 +1120,8 @@ func applyImportedDisplaySettings(
 		Theme:                   string(current.Theme),
 		EtdDefaultRule:          (*string)(current.EtdDefaultRule),
 		PreferredRegistrationID: current.PreferredRegistrationId,
-		EtdBeforeMinDefault:     toInt32Ptr(current.EtdBeforeMinDefault),
-		EtdAfterMinDefault:      toInt32Ptr(current.EtdAfterMinDefault),
+		EtdBeforeMinDefault:     db.ToInt32Ptr(current.EtdBeforeMinDefault),
+		EtdAfterMinDefault:      db.ToInt32Ptr(current.EtdAfterMinDefault),
 	}); err != nil {
 		return fmt.Errorf("failed to update display settings from import: %w", err)
 	}

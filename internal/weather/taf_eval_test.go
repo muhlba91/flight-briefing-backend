@@ -1597,7 +1597,7 @@ func TestEvaluateTafAt_BecmgEndingAtValidTo(t *testing.T) {
 	})
 }
 
-func TestOverlapsOutOfValidity_ZeroWidth(t *testing.T) {
+func TestIntervalsOverlapOutOfValidity_ZeroWidth(t *testing.T) {
 	t.Parallel()
 
 	winStart := time.Date(2026, time.December, 26, 18, 0, 0, 0, time.UTC)
@@ -1618,7 +1618,7 @@ func TestOverlapsOutOfValidity_ZeroWidth(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, weather.OverlapsOutOfValidityForTest(tc.point, tc.point, winStart, winEnd))
+			assert.Equal(t, tc.want, weather.IntervalsOverlapOutOfValidity(tc.point, tc.point, winStart, winEnd))
 		})
 	}
 

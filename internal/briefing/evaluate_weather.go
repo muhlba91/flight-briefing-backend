@@ -779,7 +779,7 @@ func rateStationTaf(
 	// recorded first, as a TAF with bad dates is listed as failed also when it is untrusted for another reason
 	untrusted = recordTafDateProblem(wctx, stICAO, taf, nowUTC) || untrusted
 	hasUnknown := recordUnknownTafTokens(wctx, stICAO, taf) || untrusted
-	inValidity := intervalsOverlap(validFrom, validTo, ad.WindowStart.UTC(), ad.WindowEnd.UTC())
+	inValidity := weather.IntervalsOverlap(validFrom, validTo, ad.WindowStart.UTC(), ad.WindowEnd.UTC())
 	switch {
 	case untrusted:
 		wctx.hasUncoveredTaf = wctx.hasUncoveredTaf || !inValidity
@@ -1157,7 +1157,7 @@ func evaluateCeilingCheck(
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
-		cand := rateTafCeiling(pt, wctx.aerodrome.Aerodrome, personalMin, wctx.hasCoveringTaf)
+		cand := rateTafCeiling(pt, wctx.hasCoveringTaf)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 
@@ -1274,7 +1274,7 @@ func describeMetarCeilingLabel(baseEl weather.Elements, eval weather.MetarEvalRe
 	return describeSkyLabel(baseEl)
 }
 
-func rateTafCeiling(pt preparedTaf, _ weather.AerodromeRef, _ int, hasCoveringTaf bool) mergedWeatherCheck {
+func rateTafCeiling(pt preparedTaf, hasCoveringTaf bool) mergedWeatherCheck {
 	cr := effectiveTafCheckRating(pt, pt.eval.Ceiling, hasCoveringTaf)
 	stale := pt.staleAt
 	cand := mergedWeatherCheck{
@@ -2150,20 +2150,6 @@ func recordMissingInput(
 		Reason:     reason,
 		ResolvesAt: expectedAt,
 	})
-}
-
-func intervalsOverlap(aStart, aEnd, bStart, bEnd time.Time) bool {
-	if bStart.Equal(bEnd) {
-		return !bStart.Before(aStart) && bStart.Before(aEnd)
-	}
-	return aStart.Before(bEnd) && aEnd.After(bStart)
-}
-
-func intervalsOverlapOutOfValidity(aStart, aEnd, bStart, bEnd time.Time) bool {
-	if aStart.Equal(aEnd) {
-		return !aStart.Before(bStart) && !aStart.After(bEnd)
-	}
-	return !aStart.After(bEnd) && aEnd.After(bStart)
 }
 
 func compassDirection(bearingDeg int) string {
