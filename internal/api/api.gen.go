@@ -622,7 +622,6 @@ func (e Rating) Valid() bool {
 const (
 	RatingSubTypeIncomplete RatingSubType = "incomplete"
 	RatingSubTypeJudgement  RatingSubType = "judgement"
-	RatingSubTypeStale      RatingSubType = "stale"
 )
 
 // Valid indicates whether the value is a known member of the RatingSubType enum.
@@ -631,8 +630,6 @@ func (e RatingSubType) Valid() bool {
 	case RatingSubTypeIncomplete:
 		return true
 	case RatingSubTypeJudgement:
-		return true
-	case RatingSubTypeStale:
 		return true
 	default:
 		return false
@@ -923,7 +920,6 @@ const (
 	StationCategoryDistantProxy StationCategory = "distant_proxy"
 	StationCategoryOwn          StationCategory = "own"
 	StationCategoryReference    StationCategory = "reference"
-	StationCategoryTaf          StationCategory = "taf"
 )
 
 // Valid indicates whether the value is a known member of the StationCategory enum.
@@ -934,8 +930,6 @@ func (e StationCategory) Valid() bool {
 	case StationCategoryOwn:
 		return true
 	case StationCategoryReference:
-		return true
-	case StationCategoryTaf:
 		return true
 	default:
 		return false
@@ -1175,7 +1169,7 @@ type AircraftTypeData struct {
 
 // AircraftTypeDeleteConflict defines model for AircraftTypeDeleteConflict.
 type AircraftTypeDeleteConflict struct {
-	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
+	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway and from the 503 of a transaction which ran into its limit. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 	Code          *ErrorCode `json:"code,omitempty"`
 	Message       string     `json:"message"`
 	Registrations []string   `json:"registrations"`
@@ -1441,7 +1435,7 @@ type CreateFlightRequest struct {
 	// TargetAerodrome 4-character ICAO code of the target aerodrome in the active reference seed, of a quick check; missing for a route flight
 	TargetAerodrome string `json:"target_aerodrome,omitempty"`
 
-	// Title one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in `LOAV → LOLW`, or `LOAV local` for a round trip. Control and text direction characters are refused, and a text without a visible character counts as empty
+	// Title one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in `LZZ1 → LZZ2`, or `LZZ1 local` for a round trip. Control and text direction characters are refused, and a text without a visible character counts as empty
 	Title *string `json:"title"`
 }
 
@@ -1474,14 +1468,14 @@ type DistanceUnit string
 
 // Error defines model for Error.
 type Error struct {
-	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
+	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway and from the 503 of a transaction which ran into its limit. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 	Code *ErrorCode `json:"code,omitempty"`
 
 	// Message the HTTP status text, without internal details
 	Message string `json:"message"`
 }
 
-// ErrorCode Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
+// ErrorCode Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway and from the 503 of a transaction which ran into its limit. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 type ErrorCode string
 
 // EtdDefaultRule default ETD of a new flight; a setting without a value means `next_hour`, the next full hour
@@ -1593,7 +1587,7 @@ type FlightPatch struct {
 	EtdUtc TimePatch `json:"etd_utc,omitempty"`
 
 	// RegistrationId the aircraft; `null` removes it from a quick check, a route flight needs one with a cruise speed
-	RegistrationId UUIDPatch `json:"registration_id,omitempty"`
+	RegistrationId Patch[openapi_types.UUID] `json:"registration_id,omitempty"`
 
 	// Title one line of at most 80 characters after trimming; `null` or an empty text brings back the automatic name. Control and text direction characters are refused, and a text without a visible character counts as empty
 	Title TextPatch `json:"title,omitempty"`
@@ -1620,7 +1614,7 @@ type FlightSummary struct {
 	// BriefingJob newest briefing run of the flight in any state, null when none exists or it was cleaned up
 	BriefingJob *BriefingJob `json:"briefing_job"`
 
-	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name does not raise it
+	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
 	BriefingSequence int64 `json:"briefing_sequence"`
 
 	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
@@ -1766,11 +1760,9 @@ type MessageSeverity string
 
 // NotCheckedItem defines model for NotCheckedItem.
 type NotCheckedItem struct {
-	Detail     *string          `json:"detail"`
 	Item       string           `json:"item"`
 	Reason     NotCheckedReason `json:"reason"`
 	ResolvesAt *time.Time       `json:"resolves_at"`
-	Scope      *string          `json:"scope"`
 
 	// Subject the aerodrome of the item, its coordinates without a code; null for the whole flight and in older briefings
 	Subject *string `json:"subject"`
@@ -2112,7 +2104,7 @@ type RoutePreviewRequest struct {
 	// GpxXml content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
 	GpxXml *string `json:"gpx_xml"`
 
-	// RegistrationId the aircraft of the times, instead of the one of the file; `null` keeps the one of the file
+	// RegistrationId the aircraft of the times, instead of the one of the file. `null` keeps the active aircraft of the file, else the preferred or the last used one is chosen
 	RegistrationId *openapi_types.UUID `json:"registration_id"`
 }
 
@@ -2188,21 +2180,23 @@ type Settings struct {
 
 // SettingsPatch defines model for SettingsPatch.
 type SettingsPatch struct {
-	ClearEtdAfterMinDefault    *bool `json:"clear_etd_after_min_default,omitempty"`
-	ClearEtdBeforeMinDefault   *bool `json:"clear_etd_before_min_default,omitempty"`
-	ClearPreferredRegistration *bool `json:"clear_preferred_registration,omitempty"`
-
 	// DisplayName `null` or an empty text removes it, a missing field stays as it is
-	DisplayName         TextPatch `json:"display_name,omitempty"`
-	EtdAfterMinDefault  *int      `json:"etd_after_min_default"`
-	EtdBeforeMinDefault *int      `json:"etd_before_min_default"`
+	DisplayName TextPatch `json:"display_name,omitempty"`
+
+	// EtdAfterMinDefault `null` removes it, a missing field stays as it is
+	EtdAfterMinDefault Patch[int] `json:"etd_after_min_default,omitempty"`
+
+	// EtdBeforeMinDefault `null` removes it, a missing field stays as it is
+	EtdBeforeMinDefault Patch[int] `json:"etd_before_min_default,omitempty"`
 
 	// EtdDefaultRule `null` removes it, a missing field stays as it is
-	EtdDefaultRule          TextPatch           `json:"etd_default_rule,omitempty"`
-	PreferredRegistrationId *openapi_types.UUID `json:"preferred_registration_id"`
-	Theme                   *Theme              `json:"theme,omitempty"`
-	TimeDisplay             *TimeDisplay        `json:"time_display,omitempty"`
-	Units                   *Units              `json:"units,omitempty"`
+	EtdDefaultRule TextPatch `json:"etd_default_rule,omitempty"`
+
+	// PreferredRegistrationId `null` removes it, a missing field stays as it is
+	PreferredRegistrationId Patch[openapi_types.UUID] `json:"preferred_registration_id,omitempty"`
+	Theme                   *Theme                    `json:"theme,omitempty"`
+	TimeDisplay             *TimeDisplay              `json:"time_display,omitempty"`
+	Units                   *Units                    `json:"units,omitempty"`
 }
 
 // SnapshotAerodrome an aerodrome of a route briefing with the times it used
@@ -3371,7 +3365,14 @@ type RefreshCooldownResponseJSONResponse struct {
 	Headers RefreshCooldownResponseResponseHeaders
 }
 
-type TooManyRequestsResponseJSONResponse Error
+type TooManyRequestsResponseResponseHeaders struct {
+	RetryAfter int
+}
+type TooManyRequestsResponseJSONResponse struct {
+	Body Error
+
+	Headers TooManyRequestsResponseResponseHeaders
+}
 
 type ValidationErrorResponseJSONResponse ValidationError
 
@@ -4708,6 +4709,20 @@ func (response AuthLogout204Response) VisitAuthLogoutResponse(w http.ResponseWri
 	return nil
 }
 
+type AuthLogout401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response AuthLogout401JSONResponse) VisitAuthLogoutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type AuthLogout422JSONResponse struct {
 	ValidationErrorResponseJSONResponse
 }
@@ -4731,10 +4746,17 @@ type AuthLogout429JSONResponse struct {
 func (response AuthLogout429JSONResponse) VisitAuthLogoutResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.TooManyRequestsResponseJSONResponse); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Retry-After: %w", err)
+		}
+		w.Header().Set("Retry-After", v)
+	}
 	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
@@ -5958,6 +5980,20 @@ func (response CreateImport409JSONResponse) VisitCreateImportResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateImport413JSONResponse Error
+
+func (response CreateImport413JSONResponse) VisitCreateImportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }

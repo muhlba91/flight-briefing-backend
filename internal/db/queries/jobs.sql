@@ -76,7 +76,7 @@ WHERE id = sqlc.arg('id')
   AND attempt = sqlc.arg('attempt')
   AND expires_at > statement_timestamp();
 
--- name: ExpireOverdueBriefingJob :execrows
+-- name: ExpireOverdueBriefingJob :one
 UPDATE app.briefing_job
 SET state = 'expired',
     claimed_by = NULL,
@@ -86,7 +86,11 @@ SET state = 'expired',
 WHERE flight_id = sqlc.arg('flight_id')
   AND user_id = sqlc.arg('user_id')
   AND state IN ('queued', 'running')
-  AND expires_at <= statement_timestamp();
+  AND expires_at <= statement_timestamp()
+RETURNING
+    id, flight_id, user_id, trigger, state, attempt, claimed_by, lease_until,
+    progress, error_code, cancel_reason, snapshot_id, enqueued_at, started_at,
+    finished_at, expires_at, retain_until;
 
 -- name: ClaimNextBriefingJob :one
 WITH next AS MATERIALIZED (

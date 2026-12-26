@@ -335,8 +335,8 @@ JOIN reference.source_manifest m ON m.current_version_id = a.version_id
 WHERE m.source = 'seed'
   AND (
       $1::text IS NULL
-      OR a.icao ILIKE '%' || $1 || '%'
-      OR a.name ILIKE '%' || $1 || '%'
+      OR strpos(lower(a.icao), lower($1)) > 0
+      OR strpos(lower(a.name), lower($1)) > 0
   )
 ORDER BY a.icao
 `

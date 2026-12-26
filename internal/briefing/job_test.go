@@ -569,11 +569,15 @@ func TestJobWorker_Enqueue(t *testing.T) {
 func TestJobWorker_TransactionLimit(t *testing.T) {
 	ctx := context.Background()
 	env := newJobEnv(t)
-	idle := env.worker(idleConfig())
-	briefing.SetJobTxLimitForTest(idle.JobWorker, 200*time.Millisecond)
 	flightID := env.flight(t, "LZZ1", nil)
 
-	err := briefing.JobTxForTest(ctx, idle.JobWorker, func(txCtx context.Context, tx pgx.Tx) error {
+	cfg := env.app.Config()
+	cfg.ConnConfig.RuntimeParams["transaction_timeout"] = "200"
+	short, shortErr := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, shortErr)
+	t.Cleanup(short.Close)
+
+	err := db.WithTx(ctx, short, func(txCtx context.Context, tx pgx.Tx) error {
 		var pid int32
 		require.NoError(t, tx.QueryRow(txCtx, `SELECT pg_backend_pid()`).Scan(&pid))
 		_, err := tx.Exec(txCtx, `INSERT INTO app.briefing_snapshot
@@ -587,7 +591,7 @@ func TestJobWorker_TransactionLimit(t *testing.T) {
 		return nil
 	})
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, db.ErrTxLimit)
 	assert.Zero(t, env.snapshots(t, flightID))
 }
 
@@ -786,6 +790,35 @@ func TestJobWorker_RunStopsWithItsLease(t *testing.T) {
 			await(t, held.stopped)
 			worker.awaitDiscarded(t)
 			assert.Zero(t, env.snapshots(t, flightID))
+		})
+	}
+}
+
+func TestJobWorker_SweepStopsTheSweptRun(t *testing.T) {
+	for name, tc := range map[string]struct{ column, state string }{
+		"lease ran out": {"lease_until", briefing.JobStateSucceeded},
+		"job expired":   {"expires_at", briefing.JobStateExpired},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newJobEnv(t)
+			held := env.fetcher.holdFirst()
+			cfg := idleConfig()
+			// a second runner can claim the next attempt while the swept one still runs
+			cfg.Workers = 2
+			cfg.SweepInterval = 20 * time.Millisecond
+			worker := env.start(t, cfg)
+			flightID := env.flight(t, "LZZ1", nil)
+			job := env.enqueue(t, worker, flightID)
+			await(t, held.entered)
+			env.exec(t, `UPDATE app.briefing_job SET `+tc.column+` = clock_timestamp() WHERE id = $1`, job.ID)
+
+			await(t, held.stopped)
+			env.awaitState(t, job.ID, tc.state)
+			worker.awaitDiscarded(t)
+			if tc.state == briefing.JobStateExpired {
+				assert.InDelta(t, 1, worker.metric(t, "briefing_job_outcomes_total",
+					map[string]string{"outcome": tc.state}), 0)
+			}
 		})
 	}
 }

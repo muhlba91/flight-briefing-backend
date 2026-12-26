@@ -11,6 +11,8 @@ var (
 	ErrUnsafeTestDatabase = errors.New("test database name must end with _test")
 	// ErrSchemaNotReady is returned when the database schema is older than the binary requires.
 	ErrSchemaNotReady = errors.New("database schema is older than required migrations")
+	// ErrTxLimit is returned when a transaction runs longer than its limit.
+	ErrTxLimit = errors.New("transaction limit exceeded")
 	// ErrEmptySeedFile is returned when no reference seed file path is provided.
 	ErrEmptySeedFile = errors.New("seed file path is empty")
 	// ErrSeedTooLarge is returned when a reference seed YAML exceeds the maximum allowed size.

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
 	"github.com/muhlba91/flight-briefing-backend/internal/skydemon"
@@ -101,7 +102,7 @@ func (w *JobWorker) CreateRouteFlight(
 
 	var detail FlightDetail
 	var sequence int64
-	err = w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	err = db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		if limitErr := w.checkQueueLimits(txCtx, q, userID); limitErr != nil {
 			return limitErr

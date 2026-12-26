@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -38,14 +37,26 @@ func (h Handler) ListAircraftTypes(
 		}, nil
 	}
 
-	q := sqlc.New(h.pool)
-	types, err := q.ListAircraftTypes(ctx, sess.UserID)
+	var items []AircraftTypeDetail
+	err := db.WithReadTx(ctx, h.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		var loadErr error
+		items, loadErr = loadAircraftTypeDetails(txCtx, sqlc.New(tx), sess.UserID)
+		return loadErr
+	})
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to list aircraft types", slog.Any(logging.KeyError, err))
 		return ListAircraftTypesdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
+	}
+	return ListAircraftTypes200JSONResponse{Items: items}, nil
+}
+
+func loadAircraftTypeDetails(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) ([]AircraftTypeDetail, error) {
+	types, err := q.ListAircraftTypes(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query aircraft types: %w", err)
 	}
 
 	// per-item revision queries are kept for simplicity given the small per-user aircraft type count
@@ -55,17 +66,13 @@ func (h Handler) ListAircraftTypes(
 			ID:   t.ID,
 			Code: t.Code,
 			Name: t.Name,
-		}, sess.UserID, nil)
+		}, userID, nil)
 		if loadErr != nil {
-			h.log().ErrorContext(ctx, "failed to load aircraft type revisions", slog.Any(logging.KeyError, loadErr))
-			return ListAircraftTypesdefaultJSONResponse{
-				Body:       statusError(http.StatusInternalServerError),
-				StatusCode: http.StatusInternalServerError,
-			}, nil
+			return nil, loadErr
 		}
 		items = append(items, detail)
 	}
-	return ListAircraftTypes200JSONResponse{Items: items}, nil
+	return items, nil
 }
 
 // CreateAircraftType creates an aircraft type with an initial unverified revision.
@@ -112,8 +119,8 @@ func (h Handler) CreateAircraftType(
 		}
 		h.log().ErrorContext(ctx, "failed to create aircraft type", slog.Any(logging.KeyError, err))
 		return CreateAircraftTypedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	if profiles.HasErrors(saved.messages) {
@@ -136,32 +143,35 @@ func (h Handler) GetAircraftType(
 		return GetAircraftType401JSONResponse{ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized)}, nil
 	}
 
-	q := sqlc.New(h.pool)
-	typeRow, err := q.GetAircraftTypeByID(ctx, sqlc.GetAircraftTypeByIDParams{
-		ID:     request.Id,
-		UserID: sess.UserID,
+	var detail AircraftTypeDetail
+	err := db.WithReadTx(ctx, h.pool, func(txCtx context.Context, tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		typeRow, rowErr := q.GetAircraftTypeByID(txCtx, sqlc.GetAircraftTypeByIDParams{
+			ID:     request.Id,
+			UserID: sess.UserID,
+		})
+		if errors.Is(rowErr, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if rowErr != nil {
+			return fmt.Errorf("failed to fetch aircraft type: %w", rowErr)
+		}
+		var loadErr error
+		detail, loadErr = loadAircraftTypeDetail(txCtx, q, aircraftTypeView{
+			ID:   typeRow.ID,
+			Code: typeRow.Code,
+			Name: typeRow.Name,
+		}, sess.UserID, nil)
+		return loadErr
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, errNotFound) {
 			return GetAircraftType404JSONResponse(statusError(http.StatusNotFound)), nil
 		}
-		h.log().ErrorContext(ctx, "failed to fetch aircraft type", slog.Any(logging.KeyError, err))
-		return GetAircraftTypedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	detail, err := loadAircraftTypeDetail(ctx, q, aircraftTypeView{
-		ID:   typeRow.ID,
-		Code: typeRow.Code,
-		Name: typeRow.Name,
-	}, sess.UserID, nil)
-	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load aircraft type detail", slog.Any(logging.KeyError, err))
 		return GetAircraftTypedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return GetAircraftType200JSONResponse(detail), nil
@@ -216,8 +226,8 @@ func (h Handler) UpdateAircraftType(
 		}
 		h.log().ErrorContext(ctx, "failed to update aircraft type", slog.Any(logging.KeyError, err))
 		return UpdateAircraftTypedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	if profiles.HasErrors(saved.messages) {
@@ -261,8 +271,8 @@ func (h Handler) DeleteAircraftType(
 		}
 		h.log().ErrorContext(ctx, "failed to delete aircraft type", slog.Any(logging.KeyError, err))
 		return DeleteAircraftTypedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return DeleteAircraftType204Response{}, nil
@@ -328,6 +338,8 @@ func deleteAircraftTypeTx(ctx context.Context, q *sqlc.Queries, typeID uuid.UUID
 // ConfirmAircraftTypeRevision confirms the named revision of an aircraft type if it is the latest unverified revision.
 // ctx: The request context.
 // request: The aircraft type identifier and revision number.
+//
+//nolint:dupl // each confirm answers with its own generated response types
 func (h Handler) ConfirmAircraftTypeRevision(
 	ctx context.Context,
 	request ConfirmAircraftTypeRevisionRequestObject,
@@ -338,59 +350,61 @@ func (h Handler) ConfirmAircraftTypeRevision(
 			ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized),
 		}, nil
 	}
-	if request.Rev < 1 || request.Rev > math.MaxInt32 {
+	detail, err := confirmRevision(ctx, h.pool, request.Rev,
+		func(txCtx context.Context, q *sqlc.Queries, revNo int32) (AircraftTypeDetail, error) {
+			return confirmAircraftTypeRevisionTx(txCtx, q, request.Id, sess.UserID, revNo)
+		})
+	switch {
+	case errors.Is(err, errNotFound):
+		return ConfirmAircraftTypeRevision404JSONResponse(statusError(http.StatusNotFound)), nil
+	case errors.Is(err, errRevisionNotConfirmable):
 		return ConfirmAircraftTypeRevision409JSONResponse(
 			codedError(http.StatusConflict, ErrorCodeRevisionNotConfirmable),
 		), nil
-	}
-
-	q := sqlc.New(h.pool)
-	typeRow, err := q.GetAircraftTypeByID(ctx, sqlc.GetAircraftTypeByIDParams{
-		ID:     request.Id,
-		UserID: sess.UserID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ConfirmAircraftTypeRevision404JSONResponse(statusError(http.StatusNotFound)), nil
-		}
-		h.log().ErrorContext(ctx, "failed to fetch aircraft type for confirm", slog.Any(logging.KeyError, err))
-		return ConfirmAircraftTypeRevisiondefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	revNo := int32(request.Rev)
-	if _, err = q.ConfirmAircraftTypeRevisionByRev(ctx, sqlc.ConfirmAircraftTypeRevisionByRevParams{
-		ID:     request.Id,
-		UserID: sess.UserID,
-		RevNo:  revNo,
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ConfirmAircraftTypeRevision409JSONResponse(
-				codedError(http.StatusConflict, ErrorCodeRevisionNotConfirmable),
-			), nil
-		}
+	case err != nil:
 		h.log().ErrorContext(ctx, "failed to confirm aircraft type revision", slog.Any(logging.KeyError, err))
 		return ConfirmAircraftTypeRevisiondefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
-	}
-
-	detail, err := loadAircraftTypeDetail(ctx, q, aircraftTypeView{
-		ID:   typeRow.ID,
-		Code: typeRow.Code,
-		Name: typeRow.Name,
-	}, sess.UserID, nil)
-	if err != nil {
-		h.log().ErrorContext(ctx, "failed to load confirmed aircraft type", slog.Any(logging.KeyError, err))
-		return ConfirmAircraftTypeRevisiondefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return ConfirmAircraftTypeRevision200JSONResponse(detail), nil
+}
+
+// confirmAircraftTypeRevisionTx locks the type as an update does, so that no update can compute its raise-only
+// fuel values while the confirmation which raises them is open.
+func confirmAircraftTypeRevisionTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	typeID, userID uuid.UUID,
+	revNo int32,
+) (AircraftTypeDetail, error) {
+	typeRow, err := q.GetAircraftTypeByIDForNoKeyUpdate(ctx, sqlc.GetAircraftTypeByIDForNoKeyUpdateParams{
+		ID:     typeID,
+		UserID: userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AircraftTypeDetail{}, errNotFound
+	}
+	if err != nil {
+		return AircraftTypeDetail{}, fmt.Errorf("failed to lock aircraft type for confirm: %w", err)
+	}
+	_, err = q.ConfirmAircraftTypeRevisionByRev(ctx, sqlc.ConfirmAircraftTypeRevisionByRevParams{
+		ID:     typeID,
+		UserID: userID,
+		RevNo:  revNo,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AircraftTypeDetail{}, errRevisionNotConfirmable
+	}
+	if err != nil {
+		return AircraftTypeDetail{}, fmt.Errorf("failed to confirm the revision: %w", err)
+	}
+	return loadAircraftTypeDetail(ctx, q, aircraftTypeView{
+		ID:   typeRow.ID,
+		Code: typeRow.Code,
+		Name: typeRow.Name,
+	}, userID, nil)
 }
 
 func loadParentTypeAndMTOW(
@@ -409,8 +423,8 @@ func loadParentTypeAndMTOW(
 		}
 		return aircraftTypeView{}, 0, false, fmt.Errorf("failed to load parent aircraft type: %w", err)
 	}
-	mtow, err := loadParentTypeMTOW(ctx, q, typeRow.ID, userID)
-	if err != nil {
+	mtow, found, err := loadParentTypeMTOW(ctx, q, typeRow.ID, userID)
+	if err != nil || !found {
 		return aircraftTypeView{}, 0, false, err
 	}
 	return aircraftTypeView{ID: typeRow.ID, Code: typeRow.Code, Name: typeRow.Name}, mtow, true, nil
@@ -432,8 +446,8 @@ func loadParentTypeAndMTOWByCode(
 		}
 		return aircraftTypeView{}, 0, false, fmt.Errorf("failed to load parent aircraft type by code: %w", err)
 	}
-	mtow, err := loadParentTypeMTOW(ctx, q, typeRow.ID, userID)
-	if err != nil {
+	mtow, found, err := loadParentTypeMTOW(ctx, q, typeRow.ID, userID)
+	if err != nil || !found {
 		return aircraftTypeView{}, 0, false, err
 	}
 	return aircraftTypeView{ID: typeRow.ID, Code: typeRow.Code, Name: typeRow.Name}, mtow, true, nil
@@ -444,21 +458,20 @@ func loadParentTypeMTOW(
 	q *sqlc.Queries,
 	typeID uuid.UUID,
 	userID uuid.UUID,
-) (float64, error) {
+) (float64, bool, error) {
 	revs, err := q.GetLatestAircraftTypeRevisions(ctx, sqlc.GetLatestAircraftTypeRevisionsParams{
 		TypeID: typeID,
 		UserID: userID,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("failed to load parent aircraft type revisions: %w", err)
+		return 0, false, fmt.Errorf("failed to load parent aircraft type revisions: %w", err)
 	}
-	var mtow float64
-	if len(revs) > 0 {
-		if m, ok := profiles.ExtractMTOWFromJSON(revs[0].Data); ok {
-			mtow = m
-		}
+	if len(revs) == 0 {
+		// answered like a missing type, as GetAircraftType does
+		return 0, false, nil
 	}
-	return mtow, nil
+	mtow, _ := profiles.ExtractMTOWFromJSON(revs[0].Data)
+	return mtow, true, nil
 }
 
 func loadAircraftTypeDetail(
@@ -503,7 +516,7 @@ func buildAircraftTypeDetail(
 		Messages:              toPlausibilityMessages(msgs),
 	}
 	if len(revs) == 0 {
-		return detail, nil
+		return AircraftTypeDetail{}, fmt.Errorf("aircraft type has no revision: %w", errNotFound)
 	}
 	cur, err := mapAircraftTypeRevision(revs[0])
 	if err != nil {

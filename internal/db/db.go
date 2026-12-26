@@ -2,15 +2,14 @@ package db
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -24,10 +23,21 @@ const (
 	testDatabaseSuffix = "_test"
 )
 
-// OpenPool parses databaseURL and creates a pgx connection pool.
+// OpenPool parses databaseURL and creates a pgx connection pool whose transactions PostgreSQL ends after
+// TxLimit, also the implicit one of a single statement.
 // ctx: The context for pool initialization.
 // databaseURL: The PostgreSQL connection URL.
 func OpenPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	return openPool(ctx, databaseURL, TxLimit)
+}
+
+// openMigrationPool creates a pool without a limit, as a migration can rightly take longer than a request.
+func openMigrationPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	return openPool(ctx, databaseURL, 0)
+}
+
+// openPool creates a pool with transaction_timeout set to limit, where 0 is no limit.
+func openPool(ctx context.Context, databaseURL string, limit time.Duration) (*pgxpool.Pool, error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, ErrEmptyDatabaseURL
 	}
@@ -35,6 +45,7 @@ func OpenPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse database url: %w", err)
 	}
+	cfg.ConnConfig.RuntimeParams["transaction_timeout"] = strconv.FormatInt(limit.Milliseconds(), 10)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create database pool: %w", err)
@@ -50,31 +61,6 @@ func Ping(ctx context.Context, pool *pgxpool.Pool) error {
 	defer cancel()
 	if err := pool.Ping(pingCtx); err != nil {
 		return fmt.Errorf("failed to ping database: %w", err)
-	}
-	return nil
-}
-
-// WithTx executes fn inside a single PostgreSQL transaction, rolling back on error or panic.
-// ctx: The context for the transaction.
-// pool: The PostgreSQL connection pool.
-// fn: The callback that runs within the transaction.
-func WithTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
-
-	if err = fn(ctx, tx); err != nil {
-		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
-			return errors.Join(err, fmt.Errorf("failed to roll back transaction: %w", rbErr))
-		}
-		return err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 	return nil
 }
@@ -134,7 +120,7 @@ func CheckSchemaReady(ctx context.Context, pool *pgxpool.Pool) error {
 // databaseURL: The PostgreSQL owner connection URL.
 // logger: The structured logger passed to goose.
 func Migrate(ctx context.Context, databaseURL string, logger *slog.Logger) error {
-	pool, err := OpenPool(ctx, databaseURL)
+	pool, err := openMigrationPool(ctx, databaseURL)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
@@ -41,7 +42,7 @@ func (w *JobWorker) UpdateFlight(
 	}
 
 	var edit flightEdit
-	err = w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
+	err = db.WithTx(ctx, w.service.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		var txErr error
 		edit, txErr = w.updateFlightTx(txCtx, sqlc.New(tx), userID, flightID, params)
 		return txErr

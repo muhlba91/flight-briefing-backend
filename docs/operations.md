@@ -48,14 +48,14 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `AWC_METAR_CACHE_MAX` | `serve` | no | `20m` | Longest time a METAR is cached; at least `AWC_CACHE_RECHECK` |
 | `AWC_METAR_DEFAULT_INTERVAL` | `serve` | no | `30m` | METAR interval of a station without a known one |
 | `AWC_TAF_CACHE_TTL` | `serve` | no | `40m` | Longest time a TAF is cached; at least `AWC_CACHE_RECHECK` |
-| `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached, and the whole time for a `SPECI`, an answer without a usable current report or one with an unreadable or future line |
+| `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached, and the whole time for a `SPECI`, an answer without a usable current report, a TAF whose dates cannot be confirmed, or an answer with a skipped report (unreadable, from the future, a TAF without an issue time, or a further one with the same time) |
 | `AWC_MAX_CONCURRENCY` | `serve` | no | `8` | Global outbound NOAA AWC concurrency cap |
 | `AWC_REQUESTS_PER_MINUTE` | `serve` | no | `60` | NOAA AWC requests per minute and process, retries included; positive, and together with `AWC_REQUEST_BURST` at most 100 |
 | `AWC_REQUEST_BURST` | `serve` | no | `40` | Requests which may be sent at once; positive, and together with `AWC_REQUESTS_PER_MINUTE` at most 100 |
 | `BRIEFING_MAX_STATIONS` | `serve` | no | `20` | Weather stations a briefing uses at most, each counted once; at least 3. With a low value, a station added for a missing METAR or TAF is the first one left out |
-| `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime |
-| `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime |
-| `AUTH_RATE_LIMIT` | `serve` | no | `20` | Requests per minute per client IP on `/api/auth/*` |
+| `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime; positive and at most `SESSION_MAX_TTL` |
+| `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime; positive |
+| `AUTH_RATE_LIMIT` | `serve` | no | `20` | Requests per minute per client IP on `/api/auth/*`; positive |
 | `JOB_WORKERS` | `serve` | no | `2` | Briefing jobs run at the same time per instance |
 | `JOB_POLL_INTERVAL` | `serve` | no | `1s` | Wait before an idle worker looks for a queued job again |
 | `JOB_LEASE_TTL` | `serve` | no | `90s` | Lease of a claimed job; must exceed `JOB_RENEW_INTERVAL` + `10s` (final transaction timeout) |
@@ -84,6 +84,7 @@ Weather is fetched by briefing jobs, not inside HTTP requests. The budgets are:
 | --- | --- | --- |
 | Outbound weather fetch deadline | 40 s | Caps the METAR/TAF wait per station and job attempt, including the waits for a concurrency slot and the request limit, which end after 39 s; stations are fetched at the same time |
 | HTTP server write timeout | 60 s | Limits writing a response; requests do not wait for weather |
+| Database transaction | 10 s | `transaction_timeout` in PostgreSQL for every transaction and single statement of `serve` and `seed`, none for migrations. The process has the same limit for transactions of several statements and for the single statements of the worker. A request which runs into it answers 503, the login callback redirects with `login_unavailable`, and a session whose expiry cannot be extended stays valid until it; the log has `transaction limit exceeded`, or for a single statement the PostgreSQL error `25P04` |
 | Lease renewal and loading of the inputs of a briefing job | 10 s | A renewal which gets no answer is tried again at the next `JOB_RENEW_INTERVAL` |
 | Briefing job release | 10 s | On `SIGINT` or `SIGTERM` the worker stops claiming and releases its jobs before HTTP drains |
 | Graceful shutdown timeout | 65 s | Exceeds the 60 s write timeout so in-flight requests drain cleanly after the release |

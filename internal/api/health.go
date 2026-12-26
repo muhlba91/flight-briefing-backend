@@ -17,6 +17,7 @@ import (
 
 	"github.com/muhlba91/flight-briefing-backend/internal/auth"
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
@@ -34,9 +35,10 @@ const (
 )
 
 var (
-	errStaleRevision = errors.New("stale base revision number")
-	errNotFound      = errors.New("resource not found")
-	errTypeNotFound  = errors.New("aircraft type of the request not found")
+	errStaleRevision          = errors.New("stale base revision number")
+	errRevisionNotConfirmable = errors.New("revision is not confirmable")
+	errNotFound               = errors.New("resource not found")
+	errTypeNotFound           = errors.New("aircraft type of the request not found")
 )
 
 type aircraftTypeDeleteConflictError struct {
@@ -274,6 +276,15 @@ func toInt32Ptr(v *int) *int32 {
 	//nolint:gosec // minute offsets are validated within 0 to 1440
 	n := int32(*v)
 	return &n
+}
+
+// failureStatus is the status of a request whose database call failed without an answer of its own. A transaction
+// which ran into its limit is 503 without a code, as the result of its commit can be unknown.
+func failureStatus(err error) int {
+	if db.IsTxLimit(err) {
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusInternalServerError
 }
 
 // conflictError returns the 409 body of a save which another save or another entry of the user prevented.

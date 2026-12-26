@@ -35,8 +35,8 @@ func (h Handler) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load user settings", slog.Any(logging.KeyError, err))
 		return GetMedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	settings, err := mapSettings(settingsRow)
@@ -52,8 +52,8 @@ func (h Handler) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to check unverified aircraft", slog.Any(logging.KeyError, err))
 		return GetMedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -76,8 +76,8 @@ func (h Handler) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		h.log().ErrorContext(ctx, "failed to load seed manifest", slog.Any(logging.KeyError, err))
 		return GetMedefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -97,8 +97,8 @@ func (h Handler) GetSettings(ctx context.Context, _ GetSettingsRequestObject) (G
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load settings", slog.Any(logging.KeyError, err))
 		return GetSettingsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	settings, err := mapSettings(row)
@@ -145,8 +145,8 @@ func (h Handler) PatchSettings(
 		}
 		h.log().ErrorContext(ctx, "failed to update settings", slog.Any(logging.KeyError, err))
 		return PatchSettingsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return PatchSettings200JSONResponse(out), nil
@@ -159,7 +159,12 @@ func (h Handler) patchSettingsTx(
 	patch SettingsPatch,
 ) (Settings, PatchSettingsResponseObject, error) {
 	// lock preferred registration before settings to match DeleteRegistration lock order and avoid AB-BA deadlocks
-	prefID, clearPref, prefResp, prefErr := h.lockPreferredRegistrationForPatch(ctx, q, userID, patch)
+	prefID, prefResp, prefErr := h.lockPreferredRegistrationForPatch(
+		ctx,
+		q,
+		userID,
+		patch.PreferredRegistrationId.Value,
+	)
 	if prefErr != nil {
 		return Settings{}, nil, prefErr
 	}
@@ -180,9 +185,7 @@ func (h Handler) patchSettingsTx(
 	}
 
 	merged := applyScalarSettingsPatch(current, patch)
-	if clearPref {
-		merged.PreferredRegistrationId = nil
-	} else if prefID != nil {
+	if patch.PreferredRegistrationId.Set {
 		merged.PreferredRegistrationId = prefID
 	}
 
@@ -215,30 +218,27 @@ func (h Handler) lockPreferredRegistrationForPatch(
 	ctx context.Context,
 	q *sqlc.Queries,
 	userID uuid.UUID,
-	patch SettingsPatch,
-) (*uuid.UUID, bool, PatchSettingsResponseObject, error) {
-	if patch.ClearPreferredRegistration != nil && *patch.ClearPreferredRegistration {
-		return nil, true, nil, nil
-	}
-	if patch.PreferredRegistrationId == nil {
-		return nil, false, nil, nil
+	requested *uuid.UUID,
+) (*uuid.UUID, PatchSettingsResponseObject, error) {
+	if requested == nil {
+		return nil, nil, nil
 	}
 
 	reg, err := q.GetRegistrationByIDForKeyShare(ctx, sqlc.GetRegistrationByIDForKeyShareParams{
-		ID:     *patch.PreferredRegistrationId,
+		ID:     *requested,
 		UserID: userID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, false, PatchSettings404JSONResponse(
+			return nil, PatchSettings404JSONResponse(
 				codedError(http.StatusNotFound, ErrorCodeRegistrationNotFound),
 			), nil
 		}
-		return nil, false, nil, fmt.Errorf("failed to lock preferred registration: %w", err)
+		return nil, nil, fmt.Errorf("failed to lock preferred registration: %w", err)
 	}
 	if !reg.Active {
 		field := "preferred_registration_id"
-		return nil, false, PatchSettings422JSONResponse{
+		return nil, PatchSettings422JSONResponse{
 			ValidationErrorResponseJSONResponse: validationError([]profiles.Message{{
 				Severity: profiles.SeverityError,
 				Code:     "cannot_prefer_inactive_registration",
@@ -248,7 +248,7 @@ func (h Handler) lockPreferredRegistrationForPatch(
 		}, nil
 	}
 	regID := reg.ID
-	return &regID, false, nil, nil
+	return &regID, nil, nil
 }
 
 func applyScalarSettingsPatch(current Settings, patch SettingsPatch) Settings {
@@ -270,16 +270,12 @@ func applyScalarSettingsPatch(current Settings, patch SettingsPatch) Settings {
 	case patch.EtdDefaultRule.Value != nil:
 		current.EtdDefaultRule = new(EtdDefaultRule(*patch.EtdDefaultRule.Value))
 	}
-	current.EtdBeforeMinDefault = patchOptionalInt(
-		current.EtdBeforeMinDefault,
-		patch.EtdBeforeMinDefault,
-		patch.ClearEtdBeforeMinDefault,
-	)
-	current.EtdAfterMinDefault = patchOptionalInt(
-		current.EtdAfterMinDefault,
-		patch.EtdAfterMinDefault,
-		patch.ClearEtdAfterMinDefault,
-	)
+	if patch.EtdBeforeMinDefault.Set {
+		current.EtdBeforeMinDefault = patch.EtdBeforeMinDefault.Value
+	}
+	if patch.EtdAfterMinDefault.Set {
+		current.EtdAfterMinDefault = patch.EtdAfterMinDefault.Value
+	}
 	return current
 }
 
@@ -289,16 +285,6 @@ func trimOptionalString(v string) *string {
 		return nil
 	}
 	return &trimmed
-}
-
-func patchOptionalInt(current *int, value *int, clearFlag *bool) *int {
-	if clearFlag != nil && *clearFlag {
-		return nil
-	}
-	if value != nil {
-		return value
-	}
-	return current
 }
 
 func validateSettingsPatchFields(patch SettingsPatch) []profiles.Message {
@@ -349,8 +335,7 @@ func validateSettingsPatchFields(patch SettingsPatch) []profiles.Message {
 			Message:  "units contain an unsupported unit value",
 		})
 	}
-	if patch.EtdBeforeMinDefault != nil &&
-		(*patch.EtdBeforeMinDefault < 0 || *patch.EtdBeforeMinDefault > maxETDWindowMinutes) {
+	if minutes := patch.EtdBeforeMinDefault.Value; minutes != nil && (*minutes < 0 || *minutes > maxETDWindowMinutes) {
 		f := "etd_before_min_default"
 		msgs = append(msgs, profiles.Message{
 			Severity: profiles.SeverityError,
@@ -359,8 +344,7 @@ func validateSettingsPatchFields(patch SettingsPatch) []profiles.Message {
 			Message:  fmt.Sprintf("etd_before_min_default must be between 0 and %d", maxETDWindowMinutes),
 		})
 	}
-	if patch.EtdAfterMinDefault != nil &&
-		(*patch.EtdAfterMinDefault < 0 || *patch.EtdAfterMinDefault > maxETDWindowMinutes) {
+	if minutes := patch.EtdAfterMinDefault.Value; minutes != nil && (*minutes < 0 || *minutes > maxETDWindowMinutes) {
 		f := "etd_after_min_default"
 		msgs = append(msgs, profiles.Message{
 			Severity: profiles.SeverityError,
@@ -408,8 +392,8 @@ func (h Handler) ListStationPins(
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to list station pins", slog.Any(logging.KeyError, err))
 		return ListStationPinsdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 
@@ -441,8 +425,8 @@ func (h Handler) GetSystemStatus(
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load seed status", slog.Any(logging.KeyError, err))
 		return GetSystemStatusdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
 		}, nil
 	}
 	return GetSystemStatus200JSONResponse(status), nil

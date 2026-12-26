@@ -837,3 +837,45 @@ func TestParse_CacheTimesEqualToRecheck(t *testing.T) {
 	assert.Equal(t, time.Minute, got.Serve.AWCMetarCacheMax)
 	assert.Equal(t, time.Minute, got.Serve.AWCTafCacheTTL)
 }
+
+func TestParse_SessionAndRateLimits(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{name: "sliding 0", env: map[string]string{"SESSION_SLIDING_TTL": "0s"}, want: "session_sliding_ttl"},
+		{name: "sliding negative", env: map[string]string{"SESSION_SLIDING_TTL": "-1h"}, want: "session_sliding_ttl"},
+		{name: "maximum 0", env: map[string]string{"SESSION_MAX_TTL": "0s"}, want: "session_max_ttl"},
+		{name: "maximum negative", env: map[string]string{"SESSION_MAX_TTL": "-1h"}, want: "session_max_ttl"},
+		{name: "rate 0", env: map[string]string{"AUTH_RATE_LIMIT": "0"}, want: "auth_rate_limit"},
+		{name: "rate negative", env: map[string]string{"AUTH_RATE_LIMIT": "-1"}, want: "auth_rate_limit"},
+		{
+			name: "sliding above the maximum",
+			env:  map[string]string{"SESSION_SLIDING_TTL": "2h", "SESSION_MAX_TTL": "1h"},
+			want: "session_sliding_ttl",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+
+			_, err := configuration.Parse([]string{"serve"})
+
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	t.Run("sliding equal to the maximum", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("SESSION_SLIDING_TTL", "1h")
+		t.Setenv("SESSION_MAX_TTL", "1h")
+
+		_, err := configuration.Parse([]string{"serve"})
+
+		require.NoError(t, err)
+	})
+}

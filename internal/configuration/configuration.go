@@ -238,9 +238,6 @@ func Parse(args []string) (*CLI, error) {
 	serve := line.Serve
 	serve.APIAddress = cmp.Or(strings.TrimSpace(serve.APIAddress), defaultAPIAddress)
 	serve.InternalAddress = cmp.Or(strings.TrimSpace(serve.InternalAddress), defaultInternalAddress)
-	serve.SessionSlidingTTL = cmp.Or(serve.SessionSlidingTTL, defaultSessionSlidingTTL)
-	serve.SessionMaxTTL = cmp.Or(serve.SessionMaxTTL, defaultSessionMaxTTL)
-	serve.AuthRateLimit = cmp.Or(serve.AuthRateLimit, defaultAuthRateLimit)
 	serve.AWCBaseURL = cmp.Or(strings.TrimSpace(serve.AWCBaseURL), defaultAWCBaseURL)
 	serve.OIDCAllowedSubs = cleanStrings(serve.OIDCAllowedSubs)
 
@@ -260,6 +257,9 @@ func Parse(args []string) (*CLI, error) {
 }
 
 func validateServeConfig(cfg Config) error {
+	if err := validateAuthConfig(cfg); err != nil {
+		return err
+	}
 	parsed, err := url.Parse(cfg.AWCBaseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return fmt.Errorf("%w: awc_base_url must be an http or https URL with a host", errInvalidConfig)
@@ -296,6 +296,23 @@ func validateServeConfig(cfg Config) error {
 		return fmt.Errorf("%w: briefing_max_stations must be at least %d", errInvalidConfig, minBriefingStations)
 	}
 	return validateJobConfig(cfg)
+}
+
+func validateAuthConfig(cfg Config) error {
+	if cfg.SessionSlidingTTL <= 0 {
+		return fmt.Errorf("%w: session_sliding_ttl must be positive", errInvalidConfig)
+	}
+	if cfg.SessionMaxTTL <= 0 {
+		return fmt.Errorf("%w: session_max_ttl must be positive", errInvalidConfig)
+	}
+	if cfg.SessionSlidingTTL > cfg.SessionMaxTTL {
+		return fmt.Errorf("%w: session_sliding_ttl (%s) must be at most session_max_ttl (%s)",
+			errInvalidConfig, cfg.SessionSlidingTTL, cfg.SessionMaxTTL)
+	}
+	if cfg.AuthRateLimit <= 0 {
+		return fmt.Errorf("%w: auth_rate_limit must be positive", errInvalidConfig)
+	}
+	return nil
 }
 
 func validateCacheConfig(cfg Config) error {

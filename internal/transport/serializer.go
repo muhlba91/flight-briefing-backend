@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"reflect"
@@ -17,16 +18,41 @@ import (
 
 const unknownFieldPrefix = "json: unknown field "
 
+// jsonBinder binds JSON bodies through the serializer, however their length is sent. The binder of Echo skips
+// a body of length 0, so that a handler would get a zero value. Path and query parameters stay out of the body.
+type jsonBinder struct{}
+
+// Bind decodes the request body into target and answers 415 for another content type.
+// c: The Echo request context.
+// target: Pointer which receives the decoded body.
+func (jsonBinder) Bind(c *echo.Context, target any) error {
+	// without a type, the middleware has let only an empty body through
+	if contentType := c.Request().Header.Get(echo.HeaderContentType); contentType != "" {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		if err != nil || mediaType != echo.MIMEApplicationJSON {
+			return echo.ErrUnsupportedMediaType
+		}
+	}
+	return c.Echo().JSONSerializer.Deserialize(c, target)
+}
+
 type strictJSONSerializer struct {
 	echo.DefaultJSONSerializer
 }
 
+// Deserialize decodes one JSON value into target and rejects unknown fields, null and trailing content.
+// c: The Echo request context.
+// target: Pointer which receives the decoded body.
 func (s strictJSONSerializer) Deserialize(c *echo.Context, target any) error {
 	raw, err := io.ReadAll(c.Request().Body)
 	if err != nil {
 		return bodyReadError(err)
 	}
 	trimmed := bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		// io.EOF tells the generated code that an optional body is missing
+		return echo.NewHTTPError(http.StatusBadRequest, "empty request body").Wrap(io.EOF)
+	}
 	if len(trimmed) == 0 {
 		return echo.NewHTTPError(http.StatusBadRequest, "empty request body")
 	}

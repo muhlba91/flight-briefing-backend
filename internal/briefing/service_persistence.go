@@ -472,7 +472,7 @@ func (s *Service) loadSeedAerodromeBundleTx(
 	aerodromeICAO string,
 ) (seedAerodromeBundle, error) {
 	var bundle seedAerodromeBundle
-	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
+	err := db.WithReadTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		var loadErr error
 		bundle, loadErr = loadSeedAerodromeBundle(txCtx, sqlc.New(tx), aerodromeICAO)
 		return loadErr
@@ -1078,11 +1078,8 @@ func persistSnapshotNotCheckedTx(
 
 func (s *Service) loadFlightDetailTx(ctx context.Context, userID, flightID uuid.UUID) (FlightDetail, error) {
 	var detail FlightDetail
-	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
-		// one view of the data: an old snapshot with a newer sequence would pass as the current briefing
-		if _, isoErr := tx.Exec(txCtx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); isoErr != nil {
-			return fmt.Errorf("failed to set read transaction isolation level: %w", isoErr)
-		}
+	// one view of the data: an old snapshot with a newer sequence would pass as the current briefing
+	err := db.WithReadTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		tq := sqlc.New(tx)
 		flight, getErr := tq.GetFlightByID(txCtx, sqlc.GetFlightByIDParams{ID: flightID, UserID: userID})
 		if getErr != nil {

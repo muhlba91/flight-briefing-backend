@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
 )
@@ -49,6 +52,26 @@ type lockedRegistration struct {
 	targetID   *uuid.UUID
 	nextActive bool
 	activeRev  *sqlc.AppRegistrationRevision
+}
+
+// confirmRevision runs confirm in a transaction for a revision number which the database can hold.
+func confirmRevision[T any](
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	rev int,
+	confirm func(ctx context.Context, q *sqlc.Queries, revNo int32) (T, error),
+) (T, error) {
+	var result T
+	if rev < 1 || rev > math.MaxInt32 {
+		return result, errRevisionNotConfirmable
+	}
+	err := db.WithTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
+		var confirmErr error
+		//nolint:gosec // checked to fit above
+		result, confirmErr = confirm(txCtx, sqlc.New(tx), int32(rev))
+		return confirmErr
+	})
+	return result, err
 }
 
 func normalizePilotData(data profiles.PilotData) profiles.PilotData {
@@ -435,17 +458,13 @@ func loadActiveAircraftTypeRev(
 	if err != nil {
 		return nil, fmt.Errorf("failed to check aircraft type revision: %w", err)
 	}
-	currentRev := 0
-	var activeRev *sqlc.AppAircraftTypeRevision
-	if len(revs) > 0 {
-		currentRev = int(revs[0].RevNo)
-		rev := revs[0]
-		activeRev = &rev
+	if len(revs) == 0 {
+		return nil, fmt.Errorf("aircraft type has no revision: %w", errNotFound)
 	}
-	if baseRevNo != nil && currentRev != *baseRevNo {
+	if baseRevNo != nil && int(revs[0].RevNo) != *baseRevNo {
 		return nil, errStaleRevision
 	}
-	return activeRev, nil
+	return &revs[0], nil
 }
 
 func loadAircraftTypeFuelBaselines(
@@ -671,11 +690,11 @@ func loadSavedRegistrationDetail(
 	rv regView,
 	msgs []profiles.Message,
 ) (RegistrationDetail, error) {
-	settingsRow, err := loadSettingsOrEnsure(ctx, q, userID)
+	preferredID, err := loadPreferredRegistrationID(ctx, q, userID)
 	if err != nil {
 		return RegistrationDetail{}, err
 	}
-	isPref := settingsRow.PreferredRegistrationID != nil && *settingsRow.PreferredRegistrationID == rv.ID
+	isPref := preferredID != nil && *preferredID == rv.ID
 	detail, err := loadRegistrationDetail(ctx, q, rv, userID, isPref, msgs)
 	if err != nil {
 		return RegistrationDetail{}, fmt.Errorf("failed to load saved registration detail: %w", err)
@@ -776,17 +795,13 @@ func loadActiveRegistrationRev(
 	if err != nil {
 		return nil, fmt.Errorf("failed to check registration revision: %w", err)
 	}
-	currentRev := 0
-	var activeRev *sqlc.AppRegistrationRevision
-	if len(revs) > 0 {
-		currentRev = int(revs[0].RevNo)
-		rev := revs[0]
-		activeRev = &rev
+	if len(revs) == 0 {
+		return nil, fmt.Errorf("registration has no revision: %w", errNotFound)
 	}
-	if baseRevNo != nil && currentRev != *baseRevNo {
+	if baseRevNo != nil && int(revs[0].RevNo) != *baseRevNo {
 		return nil, errStaleRevision
 	}
-	return activeRev, nil
+	return &revs[0], nil
 }
 
 func resolveNextActive(fallback bool, override *bool) bool {

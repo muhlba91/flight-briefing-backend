@@ -42,8 +42,8 @@ JOIN reference.source_manifest m ON m.current_version_id = a.version_id
 WHERE m.source = 'seed'
   AND (
       sqlc.narg('q')::text IS NULL
-      OR a.icao ILIKE '%' || sqlc.narg('q') || '%'
-      OR a.name ILIKE '%' || sqlc.narg('q') || '%'
+      OR strpos(lower(a.icao), lower(sqlc.narg('q'))) > 0
+      OR strpos(lower(a.name), lower(sqlc.narg('q'))) > 0
   )
 ORDER BY a.icao;
 
