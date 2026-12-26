@@ -23,7 +23,7 @@ Three data files and one dev-only verification toolset govern briefing accuracy 
 | --- | --- | --- |
 | `etd_before_min` | min | Default minutes before ETD checked for quick checks and departures (`> 0` and `<= 1440`) |
 | `etd_after_min` | min | Default minutes after ETD checked for quick checks and departures (`> 0` and `<= 1440`) |
-| `eta_window_min` | min | Minutes either side of an arrival time rated at destination and alternate (`> 0` and `<= 1440`) |
+| `eta_window_min` | min | Minutes either side of an arrival time rated at destination and alternate (`> 0` and `<= 1440`); a route with a longer departure window lists them as not rated for such a departure |
 | `core_eta_window_min` | min | Minutes either side of an arrival time which form the core window (`> 0` and `<= eta_window_min`) |
 | `reference_max_distance_nm` | NM | Maximum great-circle distance for classifying a station as `reference` (`> 0` and `<= 500`) |
 | `reference_max_elev_diff_ft` | ft | Maximum absolute elevation difference for classifying a station as `reference` (`> 0` and `<= 20000`) |
@@ -138,7 +138,7 @@ Every briefing snapshot pins the active reference seed in `app.snapshot_referenc
 
 ### Upkeep and Safeguards
 
-- **Who updates it and when:** the operator updates and loads a new seed file on every 28-day AIRAC cycle or whenever an aerodrome, runway or station changes. Expiry is judged per flight by comparing the flight UTC date against `[edition_valid_from, edition_valid_to]`; a date outside that range degrades `crosswind`, `tailwind`, `daylight` and non-own `ceiling` to `purple` `incomplete` without blocking briefings.
+- **Who updates it and when:** the operator updates and loads a new seed file on every 28-day AIRAC cycle or whenever an aerodrome, runway or station changes. Expiry is judged per flight by comparing the UTC days of the checked windows against `[edition_valid_from, edition_valid_to]`; a day outside that range degrades `crosswind`, `tailwind`, `daylight` and non-own `ceiling` to `purple` `incomplete` without blocking briefings.
 - **What to watch out for:**
   - Never commit real national AIP data into the public repository.
   - Follow [Seed Immutability and Rollback](#seed-immutability-and-rollback) before editing a cited edition or rolling back to an older `edition_valid_from` date.

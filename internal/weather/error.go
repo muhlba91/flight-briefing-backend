@@ -35,6 +35,8 @@ var (
 	ErrRequestsPaused = errors.New("weather requests are paused")
 	// ErrNoValidMetar is returned when no valid METAR line is found in a multi-line payload.
 	ErrNoValidMetar = errors.New("no valid metar in payload")
+	// ErrNoValidTaf is returned when no TAF of a payload can be read.
+	ErrNoValidTaf = errors.New("no valid taf in payload")
 )
 
 // FutureIssueError is returned when every readable METAR line is issued more than MaxIssueLead after the current time.
@@ -46,4 +48,21 @@ type FutureIssueError struct {
 // Error returns the message without the report lines.
 func (e *FutureIssueError) Error() string {
 	return "report issue time is in the future"
+}
+
+// UnreadableTafError is returned when no report of a TAF answer can be read.
+type UnreadableTafError struct {
+	// Reports holds the raw reports, so that a hazard in them can still be read.
+	Reports []string
+	err     error
+}
+
+// Error returns the message of the last parse error, without the reports.
+func (e *UnreadableTafError) Error() string {
+	return e.err.Error()
+}
+
+// Unwrap returns the last parse error.
+func (e *UnreadableTafError) Unwrap() error {
+	return e.err
 }

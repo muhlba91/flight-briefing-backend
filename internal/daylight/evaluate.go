@@ -126,11 +126,11 @@ func evaluatePair(
 	if arrTime.Before(depTime) {
 		return unknownResult("arrival time precedes departure time", staleAt)
 	}
-	depSun, err := ComputeSunTimes(in.Dep.Lat, in.Dep.Lon, depTime)
+	depSun, err := solarDay(in.Dep, depTime)
 	if err != nil {
 		return unknownResult(err.Error(), staleAt)
 	}
-	arrSun, err := ComputeSunTimes(arrAD.Lat, arrAD.Lon, arrTime)
+	arrSun, err := solarDay(arrAD, arrTime)
 	if err != nil {
 		return unknownResult(err.Error(), staleAt)
 	}
@@ -155,6 +155,23 @@ func evaluatePair(
 
 	classifyDaylightWindow(&res, in, arrAD.ICAO)
 	return res
+}
+
+// solarDay returns the solar day of an aerodrome in whose civil daylight at lies. Far from Greenwich that day can
+// be the one before or after the UTC date. A time at night keeps the UTC date, as each day around it rates the same.
+func solarDay(ad Aerodrome, at time.Time) (SunTimes, error) {
+	utcDay, err := ComputeSunTimes(ad.Lat, ad.Lon, at)
+	if err != nil {
+		return SunTimes{}, err
+	}
+	for _, offset := range []int{-1, 1} {
+		// a day without civil twilight, near the pole, cannot hold the time
+		day, dayErr := ComputeSunTimes(ad.Lat, ad.Lon, at.AddDate(0, 0, offset))
+		if dayErr == nil && !at.Before(day.BCMT) && !at.After(day.ECET) {
+			return day, nil
+		}
+	}
+	return utcDay, nil
 }
 
 func classifyDaylightWindow(res *EvalResult, in EvalInput, arrICAO string) {
@@ -193,7 +210,7 @@ func classifyDaylightWindow(res *EvalResult, in EvalInput, arrICAO string) {
 		res.Reason = fmt.Sprintf("%s before BCMT (%s) at %s", end, arrBcmtDisp, arrICAO)
 		return
 	}
-	if arrTime.After(arrSun.ECET) || spansOvernight(depTime, arrTime, depSun.ECET) {
+	if arrTime.After(arrSun.ECET) || spansNight(res) {
 		res.Rating = RatingRed
 		res.Basis = BasisLegal
 		res.Reason = fmt.Sprintf("%s after ECET (%s) at %s", end, ecetDisp, arrICAO)
@@ -231,13 +248,9 @@ func classifyDaylightWindow(res *EvalResult, in EvalInput, arrICAO string) {
 	res.Reason = fmt.Sprintf("%s %s (%s)", end, res.MarginDisplay, sunsetDisp)
 }
 
-func spansOvernight(depTime, arrTime, depECET time.Time) bool {
-	dy, dm, dd := depTime.UTC().Date()
-	ay, am, ad := arrTime.UTC().Date()
-	if dy == ay && dm == am && dd == ad {
-		return false
-	}
-	return arrTime.After(depECET)
+// spansNight reports whether a night lies between departure and arrival, both of which are in daylight.
+func spansNight(res *EvalResult) bool {
+	return res.ArrSun.BCMT.After(res.DepSun.ECET) || res.ArrTime.Sub(res.DepTime) >= 24*time.Hour
 }
 
 func seedStaleAt(validTo *time.Time) *time.Time {

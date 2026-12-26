@@ -57,7 +57,7 @@ func InitialBearingDeg(lat1, lon1, lat2, lon2 float64) int {
 
 // SelectStations resolves the weather station set for an aerodrome from user pins or automatic fallback.
 // aerodrome: Target aerodrome reference coordinates and elevation.
-// pins: User station pins for aerodrome; when empty, automatic fallback runs.
+// pins: User station pins for aerodrome; when empty or none is in the catalog, automatic fallback runs.
 // stations: Active weather station catalog.
 // maxDistNM: Maximum distance in NM for reference stations sourced from rules.
 // maxElevDiffFt: Maximum elevation delta in ft for reference stations sourced from rules.
@@ -76,7 +76,11 @@ func SelectStations(
 	adICAO := strings.ToUpper(strings.TrimSpace(aerodrome.ICAO))
 	matchingPins := filterPinsForAerodrome(adICAO, pins)
 	if len(matchingPins) > 0 {
-		return resolvePinnedStations(aerodrome, adICAO, matchingPins, byICAO, maxDistNM, maxElevDiffFt)
+		if pinned := resolvePinnedStations(
+			aerodrome, adICAO, matchingPins, byICAO, maxDistNM, maxElevDiffFt,
+		); len(pinned) > 0 {
+			return pinned
+		}
 	}
 	return resolveAutomaticStations(aerodrome, adICAO, stations, byICAO, maxDistNM, maxElevDiffFt)
 }

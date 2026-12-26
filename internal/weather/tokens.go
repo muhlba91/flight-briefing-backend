@@ -43,9 +43,14 @@ func parseTwoDigits(s string) (int, bool) {
 	return v, err == nil
 }
 
-func parseTimestampZ(tok string, anchorUTC time.Time) (time.Time, bool) {
+// isTimestampZ reports whether a token has the shape of an issue time, ddhhmmZ.
+func isTimestampZ(tok string) bool {
 	const ddhhmmzLen = 7
-	if len(tok) != ddhhmmzLen || tok[ddhhmmzLen-1] != 'Z' || !isAllDigits(tok[:ddhhmmzLen-1]) {
+	return len(tok) == ddhhmmzLen && tok[ddhhmmzLen-1] == 'Z' && isAllDigits(tok[:ddhhmmzLen-1])
+}
+
+func parseTimestampZ(tok string, anchorUTC time.Time) (time.Time, bool) {
+	if !isTimestampZ(tok) {
 		return time.Time{}, false
 	}
 	day, okD := parseTwoDigits(tok[0:fmDayStart])

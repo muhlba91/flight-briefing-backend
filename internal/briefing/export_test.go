@@ -2,6 +2,7 @@ package briefing
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -111,4 +112,14 @@ func EvaluateWithWindowsForTest(in EvalInput) (EvalResult, error) {
 		loaded.aerodromes = append(loaded.aerodromes, aerodrome)
 	}
 	return Evaluate(buildEvalInput(loaded, reports, in.Rules, DefaultMaxStations))
+}
+
+// TafReportForTest reads a fetched TAF answer into a station report as a briefing run does.
+// rep: Station report which receives the TAF.
+// raw: The fetched payload.
+// nowUTC: Injected UTC time of the fetch and the evaluation.
+func TafReportForTest(rep *StationReportInput, raw string, nowUTC time.Time) {
+	s := &Service{logger: slog.New(slog.DiscardHandler)}
+	res := weather.FetchResult{Status: weather.FetchStatusOK, RawText: raw, FetchedAt: nowUTC}
+	s.applyTafFetchResult(context.Background(), rep, res, nil, nowUTC)
 }

@@ -14,7 +14,7 @@ Each active safety check produces one finding per evaluated aerodrome with a rat
 | `purple` | `judgement` | Steady wind is within limits while gusts meet or exceed a personal or red boundary (`exceeds_red: true` when gusts reach a red boundary) |
 | `purple` | `incomplete` | Data looks clear (`green`) but a gap, unknown token, distant proxy, missing aircraft limit, unverified aircraft or expired seed prevents a clear rating |
 | `green` | none | All contributing inputs meet personal and fixed boundaries |
-| `purple` | `stale` | Client-side only, on a stored `green` rating. The end of the `green` has passed: a device clock is past `Finding.stale_at`. No end is known: a `green` finding has no `stale_at`, the briefing has no `green` check, or a `green` list entry has no `earliest_green_stale_at`. The briefing cannot be confirmed: failed read, failed or expired refresh, run without a final state after 2 minutes, another reported snapshot, skewed device clock or expired session. The profiles changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again. `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
+| `purple` | `stale` | Client-side only, in place of a `green` whose end has passed or is not known, see [Stale in the App](#stale-in-the-app). `red`, `amber`, `purple` (`judgement` or `incomplete`) and `unknown` are never downgraded |
 
 A station left out because of `BRIEFING_MAX_STATIONS` is listed in `not_checked` and in the missing inputs, but does not change a rating.
 
@@ -25,6 +25,21 @@ Single-check merging (across stations, METAR and TAF groups, and candidate runwa
 `AMBER (exceeds_red=true)` represents a reading with steady wind `>= personal` and gust `>= red` on the same reading; it stays above `PURPLE judgement (exceeds_red=true)` (steady `< personal`, gust `>= red`) as the safer direction.
 
 Across checks, `auto_direction` and `overall` use the same 7-tier order with `UNKNOWN` placed between `AMBER (exceeds_red=true)` and `RED`. Awareness notes and planned (`later_phase`) unchecked items are excluded from overall aggregation. Findings sort in display order: `red`, `amber` (`exceeds_red: true`), `purple` `judgement` (`exceeds_red: true`), `unknown`, `amber`, `purple` `judgement`, `purple` `incomplete`, `green`, then `note`.
+
+## Stale in the App
+
+The app shows a stored `green` as `purple` `stale` in these cases:
+
+- The latest known time is at or past `Finding.stale_at`, or `stale_at` is missing or unreadable. It is the later of the device clock and the server's clock, which moves with the time passed since its last answer, so that a wrong device clock does not keep a `green` longer.
+- No end of the `green` is known: a `green` overall or aerodrome rating has no `green` check, or a `green` list entry has no `earliest_green_stale_at`.
+- A read of the briefing or a refresh failed. A refresh request changes no rating by itself: it stays when the request is refused for a cooldown (`refresh_cooldown`), a full queue (`briefing_queue_full`) or missing reference data (`reference_data_missing`), or is not sent because the app is offline. A refused session makes it `stale`, and in every other case what the next read of the flight reports counts.
+- A run has not been confirmed by the server for 2 minutes, or should have ended: 30 s after its `expires_at`, or at `expires_at` while offline.
+- Another briefing than the reported one is shown.
+- The profiles changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again.
+- A change of the departure time, aircraft or alternate got no answer and the flight has not been read since.
+- The device clock is skewed, or the session has expired.
+
+A briefing from before an answered change of the departure time, aircraft or alternate is removed, not shown as `stale`.
 
 ## Limit Bases
 
@@ -51,12 +66,18 @@ All numeric checks evaluate raw unrounded values.
 
 ## METAR and TAF Evaluation
 
-Which report lines count for a station is described in [`data-sources.md`](data-sources.md). A METAR line which cannot be read is listed. As it may be the newest report, no weather check rates `green` while the METAR of that station counts for the rating, also when its readable METAR is stale, `NIL` or `CNL`, or when no line could be read.
+Which report lines count for a station is described in [`data-sources.md`](data-sources.md). A TAF answer can hold several TAFs, each over several lines; a trailing `=` ends one. As for METAR, the one with the latest issue time counts, `NIL` and `CNL` included, and with the same issue time an amended or corrected one wins. A TAF which cannot be read is listed with its text and in the missing inputs (`failed`), and no weather check rates `green`, also when no TAF of the answer can be read.
+
+The number of METAR lines which cannot be read is listed. As one may be the newest report, no weather check rates `green` while the METAR of that station counts for the rating, also when its readable METAR is stale, `NIL` or `CNL`, or when no line could be read. Skipped reports which are listed with their text are limited to three per station and reason, a TAF to 1,000 bytes and a METAR line to 200 bytes, followed by the number of further ones.
+
+A `NIL` or `CNL` report with further groups lists these groups, and no weather check rates `green`; for a METAR only while it counts for the rating.
+
+Of two METAR lines or TAFs of a station with the same issue time, `CNL`, `NIL`, `COR` or `AMD` can make one replace the other. Reports which differ only in white space, a trailing `=` or the leading `METAR`, `SPECI` or `TAF` are one. Otherwise which of them holds is unknown: each further one is listed with its text and in the missing inputs (`failed`), and the hazards of all count. No weather check rates `green`, for METAR lines only while the METAR of that station counts for the rating. Such TAFs also cover no flight window.
 
 Evaluation phase depends on `lead = etd_utc - now_utc`:
 
 - Planning (`lead > 12 h`): TAFs covering the target window provide the primary weather evidence; METARs are recorded for context without being rated.
-- Day of flight (`2 h <= lead <= 12 h`): TAFs are primary; when `lead <= 3 h`, current METARs can escalate `red`, `amber` or `purple` `incomplete` conditions without downgrading a worse TAF or shortening TAF `stale_at` on clear checks.
+- Day of flight (`2 h <= lead <= 12 h`): TAFs are primary; when `lead <= 3 h`, current METARs can escalate `red`, `amber` or `purple` `incomplete` conditions without downgrading a worse TAF or shortening TAF `stale_at` on clear checks. The wind checks rate such a METAR together with the TAF, so their value, runway, reason and inputs can come from it, but a check takes its `stale_at` only when the METAR makes it worse or nothing else rates it.
 - Departure (`lead < 2 h`): departure and quick-check aerodromes evaluate current METARs and overlapping TAF groups together and require at least one current `own` or `reference` METAR to rate `green`.
 - Destination and alternate: a METAR counts by the time until the arrival instead. Under 2 h it counts together with the TAF, up to 3 h it can escalate when `lead <= 12 h`, else it is context only. Neither needs a METAR to rate `green` when an `own` or `reference` TAF covers its window.
 
@@ -69,9 +90,13 @@ A TAF which does not cover the whole window is a gap in the inputs, so the input
 
 The expected time is the opening time of a station which has not opened yet, else the start of the first regular TAF which covers the end of the window. Routine TAFs with a validity below 12 h are issued every 3 h, longer ones every 6 h (ICAO Annex 3). No time is given without a known validity of the station, or when that start is outside its hours. Without a known validity the next issue counts as ahead until 24 h before the end of the window.
 
-A METAR or TAF issued more than 10 min after the evaluation time is not current data: the gap is listed in `not_checked` and in the missing inputs (`failed`), and no weather check rates `green`. This also applies to `NIL` and `CNL` reports. If the station and source are in the missing inputs already, that entry stays the only one. Such a METAR line is skipped, so that an older real report wins, and is listed with its raw text, for at most three lines per station with 200 bytes each, followed by the number of further lines; if every line is from the future, the station has no METAR. Such a TAF counts like one with an unrecognized token, so its hazards stand. The validity of a TAF may start in the future.
+A METAR or TAF issued more than 10 min after the evaluation time is not current data: the gap is listed in `not_checked` and in the missing inputs (`failed`), and no weather check rates `green`. This also applies to `NIL` and `CNL` reports. If the station and source are in the missing inputs already, that entry stays the only one. Such a METAR line is skipped, so that an older real report wins, and is listed with its raw text within the limits above; if every line is from the future, the station has no METAR. A TAF from the future is skipped and listed in the same way when the answer holds another readable TAF which is current or has no issue time. Else the latest one from the future is rated like one with an unrecognized token, so its hazards stand, but it does not cover the flight window and is listed as `failed` also when it misses the window. Differing TAFs from the future with that issue time are all rated, and the further ones are listed as those with the same issue time.
 
-If a user station pin references an ICAO code absent from the active reference seed, `not_checked` records the missing pin (`missing`); when no valid pinned stations remain, station selection falls back to automatic `own`/`reference`/`distant_proxy` resolution. Fields served only by `distant_proxy` stations cap `green` at `purple` `incomplete` while preserving `red` and `amber`. Even when an aerodrome has `own` or `reference` coverage for other checks, any individual check whose rating evidence comes solely from `distant_proxy` stations caps its `green` rating at `purple` `incomplete` and names the distant proxy while keeping `red`, `amber` and `purple` `judgement` intact. If all stations fail or return no usable report, all nine weather checks become `unknown` while `daylight` still evaluates from coordinates.
+The dates of a TAF name a day and hour without a month. No weather check rates `green` with a TAF which has no issue time, or whose validity starts more than 24 h after its issue time or after the evaluation time. It is treated like a TAF from the future: listed with that reason in `not_checked` and in the missing inputs (`failed`), its hazards stand, and it does not cover the flight window. A TAF without an issue time cannot be ordered among others, so next to a current one it is skipped and listed with its text, and no weather check rates `green`. Without a current TAF with an issue time, all differing forecasts without one are rated, as nothing shows which is newer: `COR` and `AMD` replace none of them. The one which is valid the longest is chosen, and the others are listed as further reports without an issue time. A `NIL` or `CNL` report next to a forecast is skipped and listed with its text. Copies are one. Such answers are cached only for the short recheck time (`data-sources.md`). Otherwise the validity of a TAF may start in the future.
+
+When two sources or groups rate a check the same, the worse value is shown, and a value is worse than none, as for `BKN030` next to `CAVOK`.
+
+If a user station pin references an ICAO code absent from the active reference seed, `not_checked` and the missing inputs record the missing pin (`missing`); when no valid pinned stations remain, station selection falls back to automatic `own`/`reference`/`distant_proxy` resolution. Fields served only by `distant_proxy` stations cap `green` at `purple` `incomplete` while preserving `red` and `amber`. Even when an aerodrome has `own` or `reference` coverage for other checks, any individual check whose rating evidence comes solely from `distant_proxy` stations caps its `green` rating at `purple` `incomplete` and names the distant proxy while keeping `red`, `amber` and `purple` `judgement` intact. If all stations fail or return no usable report, all nine weather checks become `unknown` while `daylight` still evaluates from coordinates.
 
 TAF change groups follow strict per-check precedence:
 
@@ -79,6 +104,7 @@ TAF change groups follow strict per-check precedence:
 - `BECMG` transitions are decided per check: improving transitions keep the worse `before` rating until the transition ends, while deteriorating transitions rate `amber` (`BECMG in transition`) unless the settled `after` segment overlaps the core window, in which case full severity stands.
 - `TEMPO` groups overlapping the core window evaluate at full severity; `TEMPO` groups overlapping only the outer window downgrade `red` to `amber` (`TEMPO outside core window`).
 - `PROB30`, `PROB40`, `PROB30 TEMPO` and `PROB40 TEMPO` groups cap `red` and `amber` conditions at `amber` with a probability callout.
+- Wind checks in these groups and in the METAR trends never rank a stronger wind better than a weaker one. Where a group is capped at `amber`, `red`, `amber` with `exceeds_red` and `purple` `judgement` with `exceeds_red` all become `amber` without `exceeds_red`, with the note of the group, and the reason still names the gust. This applies to `TEMPO` outside the core window, to `BECMG` in transition and to `PROB` groups. In `BECMG` and `PROB` groups also `purple` `judgement` for a personal limit becomes `amber`, which in an outer `TEMPO` stays. In `PROB` groups a plain `amber` gets the note too.
 
 METAR trend forecasts (`NOSIG`, `TEMPO` and `BECMG` with optional `FM`, `TL` and `AT` time qualifiers) apply over their 2-hour validity window from the METAR observation time. Overlapping `TEMPO` and `BECMG` trends participate in ceiling, visibility, surface wind, gust spread, thunderstorm, freezing precipitation and runway wind checks using the same core-versus-outer window precedence as TAF change groups; malformed trend qualifiers record an `unknown_group` diagnostic and bar `green`.
 
@@ -111,7 +137,7 @@ Runway wind evaluation filters the aerodrome's seed runways to `status: open` an
 
 ## Solar Ephemeris Daylight Rules
 
-`internal/daylight` computes BCMT, sunrise, sunset and ECET directly from WGS-84 aerodrome coordinates and the UTC flight date using the Meeus/NOAA ephemeris equations. Civil morning and evening twilight use solar zenith 96.0 degrees; sunrise and sunset use zenith 90.833 degrees. Quick checks evaluate window start `etd_utc - etd_before_min` against BCMT and ECET, and window end `etd_utc + etd_after_min` against sunset minus 30 min and ECET. The departure of a route flight is checked over its departure window in the same way, and its reason names the window end as `Departure window ends`. Destination and alternate are checked at their arrival time alone, not over the hour either side, and against the departure point at `etd_utc`, with or without data of the departure. Display strings round conservatively (`ceil` to whole minute for BCMT and sunrise, `floor` for sunset and ECET).
+`internal/daylight` computes BCMT, sunrise, sunset and ECET directly from WGS-84 aerodrome coordinates and a date using the Meeus/NOAA ephemeris equations. Each checked time is compared with the solar day in whose civil daylight it lies, which far from Greenwich can be the day before or after its UTC date; a time at night is compared with the day of its UTC date. A night between departure and arrival rates `red`. Civil morning and evening twilight use solar zenith 96.0 degrees; sunrise and sunset use zenith 90.833 degrees. Quick checks evaluate window start `etd_utc - etd_before_min` against BCMT and ECET, and window end `etd_utc + etd_after_min` against sunset minus 30 min and ECET. The departure of a route flight is checked over its departure window in the same way, and its reason names the window end as `Departure window ends`. Destination and alternate are checked at their arrival time alone, not over the hour either side, and against the departure point at `etd_utc`, with or without data of the departure. Display strings round conservatively (`ceil` to whole minute for BCMT and sunrise, `floor` for sunset and ECET).
 
 ## Staleness and Reference Seed Validity
 
@@ -119,11 +145,11 @@ Every `Finding.stale_at` stores the earliest staleness deadline across its contr
 
 - METAR: `min(issued_at + 90 min, scheduled_close_utc)` for scheduled stations, or `issued_at + 90 min` for H24 stations (METARs already past `stale_at` at evaluation time are marked `stale`).
 - TAF: `valid_to` (already expired when `now_utc >= valid_to`).
-- Reference seed: `valid_to` at `23:59:59Z`, applied to seed-dependent checks (`crosswind`, `tailwind`, `daylight`).
+- Reference seed: `valid_to` at `23:59:59Z`, applied to seed-dependent checks (`crosswind`, `tailwind`, `daylight` and a `ceiling` from another station).
 
 For departure and quick-check aerodromes evaluated with `lead >= 2 h`, every `green` weather finding ends at `etd_utc - 2 h` at the latest, because from then on a current METAR is required ([`adr/0012-green-ends-two-hours-before-departure.md`](adr/0012-green-ends-two-hours-before-departure.md)). `stale_at` is then exactly that time, by which clients recognize the cause. Worse ratings, notes, daylight, destination and alternate aerodromes keep their `stale_at`.
 
-If the flight UTC date falls outside `[valid_from, valid_to]` of the active reference seed, or if the seed is missing or disabled, `not_checked` records the gap. Seed-dependent checks (`crosswind`, `tailwind`, `daylight`) then cap at `purple` `incomplete` at best, while `red`, `amber` and non-seed weather checks remain unaffected.
+If any UTC day of a checked window falls outside `[valid_from, valid_to]` of the active reference seed, or if the seed is missing or disabled, `not_checked` records the gap. Seed-dependent checks (`crosswind`, `tailwind`, `daylight` and a `ceiling` from another station) then cap at `purple` `incomplete` at best, while `red`, `amber` and non-seed weather checks remain unaffected.
 
 When a departure window has already ended (`etd_utc + etd_after_min < now_utc`), `POST /api/flights` rejects the request with HTTP 422 on `etd_utc`. Refreshing an existing past-window flight via `POST /api/flights/{id}/refresh` records `departure window has already ended` (`stale`) in `not_checked` and caps every `green` finding along with `auto_direction` and `overall` at `purple` `incomplete`, while `red`, `amber`, `purple` `judgement` and `unknown` stand.
 
@@ -150,6 +176,7 @@ Without a snapshot the list is empty.
 A route flight rates its departure, destination and alternate, not the way between them ([`adr/0015-the-worst-aerodrome-sets-the-rating.md`](adr/0015-the-worst-aerodrome-sets-the-rating.md)). The points along the route are not rated, and `not_checked` always lists `Weather between the aerodromes` (`later_phase`).
 
 - The departure is rated over the departure window, by default `etd_utc - 15 min` to `etd_utc + 60 min`. Destination and alternate are rated over `eta_window_min` (60) either side of their arrival time, with a core window of `core_eta_window_min` (30) either side.
+- The arrival times follow from `etd_utc` alone. When `etd_before_min` or `etd_after_min` is larger than `eta_window_min`, `not_checked` says that destination and alternate are not rated for such a departure (`not_provided`); no rating changes.
 - Arrival times are still air times from the current aircraft data, as in the route preview, computed for every briefing. The snapshot keeps the times it used in `aerodromes`.
 - The worst aerodrome sets `overall`, and `deciding` names it with its role. With equal ratings the first of departure, destination and alternate is named.
 - An aerodrome has data when the reference data has its code within 0.5 NM of its point. An alternate of which only the code is known matches by its code. Without data or without an arrival time it gets no findings, is listed in `not_checked` and counts so: departure and destination as `unknown`, which only `red` outranks, and the alternate as `purple` `incomplete`, which bars `green` and keeps every worse rating. No arrival time means that the aircraft has no usable cruise speed anymore.

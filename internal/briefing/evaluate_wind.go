@@ -49,14 +49,14 @@ func evaluateWindChecks(
 		GustSpreadGreenMaxKt:  float64(in.Minima.Data.GustSpreadGreenMaxKt),
 	}
 
-	windCases, inputIDs, baseStaleAt, err := extractWindInputs(wctx, icao, acLimits, fixedLimits, personal)
+	wind, err := extractWindInputs(wctx, icao, acLimits, fixedLimits, personal)
 	if err != nil {
 		return nil, nil, err
 	}
 	cwRes, err := crosswind.Evaluate(crosswind.EvalInput{
 		AerodromeICAO: icao,
 		Runways:       wctx.aerodrome.Runways,
-		WindCases:     windCases,
+		WindCases:     wind.cases,
 		Aircraft:      acLimits,
 		Fixed:         fixedLimits,
 		Personal:      personal,
@@ -70,13 +70,21 @@ func evaluateWindChecks(
 		missingMetarWindReason = "no current own or reference METAR wind available"
 	}
 
-	dedupIDs := dedupUUIDs(inputIDs)
-	xwStale := minTimePtr(windCheckStaleAt(cwRes.Crosswind, cwRes.StaleAt, baseStaleAt), seedStaleAt)
-	twStale := minTimePtr(windCheckStaleAt(cwRes.Tailwind, cwRes.StaleAt, baseStaleAt), seedStaleAt)
-	swStale := windCheckStaleAt(cwRes.SurfaceWind, cwRes.StaleAt, baseStaleAt)
-	gsStale := windCheckStaleAt(cwRes.GustSpread, cwRes.StaleAt, baseStaleAt)
+	dedupIDs := dedupUUIDs(wind.ids)
+	base := cwRes
+	if wind.baseRes != nil {
+		base = *wind.baseRes
+	}
+	staleAt := wind.baseStaleAt
+	xwStale := minTimePtr(
+		windStaleAt(cwRes.Crosswind, base.Crosswind, cwRes.StaleAt, base.StaleAt, staleAt),
+		seedStaleAt,
+	)
+	twStale := minTimePtr(windStaleAt(cwRes.Tailwind, base.Tailwind, cwRes.StaleAt, base.StaleAt, staleAt), seedStaleAt)
+	swStale := windStaleAt(cwRes.SurfaceWind, base.SurfaceWind, cwRes.StaleAt, base.StaleAt, staleAt)
+	gsStale := windStaleAt(cwRes.GustSpread, base.GustSpread, cwRes.StaleAt, base.StaleAt, staleAt)
 
-	hasOwnOrRefWind, hasOwnOrRefSteady := windOwnOrRefCoverage(windCases)
+	hasOwnOrRefWind, hasOwnOrRefSteady := windOwnOrRefCoverage(wind.cases)
 	xwFinding := buildCrosswindFinding(
 		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, xwStale, dedupIDs,
 	)
@@ -95,6 +103,10 @@ func evaluateWindChecks(
 		findings = append(findings, *note)
 	}
 
+	return findings, windNotChecked(cwRes, missingMetarWindReason), nil
+}
+
+func windNotChecked(cwRes crosswind.EvalResult, missingMetarWindReason string) []NotCheckedItem {
 	notChecked := make([]NotCheckedItem, 0, len(cwRes.NotChecked)+1)
 	for _, nc := range cwRes.NotChecked {
 		notChecked = append(notChecked, NotCheckedItem{
@@ -110,7 +122,7 @@ func evaluateWindChecks(
 			Reason: ReasonMissing,
 		})
 	}
-	return findings, notChecked, nil
+	return notChecked
 }
 
 func buildOutageWindFindings(
@@ -169,16 +181,51 @@ func buildOutageWindFindings(
 	return findings, notChecked
 }
 
+// windInputs are the wind of the reports of an aerodrome which the wind checks rate.
+type windInputs struct {
+	cases []crosswind.WindInput
+	ids   []uuid.UUID
+	// baseRes rates them without the METARs which only escalate, or is nil when there is no such METAR or nothing else
+	baseRes     *crosswind.EvalResult
+	baseStaleAt *time.Time
+}
+
+// windStaleAt is the stale_at of one wind check. An escalating METAR which does not make the check worse must not
+// end its green early, so the check then keeps the end which it has without that METAR.
+func windStaleAt(
+	with, without crosswind.CheckResult,
+	withStaleAt, withoutStaleAt, baseStaleAt *time.Time,
+) *time.Time {
+	if metarWorsensWind(with, without) {
+		return windCheckStaleAt(with, withStaleAt, baseStaleAt)
+	}
+	return windCheckStaleAt(without, withoutStaleAt, baseStaleAt)
+}
+
+func metarWorsensWind(with, without crosswind.CheckResult) bool {
+	if without.Rating == RatingUnknown {
+		return true
+	}
+	if !isEscalatingWindCheck(with) {
+		return false
+	}
+	rank, base := windCheckSeverityRank(with), windCheckSeverityRank(without)
+	if rank != base {
+		return rank > base
+	}
+	// an amber check keeps its rank when a METAR leaves it incomplete
+	incomplete := with.SubType == SubTypeIncomplete && without.SubType != SubTypeIncomplete
+	return with.ValueKt > without.ValueKt || (with.ValueKt == without.ValueKt && incomplete)
+}
+
 func extractWindInputs(
 	wctx *aerodromeWeatherContext,
 	icao string,
 	acLimits *crosswind.AircraftLimits,
 	fixedLimits crosswind.FixedLimits,
 	personal crosswind.PersonalMinima,
-) ([]crosswind.WindInput, []uuid.UUID, *time.Time, error) {
-	baseCases := make([]crosswind.WindInput, 0)
-	ids := make([]uuid.UUID, 0)
-	var baseStaleAt *time.Time
+) (windInputs, error) {
+	out := windInputs{cases: make([]crosswind.WindInput, 0), ids: make([]uuid.UUID, 0)}
 	escMetars := make([]preparedMetar, 0)
 
 	for _, pm := range wctx.ratedMetars {
@@ -188,11 +235,11 @@ func extractWindInputs(
 		}
 		stale := pm.staleAt
 		wcs := metarToCrosswindInputs(pm, wctx.aerodrome, &stale)
-		baseCases = append(baseCases, wcs...)
-		ids = append(ids, pm.inputID)
+		out.cases = append(out.cases, wcs...)
+		out.ids = append(out.ids, pm.inputID)
 		for _, wc := range wcs {
 			if wc.SpeedKt != nil || wc.GustKt != nil {
-				baseStaleAt = minTimePtr(baseStaleAt, &stale)
+				out.baseStaleAt = minTimePtr(out.baseStaleAt, &stale)
 				break
 			}
 		}
@@ -202,47 +249,47 @@ func extractWindInputs(
 		tafCases := extractTafWindInputs(pt, wctx.aerodrome)
 		if len(tafCases) > 0 {
 			stale := pt.staleAt
-			ids = append(ids, pt.inputID)
-			baseCases = append(baseCases, tafCases...)
-			baseStaleAt = minTimePtr(baseStaleAt, &stale)
+			out.ids = append(out.ids, pt.inputID)
+			out.cases = append(out.cases, tafCases...)
+			out.baseStaleAt = minTimePtr(out.baseStaleAt, &stale)
 		}
 	}
 
 	if len(escMetars) == 0 {
-		return baseCases, ids, baseStaleAt, nil
+		return out, nil
 	}
 
-	var baseRes *crosswind.EvalResult
-	if len(baseCases) > 0 {
+	if len(out.cases) > 0 {
 		r, err := crosswind.Evaluate(crosswind.EvalInput{
 			AerodromeICAO: icao,
 			Runways:       wctx.aerodrome.Runways,
-			WindCases:     baseCases,
+			WindCases:     out.cases,
 			Aircraft:      acLimits,
 			Fixed:         fixedLimits,
 			Personal:      personal,
 		})
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("failed to evaluate base wind for %s: %w", icao, err)
+			return windInputs{}, fmt.Errorf("failed to evaluate base wind for %q: %w", icao, err)
 		}
-		baseRes = &r
+		out.baseRes = &r
 	}
 
-	cases, ids, err := appendEscalationMetarWinds(
+	var err error
+	out.cases, out.ids, err = appendEscalationMetarWinds(
 		icao,
 		wctx.aerodrome,
-		baseCases,
-		ids,
+		out.cases,
+		out.ids,
 		escMetars,
 		acLimits,
 		fixedLimits,
 		personal,
-		baseRes,
+		out.baseRes,
 	)
 	if err != nil {
-		return nil, nil, nil, err
+		return windInputs{}, err
 	}
-	return cases, ids, baseStaleAt, nil
+	return out, nil
 }
 
 func appendEscalationMetarWinds(

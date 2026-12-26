@@ -28,7 +28,7 @@ func (c *AWCClient) reportExpiry(res FetchResult, metarInterval time.Duration) (
 func (c *AWCClient) metarExpiry(res FetchResult, interval time.Duration) (time.Time, bool) {
 	metar, err := SelectLatestMetar(res.RawText, res.FetchedAt)
 	if err != nil || metar.IsNil || metar.IsCanceled ||
-		len(metar.SkippedUnparseableLines) > 0 || len(metar.SkippedFutureLines) > 0 {
+		len(metar.SkippedUnparseableLines) > 0 || len(metar.SkippedFutureLines) > 0 || len(metar.SameTime) > 0 {
 		return time.Time{}, false
 	}
 	// its issue time says nothing about when the next routine report is due
@@ -43,8 +43,11 @@ func (c *AWCClient) metarExpiry(res FetchResult, interval time.Duration) (time.T
 }
 
 func (c *AWCClient) tafExpiry(res FetchResult) (time.Time, bool) {
-	taf, err := ParseTaf(res.RawText, res.FetchedAt)
-	if err != nil || taf.IsNil || taf.IsCanceled || taf.IssuedAtUTC.After(res.FetchedAt.Add(MaxIssueLead)) {
+	taf, err := SelectLatestTaf(res.RawText, res.FetchedAt)
+	if err != nil || taf.IsNil || taf.IsCanceled || taf.DateProblem(res.FetchedAt) != "" ||
+		len(taf.SkippedUnparseableLines) > 0 || len(taf.SkippedFutureLines) > 0 || len(taf.SkippedUndatedLines) > 0 ||
+		len(taf.SameTime) > 0 ||
+		taf.IssuedAtUTC.After(res.FetchedAt.Add(MaxIssueLead)) {
 		return time.Time{}, false
 	}
 	return earlier(taf.ValidToUTC.Add(tafEndMargin), res.FetchedAt.Add(c.cfg.TafTTL)), true

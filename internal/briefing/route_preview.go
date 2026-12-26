@@ -206,7 +206,7 @@ func (s *Service) PreviewRoute(ctx context.Context, userID uuid.UUID, params Rou
 	if etd != nil {
 		at = *etd
 	}
-	if outdated, _, _, _ := checkSeedValidity(data.seed, at); outdated {
+	if outdated, _, _, _ := checkSeedValidity(data.seed, at, at); outdated {
 		b.warn("reference_data_not_current", "the aerodrome data is not current, check the aerodromes yourself")
 	}
 	return b.preview, nil

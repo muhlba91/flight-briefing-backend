@@ -34,7 +34,9 @@ type AWCConfig struct {
 	// TafTTL is the longest a TAF is cached after its fetch, defaults to DefaultTafTTL (40m).
 	TafTTL time.Duration
 	// CacheRecheck is the shortest a fetched answer is cached, and the time a SPECI, an answer without a usable
-	// current report or one with an unreadable or future line is cached, defaults to DefaultCacheRecheck (1m).
+	// current report, a TAF whose dates cannot be confirmed or an answer with a skipped or further report
+	// (unreadable, from the future, without an issue time or with the same one) is cached, defaults to
+	// DefaultCacheRecheck (1m).
 	CacheRecheck time.Duration
 	// RetryBackoff is the wait duration before retrying a retryable 5xx or network error, defaults to 250ms.
 	RetryBackoff time.Duration
@@ -508,7 +510,7 @@ func validateReportStation(kind, icao, text string) (string, error) {
 	if kind == FetchKindMetar {
 		return filterMetarLinesForStation(icao, text)
 	}
-	return validateTafStation(icao, text)
+	return filterTafReportsForStation(icao, text)
 }
 
 func filterMetarLinesForStation(icao, text string) (string, error) {
@@ -522,62 +524,66 @@ func filterMetarLinesForStation(icao, text string) (string, error) {
 			continue
 		}
 		// a line without a readable station stays, so that it is listed as unreadable
-		if got := extractMetarHeaderICAO(trimmed); got == icao || got == "" {
+		if got := headerStation(trimmed); got == icao || got == "" {
 			matched = append(matched, trimmed)
 			found = found || got == icao
 		}
 	}
 	// an answer without any line of the station, such as a web page, is never stored as weather
 	if !found {
-		return "", fmt.Errorf("%w: metar payload contains no report for %s", ErrStationMismatch, icao)
+		return "", fmt.Errorf("%w: metar payload contains no report for %q", ErrStationMismatch, icao)
 	}
 	return strings.Join(matched, "\n"), nil
 }
 
-func validateTafStation(icao, text string) (string, error) {
-	rejoined := RejoinTafLines(text)
-	lines := strings.Split(rejoined, "\n")
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
+// filterTafReportsForStation is filterMetarLinesForStation for reports which may span several lines.
+func filterTafReportsForStation(icao, text string) (string, error) {
+	var matched []string
+	found, dropped := false, false
+	for _, report := range splitTafReports(text) {
+		got := headerStation(report)
+		if got != icao && got != "" {
+			dropped = true
 			continue
 		}
-		if got := extractTafHeaderICAO(trimmed); got != icao {
-			return "", fmt.Errorf("%w: taf header station %q does not match requested %s",
-				ErrStationMismatch, got, icao)
+		// the end of the report before may have been told only by the dropped one
+		if last := len(matched) - 1; dropped && last >= 0 && !strings.HasSuffix(matched[last], "=") {
+			matched[last] += "="
 		}
+		dropped = false
+		matched = append(matched, report)
+		found = found || got == icao
 	}
-	return text, nil
+	if !found {
+		return "", fmt.Errorf("%w: taf payload contains no report for %q", ErrStationMismatch, icao)
+	}
+	return strings.Join(matched, "\n"), nil
 }
 
-func extractMetarHeaderICAO(line string) string {
+// headerStation returns the station of a report, or "" when the line has no header which can be read. A group such
+// as TSRA has the shape of a station, so the report kind has to precede it, or an issue time, NIL or CNL has to
+// follow. A validity is not enough: it also follows a mistyped TEMPO or BECMG.
+func headerStation(line string) string {
 	tokens := strings.Fields(cleanRawReport(line))
 	idx := 0
-	if idx < len(tokens) && (tokens[idx] == ReportKindMetar || tokens[idx] == ReportKindSpeci) {
+	for idx < len(tokens) && isReportKind(tokens[idx]) {
 		idx++
 	}
+	named := idx > 0
 	for idx < len(tokens) && isHeaderModifier(tokens[idx]) {
 		idx++
 	}
-	if idx < len(tokens) && isICAO(tokens[idx]) {
+	if idx >= len(tokens) || !isICAO(tokens[idx]) {
+		return ""
+	}
+	if named || (idx+1 < len(tokens) && followsStation(tokens[idx+1])) {
 		return tokens[idx]
 	}
 	return ""
 }
 
-func extractTafHeaderICAO(line string) string {
-	tokens := strings.Fields(cleanRawReport(line))
-	idx := 0
-	if idx < len(tokens) && tokens[idx] == ReportKindTaf {
-		idx++
-	}
-	for idx < len(tokens) && isHeaderModifier(tokens[idx]) {
-		idx++
-	}
-	if idx < len(tokens) && isICAO(tokens[idx]) {
-		return tokens[idx]
-	}
-	return ""
+func followsStation(token string) bool {
+	return isTimestampZ(token) || token == tokNil || token == tokCnl
 }
 
 func parseRetryAfter(resp *http.Response, now time.Time) time.Duration {
