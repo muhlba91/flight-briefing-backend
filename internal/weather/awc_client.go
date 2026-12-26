@@ -241,8 +241,12 @@ func (c *AWCClient) storeCache(key string, res FetchResult, metarInterval time.D
 
 func (c *AWCClient) storeFailureCooldown(key string, now time.Time, fetchErr error, retryAfter time.Duration) {
 	cooldown := defaultFailureCooldown
-	if retryAfter > 0 {
+	switch {
+	case retryAfter > 0:
 		cooldown = min(retryAfter, maxRetryAfter)
+	// the answer arrived, so it is cached like any other one which cannot be read
+	case errors.Is(fetchErr, ErrInvalidWeatherText):
+		cooldown = c.cfg.CacheRecheck
 	}
 
 	c.mu.Lock()
