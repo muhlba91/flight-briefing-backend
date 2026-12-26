@@ -358,3 +358,15 @@ func TestEvaluateStationHours_AndMetarStaleAt(t *testing.T) {
 		assert.Equal(t, *availBefore.ClosesAt, staleAtSS)
 	})
 }
+
+func TestSelectStations_UnknownPinsFallBackToTheAutomaticChoice(t *testing.T) {
+	t.Parallel()
+
+	ad := weather.AerodromeRef{ICAO: "LZA1", Lat: 47.5, Lon: 14.5, OwnMetar: true}
+	stations := []weather.Station{{ICAO: "LZA1", Lat: 47.5, Lon: 14.5, Reports: []string{"metar"}}}
+	pins := []weather.StationPin{{AerodromeICAO: "LZA1", StationICAO: "LZX7", Role: "reference"}}
+
+	selected := weather.SelectStations(ad, pins, stations, 25, 1500)
+	require.Len(t, selected, 1)
+	assert.Equal(t, "LZA1", selected[0].Station.ICAO)
+}

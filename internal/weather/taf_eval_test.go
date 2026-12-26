@@ -1835,3 +1835,23 @@ later_features:
   - "NOTAMs"
 `
 }
+
+func TestMergeCheck_AnUnknownCeilingStaysKnownAsSuch(t *testing.T) {
+	t.Parallel()
+
+	ceiling := 4500
+	unknown := weather.CheckRating{
+		Rating: weather.RatingPurple, SubType: weather.SubTypeIncomplete, CeilingUnknown: true,
+	}
+	measured := weather.CheckRating{
+		Rating: weather.RatingPurple, SubType: weather.SubTypeIncomplete, AdjustedCeilingFt: &ceiling,
+	}
+	for _, merged := range []weather.CheckRating{
+		weather.MergeCheckForTest(unknown, measured),
+		weather.MergeCheckForTest(measured, unknown),
+	} {
+		assert.True(t, merged.CeilingUnknown)
+		require.NotNil(t, merged.AdjustedCeilingFt)
+		assert.Equal(t, ceiling, *merged.AdjustedCeilingFt)
+	}
+}

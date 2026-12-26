@@ -1040,28 +1040,34 @@ func formatAssumedReason(designator string, wc WindInput, usedTieBreaker bool) s
 	return fmt.Sprintf("assumed RWY %s (most favorable wind)", designator)
 }
 
+// applyWindowModifier caps the rating of a wind which need not occur at the time of the flight at amber. It never
+// ranks a stronger wind better than a weaker one, so every rating with a gust beyond red becomes plain amber too.
 func applyWindowModifier(res CheckResult, sourceKind string) CheckResult {
+	overRed := res.Rating == RatingRed ||
+		(res.ExceedsRed && (res.Rating == RatingAmber || res.Rating == RatingPurple))
+	judgement := res.Rating == RatingPurple && res.SubType == SubTypeJudgement
+
+	var (
+		note   string
+		capped bool
+	)
 	switch sourceKind {
 	case SourceTafTempoOuter, SourceMetarTempoOuter:
-		if res.Rating == RatingRed {
-			res.Rating = RatingAmber
-			res.Reason += " (TEMPO outside core window)"
-		}
+		note, capped = " (TEMPO outside core window)", overRed
 	case SourceTafProb:
-		if res.Rating == RatingRed || (res.Rating == RatingPurple && res.SubType == SubTypeJudgement) {
-			res.Rating = RatingAmber
-			res.SubType = ""
-			res.ExceedsRed = false
-			res.Reason += " (PROB30/40)"
-		}
+		note, capped = " (PROB30/40)", overRed || judgement || res.Rating == RatingAmber
 	case SourceTafBecmgTransition, SourceMetarBecmgTransition:
-		if res.Rating == RatingRed || (res.Rating == RatingPurple && res.SubType == SubTypeJudgement) {
-			res.Rating = RatingAmber
-			res.SubType = ""
-			res.ExceedsRed = false
-			res.Reason += " (BECMG in transition)"
-		}
+		note, capped = " (BECMG in transition)", overRed || judgement
 	}
+	if !capped {
+		return res
+	}
+	if res.Rating != RatingAmber {
+		res.Rating = RatingAmber
+		res.SubType = ""
+	}
+	res.ExceedsRed = false
+	res.Reason += note
 	return res
 }
 

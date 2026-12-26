@@ -24,9 +24,19 @@ const (
 )
 
 const (
-	// maxListedFutureLines and maxFutureLineBytes limit the report lines from the future which are listed per station.
-	maxListedFutureLines = 3
-	maxFutureLineBytes   = 200
+	// maxListedSkippedLines and the byte limits bound the skipped reports which are listed per station. A TAF has
+	// the higher limit, as a hazard can be in its last change group.
+	maxListedSkippedLines = 3
+	maxSkippedMetarBytes  = 200
+	maxSkippedTafBytes    = 1000
+
+	capReasonFutureReport = "weather report with an issue time in the future"
+	capReasonTafDates     = "TAF whose validity dates cannot be confirmed"
+	capReasonSameTime     = "differing weather reports with the same issue time"
+	capReasonUnreadable   = "unreadable TAF"
+
+	itemSameTime      = "further report with the same issue time"
+	conditionSameTime = "with the same issue time"
 )
 
 type preparedMetar struct {
@@ -50,21 +60,23 @@ type preparedTaf struct {
 }
 
 type aerodromeWeatherContext struct {
-	aerodrome              AerodromeEvalInput
-	inputs                 []SnapshotInput
-	notChecked             []NotCheckedItem
-	missingItems           []InputsStatusMissingItem
-	ratedMetars            []preparedMetar
-	overlappingTafs        []preparedTaf
-	hasCoveringTaf         bool
-	tafSubstitute          string
-	metarSubstitute        string
-	requiresCurrentMetar   bool
-	hasCurrentOwnOrRefMet  bool
-	distantProxyOnly       bool
-	hasUnknownTokens       bool
-	hasUsableWeather       bool
-	futureInputs           []InputsStatusMissingItem
+	aerodrome             AerodromeEvalInput
+	inputs                []SnapshotInput
+	notChecked            []NotCheckedItem
+	missingItems          []InputsStatusMissingItem
+	ratedMetars           []preparedMetar
+	overlappingTafs       []preparedTaf
+	hasCoveringTaf        bool
+	tafSubstitute         string
+	metarSubstitute       string
+	requiresCurrentMetar  bool
+	hasCurrentOwnOrRefMet bool
+	distantProxyOnly      bool
+	hasUnknownTokens      bool
+	hasUsableWeather      bool
+	// failedInputs are reports which cannot be trusted, failedCapReason says why they bar green
+	failedInputs           []InputsStatusMissingItem
+	failedCapReason        string
 	hasUncoveredTaf        bool
 	uncoveredTafs          []uncoveredTaf
 	weatherGapCapReason    string
@@ -127,6 +139,11 @@ func prepareAerodromeWeather(
 			ID:     mustUUIDv7(),
 			Item:   fmt.Sprintf("pinned station %s not found in active reference seed", stICAO),
 			Reason: ReasonMissing,
+		})
+		wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
+			Subject: stICAO,
+			Source:  sourceReference,
+			Status:  InputStatusMissing,
 		})
 	}
 
@@ -264,12 +281,16 @@ func recordStationFetchOrParseFailure(
 	}
 	if parseErr != nil {
 		rec.Status = InputStatusFailed
+		// an unreadable TAF can hold any hazard; for a METAR the caller decides by the station
+		if source == sourceTaf {
+			wctx.hasUnknownTokens = true
+		}
 		var future *weather.FutureIssueError
 		if errors.As(parseErr, &future) {
 			raw := rawText
 			rec.Payload = &raw
 			wctx.inputs = append(wctx.inputs, rec)
-			recordFutureMetarLines(wctx, stationICAO, future.Lines)
+			recordFutureLines(wctx, stationICAO, source, future.Lines)
 			return true
 		}
 		if errors.Is(parseErr, weather.ErrInvalidWeatherText) {
@@ -345,9 +366,10 @@ func processStationMetar(
 		nowUTC,
 	)
 
+	counts := shouldIncludeMetarForRating(wctx, cat, mode)
 	// an unreadable line may be the newest report, whether another one could be read or not
 	hasUnreadable := sr.MetarParseErr != nil || (sr.Metar != nil && len(sr.Metar.SkippedUnparseableLines) > 0)
-	if hasUnreadable && shouldIncludeMetarForRating(wctx, cat, mode) {
+	if hasUnreadable && counts {
 		wctx.hasUnknownTokens = true
 	}
 
@@ -364,18 +386,23 @@ func processStationMetar(
 	}
 	// before the checks of the chosen report, so that the gap is listed also when that one is stale or NIL
 	if sr.Metar != nil {
-		recordFutureMetarLines(wctx, stICAO, sr.Metar.SkippedFutureLines)
+		recordFutureLines(wctx, stICAO, sourceMetar, sr.Metar.SkippedFutureLines)
 		recordUnparseableMetarLines(wctx, stICAO, sr.Metar.SkippedUnparseableLines)
+		recordSameTimeMetars(wctx, stICAO, sr.Metar.SameTime, counts)
 		if isIssuedInFuture(sr.Metar.IssuedAtUTC, nowUTC) {
 			raw := metarText(sr)
 			rec.Status = InputStatusFailed
 			rec.Payload = &raw
 			wctx.inputs = append(wctx.inputs, rec)
-			recordFutureMetarLines(wctx, stICAO, []string{raw})
+			recordFutureLines(wctx, stICAO, sourceMetar, []string{raw})
 			return
 		}
 	}
 	if sr.Metar == nil || sr.Metar.IsNil || sr.Metar.IsCanceled {
+		// what follows NIL or CNL can be a hazard
+		if sr.Metar != nil && recordUnknownMetarTokens(wctx, stICAO, sr.Metar) && counts {
+			wctx.hasUnknownTokens = true
+		}
 		handleMissingMetar(wctx, &rec, st, nowUTC)
 		return
 	}
@@ -399,30 +426,45 @@ func processStationMetar(
 	rec.Status = InputStatusOK
 	wctx.inputs = append(wctx.inputs, rec)
 
-	hasUnknown := recordUnknownMetarTokens(wctx, stICAO, sr.Metar)
-	if !shouldIncludeMetarForRating(wctx, cat, mode) {
-		return
+	// which of several reports with one issue time holds is unknown: the hazards of all count
+	for _, metar := range append([]*weather.Metar{sr.Metar}, sr.Metar.SameTime...) {
+		hasUnknown := recordUnknownMetarTokens(wctx, stICAO, metar)
+		if counts {
+			recordRatedMetar(wctx, inputID, st, metar, ad, staleAt, hasUnknown, mode, thresholds)
+		}
 	}
+}
 
-	recordRatedMetar(wctx, inputID, sr, ad, staleAt, hasUnknown, mode, thresholds)
+// recordSameTimeMetars lists the further METAR lines of the issue time of the chosen one. As an unreadable line,
+// they bar green only while the METAR of the station counts for the rating.
+func recordSameTimeMetars(wctx *aerodromeWeatherContext, stICAO string, others []*weather.Metar, counts bool) {
+	lines := make([]string, 0, len(others))
+	for _, other := range others {
+		lines = append(lines, other.RawText)
+	}
+	capReason := ""
+	if counts {
+		capReason = capReasonSameTime
+	}
+	recordSkippedLines(wctx, stICAO, sourceMetar, lines, capReason, itemSameTime, conditionSameTime)
 }
 
 func recordRatedMetar(
 	wctx *aerodromeWeatherContext,
 	inputID uuid.UUID,
-	sr StationReportInput,
+	st weather.SelectedStation,
+	metar *weather.Metar,
 	ad AerodromeEvalInput,
 	staleAt time.Time,
 	hasUnknown bool,
 	mode metarEvalMode,
 	thresholds weather.TafThresholds,
 ) {
-	st := sr.Selected
 	stICAO := st.Station.ICAO
 	cat := st.Category
 
 	evalRes, evalErr := weather.EvaluateMetarWithTrendsAt(weather.MetarEvalInput{
-		Metar:          sr.Metar,
+		Metar:          metar,
 		WindowStartUTC: ad.WindowStart.UTC(),
 		WindowEndUTC:   ad.WindowEnd.UTC(),
 		CoreStartUTC:   ad.CoreStart.UTC(),
@@ -436,7 +478,7 @@ func recordRatedMetar(
 		return
 	}
 
-	if metarHasWeatherUnknown(sr.Metar, evalRes.OverlappingTrends) {
+	if metarHasWeatherUnknown(metar, evalRes.OverlappingTrends) {
 		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
 			ID:     mustUUIDv7(),
 			Item:   reasonWeatherSensorInop,
@@ -454,7 +496,7 @@ func recordRatedMetar(
 	wctx.ratedMetars = append(wctx.ratedMetars, preparedMetar{
 		inputID:        inputID,
 		selected:       st,
-		metar:          sr.Metar,
+		metar:          metar,
 		eval:           evalRes,
 		staleAt:        staleAt,
 		hasUnknownToks: hasUnknown,
@@ -504,40 +546,84 @@ func isIssuedInFuture(issued, nowUTC time.Time) bool {
 	return issued.After(nowUTC.UTC().Add(weather.MaxIssueLead))
 }
 
-// recordFutureMetarLines lists skipped lines with their text, so that a hazard in them can be read. Number and length
+func recordFutureLines(wctx *aerodromeWeatherContext, stICAO, source string, lines []string) {
+	recordSkippedLines(wctx, stICAO, source, lines, capReasonFutureReport,
+		"report line with an issue time in the future", "with an issue time in the future")
+}
+
+// recordSkippedLines lists skipped reports with their text, so that a hazard in them can be read. Number and length
 // are limited, because the lines come from outside and stay in the snapshot.
-func recordFutureMetarLines(wctx *aerodromeWeatherContext, stICAO string, lines []string) {
-	for _, line := range lines[:min(len(lines), maxListedFutureLines)] {
-		if len(line) > maxFutureLineBytes {
-			// the cut may split a character, which the database rejects
-			line = strings.ToValidUTF8(line[:maxFutureLineBytes], "") + "..."
-		}
-		recordFutureReport(wctx, stICAO, sourceMetar, fmt.Sprintf(
-			"%s METAR report line with an issue time in the future: %s", stICAO, line,
-		))
+func recordSkippedLines(
+	wctx *aerodromeWeatherContext,
+	stICAO, source string,
+	lines []string,
+	capReason, what, condition string,
+) {
+	kind := strings.ToUpper(source)
+	limit := maxSkippedMetarBytes
+	if source == sourceTaf {
+		limit = maxSkippedTafBytes
 	}
-	if further := len(lines) - maxListedFutureLines; further > 0 {
+	for _, line := range lines[:min(len(lines), maxListedSkippedLines)] {
+		if len(line) > limit {
+			// the cut may split a character, which the database rejects
+			line = strings.ToValidUTF8(line[:limit], "") + "..."
+		}
+		recordFailedReport(wctx, stICAO, source, capReason, fmt.Sprintf("%s %s %s: %s", stICAO, kind, what, line))
+	}
+	if further := len(lines) - maxListedSkippedLines; further > 0 {
 		noun := "lines"
 		if further == 1 {
 			noun = "line"
 		}
-		recordFutureReport(wctx, stICAO, sourceMetar, fmt.Sprintf(
-			"%s METAR: %d further report %s with an issue time in the future", stICAO, further, noun,
+		recordFailedReport(wctx, stICAO, source, capReason, fmt.Sprintf(
+			"%s %s: %d further report %s %s", stICAO, kind, further, noun, condition,
 		))
 	}
 }
 
-func recordFutureReport(wctx *aerodromeWeatherContext, stationICAO, source, item string) {
-	wctx.futureInputs = append(wctx.futureInputs, InputsStatusMissingItem{
+// recordFailedReport lists a report which cannot be trusted. It bars green for the first reason given, and not at
+// all without one.
+func recordFailedReport(wctx *aerodromeWeatherContext, stationICAO, source, capReason, item string) {
+	wctx.failedInputs = append(wctx.failedInputs, InputsStatusMissingItem{
 		Subject: stationICAO,
 		Source:  source,
 		Status:  InputStatusFailed,
 	})
+	if wctx.failedCapReason == "" {
+		wctx.failedCapReason = capReason
+	}
 	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
 		ID:     mustUUIDv7(),
 		Item:   item,
 		Reason: ReasonMissing,
 	})
+}
+
+// recordSkippedTafs lists the reports of a TAF answer which did not become the forecast of the station, apart
+// from those which a newer one replaces.
+func recordSkippedTafs(wctx *aerodromeWeatherContext, stICAO string, taf *weather.Taf) {
+	if taf == nil {
+		return
+	}
+	recordFutureLines(wctx, stICAO, sourceTaf, taf.SkippedFutureLines)
+	recordSkippedLines(wctx, stICAO, sourceTaf, taf.SkippedUndatedLines, capReasonTafDates,
+		"report without an issue time, not rated", "without an issue time")
+	sameTime := make([]string, 0, len(taf.SameTime))
+	for _, other := range taf.SameTime {
+		sameTime = append(sameTime, other.RawText)
+	}
+	capReason, what, condition := capReasonSameTime, itemSameTime, conditionSameTime
+	if taf.IssuedAtUTC.IsZero() {
+		capReason, what, condition = capReasonTafDates, "further report without an issue time", "without an issue time"
+	}
+	recordSkippedLines(wctx, stICAO, sourceTaf, sameTime, capReason, what, condition)
+	recordUnreadableTafs(wctx, stICAO, taf.SkippedUnparseableLines)
+}
+
+func recordUnreadableTafs(wctx *aerodromeWeatherContext, stICAO string, reports []string) {
+	recordSkippedLines(wctx, stICAO, sourceTaf, reports, capReasonUnreadable,
+		"unreadable report", "which cannot be read")
 }
 
 func recordUnknownMetarTokens(wctx *aerodromeWeatherContext, stICAO string, m *weather.Metar) bool {
@@ -590,14 +676,25 @@ func processStationTaf(
 	rec := newStationSnapshotInput(inputID, sourceTaf, ad.Aerodrome.ICAO, st, sr.TafFetchedAt, nowUTC)
 
 	if recordStationFetchOrParseFailure(wctx, rec, stICAO, sourceTaf, sr.TafFetchErr, sr.TafParseErr, sr.TafRaw) {
+		// of an answer without any readable report, the texts are listed as next to a readable one
+		var unreadable *weather.UnreadableTafError
+		if errors.As(sr.TafParseErr, &unreadable) {
+			recordUnreadableTafs(wctx, stICAO, unreadable.Reports)
+		}
 		return
 	}
+	// before the checks of the chosen report, so that the gap is listed also when that one is stale or NIL
+	recordSkippedTafs(wctx, stICAO, sr.Taf)
 	// the validity may start in the future, the issue time may not; also for a NIL or CNL TAF
 	future := sr.Taf != nil && isIssuedInFuture(sr.Taf.IssuedAtUTC, nowUTC)
 	if future {
-		recordFutureReport(wctx, stICAO, sourceTaf, fmt.Sprintf("%s TAF issue time is in the future", stICAO))
+		recordFailedReport(wctx, stICAO, sourceTaf, capReasonFutureReport,
+			fmt.Sprintf("%s TAF issue time is in the future", stICAO))
 	}
 	if sr.Taf == nil || sr.Taf.IsNil || sr.Taf.IsCanceled {
+		if sr.Taf != nil && recordUnknownTafTokens(wctx, stICAO, sr.Taf) {
+			wctx.hasUnknownTokens = true
+		}
 		handleMissingTaf(wctx, &rec, st, ad, nowUTC)
 		return
 	}
@@ -627,17 +724,46 @@ func processStationTaf(
 	rec.Status = InputStatusOK
 	wctx.inputs = append(wctx.inputs, rec)
 
-	hasUnknown := recordUnknownTafTokens(wctx, stICAO, sr.Taf) || future
+	// which of several reports with one issue time holds is unknown: the hazards of all count and none covers
+	ambiguous := len(sr.Taf.SameTime) > 0
+	for _, taf := range append([]*weather.Taf{sr.Taf}, sr.Taf.SameTime...) {
+		if nowUTC.UTC().Before(taf.ValidToUTC) {
+			rateStationTaf(wctx, inputID, st, taf, ambiguous || future, ad, nowUTC, thresholds)
+		}
+	}
+}
+
+// rateStationTaf rates one forecast of a station. An untrusted TAF keeps its hazards, but covers nothing.
+func rateStationTaf(
+	wctx *aerodromeWeatherContext,
+	inputID uuid.UUID,
+	st weather.SelectedStation,
+	taf *weather.Taf,
+	untrusted bool,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	thresholds weather.TafThresholds,
+) {
+	stICAO := st.Station.ICAO
+	validFrom := taf.ValidFromUTC.UTC()
+	validTo := taf.ValidToUTC.UTC()
+
+	// recorded first, as a TAF with bad dates is listed as failed also when it is untrusted for another reason
+	untrusted = recordTafDateProblem(wctx, stICAO, taf, nowUTC) || untrusted
+	hasUnknown := recordUnknownTafTokens(wctx, stICAO, taf) || untrusted
 	inValidity := intervalsOverlap(validFrom, validTo, ad.WindowStart.UTC(), ad.WindowEnd.UTC())
-	if validFrom.After(ad.WindowStart.UTC()) || validTo.Before(ad.WindowEnd.UTC()) || !inValidity {
+	switch {
+	case untrusted:
+		wctx.hasUncoveredTaf = wctx.hasUncoveredTaf || !inValidity
+	case validFrom.After(ad.WindowStart.UTC()) || validTo.Before(ad.WindowEnd.UTC()) || !inValidity:
 		recordUncoveredTaf(wctx, st, ad, inValidity, nowUTC)
 	}
-	if !inValidity && !sr.Taf.HasOutOfValidityGroup {
+	if !inValidity && !taf.HasOutOfValidityGroup {
 		return
 	}
 
 	evalRes, evalErr := weather.EvaluateTafAt(weather.TafEvalInput{
-		Taf:            sr.Taf,
+		Taf:            taf,
 		TargetTimeUTC:  ad.TargetTime.UTC(),
 		WindowStartUTC: ad.WindowStart.UTC(),
 		WindowEndUTC:   ad.WindowEnd.UTC(),
@@ -658,12 +784,23 @@ func processStationTaf(
 	wctx.overlappingTafs = append(wctx.overlappingTafs, preparedTaf{
 		inputID:        inputID,
 		selected:       st,
-		taf:            sr.Taf,
+		taf:            taf,
 		eval:           evalRes,
 		staleAt:        validTo,
 		hasUnknownToks: hasUnknown,
-		coversWindow:   inValidity && !evalRes.OutsideValidity,
+		coversWindow:   inValidity && !evalRes.OutsideValidity && !untrusted,
 	})
+}
+
+// recordTafDateProblem lists a TAF whose dates cannot be trusted, and reports whether it did. An issue time in the
+// future is listed before.
+func recordTafDateProblem(wctx *aerodromeWeatherContext, stICAO string, taf *weather.Taf, nowUTC time.Time) bool {
+	problem := taf.DateProblem(nowUTC)
+	if problem == "" || isIssuedInFuture(taf.IssuedAtUTC, nowUTC) {
+		return false
+	}
+	recordFailedReport(wctx, stICAO, sourceTaf, capReasonTafDates, fmt.Sprintf("%s TAF %s", stICAO, problem))
+	return true
 }
 
 // recordUncoveredTaf records a TAF which does not cover the whole window. Without any overlap and with its next issue
@@ -760,15 +897,15 @@ func expectedTaf(st weather.Station, windowEnd, nowUTC time.Time) (bool, *time.T
 func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 	resolveCoveringTaf(wctx)
 	recordUncoveredTafs(wctx)
-	recordFutureInputs(wctx)
+	recordFailedInputs(wctx)
 	summarizeWeatherSources(wctx)
 	applyTafSubstituteLabel(wctx)
 
 	switch {
 	case wctx.distantProxyOnly:
 		wctx.weatherGapCapReason = "only distant proxy station available"
-	case len(wctx.futureInputs) > 0:
-		wctx.weatherGapCapReason = "weather report with an issue time in the future"
+	case wctx.failedCapReason != "":
+		wctx.weatherGapCapReason = wctx.failedCapReason
 	case wctx.hasUnknownTokens:
 		wctx.weatherGapCapReason = "unrecognized group in weather report"
 	case wctx.requiresCurrentMetar && !wctx.hasCurrentOwnOrRefMet:
@@ -779,15 +916,11 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 }
 
 // recordUncoveredTafs lists the TAFs which do not cover the flight window. When an own or reference TAF does,
-// only the one of the aerodrome itself is listed, which then names its substitute. One issued in the
-// future is already listed as failed.
+// only the one of the aerodrome itself is listed, which then names its substitute.
 func recordUncoveredTafs(wctx *aerodromeWeatherContext) {
 	const windowLayout = "021504Z"
 	for _, u := range wctx.uncoveredTafs {
-		isFuture := slices.ContainsFunc(wctx.futureInputs, func(m InputsStatusMissingItem) bool {
-			return m.Subject == u.stationICAO && m.Source == sourceTaf
-		})
-		if wctx.hasCoveringTaf && (u.stationICAO != wctx.aerodrome.Aerodrome.ICAO || isFuture) {
+		if wctx.hasCoveringTaf && u.stationICAO != wctx.aerodrome.Aerodrome.ICAO {
 			continue
 		}
 		status, reason := InputStatusMissing, ReasonMissing
@@ -814,15 +947,15 @@ func recordUncoveredTafs(wctx *aerodromeWeatherContext) {
 	}
 }
 
-// recordFutureInputs adds a missing input for each future report, so that the summary does not call all inputs
+// recordFailedInputs adds a missing input for each untrusted report, so that the summary does not call all inputs
 // current, unless its station and source are listed already.
-func recordFutureInputs(wctx *aerodromeWeatherContext) {
-	for _, future := range wctx.futureInputs {
+func recordFailedInputs(wctx *aerodromeWeatherContext) {
+	for _, failed := range wctx.failedInputs {
 		listed := slices.ContainsFunc(wctx.missingItems, func(m InputsStatusMissingItem) bool {
-			return m.Subject == future.Subject && m.Source == future.Source
+			return m.Subject == failed.Subject && m.Source == failed.Source
 		})
 		if !listed {
-			wctx.missingItems = append(wctx.missingItems, future)
+			wctx.missingItems = append(wctx.missingItems, failed)
 		}
 	}
 }
@@ -993,6 +1126,10 @@ func evaluateCeilingCheck(
 	}
 
 	applyWeatherGapCap(merged, wctx)
+	// the elevation of another station comes from the reference data
+	if merged.stationCategory != weather.StationCategoryOwn {
+		merged.staleAt = minTimePtr(merged.staleAt, seedValidityEndTimestamp(in.Seed.ValidTo))
+	}
 	if merged.rating == RatingGreen && seedInvalid && merged.stationCategory != weather.StationCategoryOwn {
 		sub := SubTypeIncomplete
 		merged.rating = RatingPurple
@@ -1584,6 +1721,10 @@ func mergeWeatherCandidate(curr *mergedWeatherCheck, cand mergedWeatherCheck) *m
 		winner.tafTrendRating = cand.tafTrendRating
 	}
 	winner.hasOwnOrRefSource = curr.hasOwnOrRefSource || cand.hasOwnOrRefSource
+	// as in the merge of TAF groups, a measured ceiling does not hide an unreadable one of the same rating
+	if curr.rating == RatingPurple && cand.rating == RatingPurple {
+		winner.ceilingUnknown = curr.ceilingUnknown || cand.ceilingUnknown
+	}
 	winner.inputIDs = combinedIDs
 	winner.staleAt = earliestStale
 	return &winner
@@ -1602,6 +1743,9 @@ func isWeatherNumericallyWorse(cand, curr mergedWeatherCheck) bool {
 	}
 	if cand.visM != nil && curr.visM != nil {
 		return *cand.visM < *curr.visM
+	}
+	if cand.visM != nil && curr.visM == nil {
+		return true
 	}
 	if cand.dewSpreadC != nil && curr.dewSpreadC != nil {
 		return *cand.dewSpreadC < *curr.dewSpreadC

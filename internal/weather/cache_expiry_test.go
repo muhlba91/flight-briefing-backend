@@ -271,3 +271,27 @@ func TestAWCClient_FailedFetchIsRememberedFiveSeconds(t *testing.T) {
 		assert.Equal(t, step.hits, hits.Load())
 	}
 }
+
+func TestAWCClient_TafWithoutUsableForecastIsRechecked(t *testing.T) {
+	t.Parallel()
+
+	const good = "TAF LZA1 191100Z 1912/2012 31006KT CAVOK="
+	ttl := weather.DefaultTafTTL
+	for _, tc := range []cacheCase{
+		{name: "usable", body: good, lifetime: ttl},
+		{name: "two usable", body: "TAF LZA1 190500Z 1906/2006 31006KT CAVOK=\n" + good, lifetime: ttl},
+		{name: "no issue time", body: "TAF LZA1 1912/2012 31006KT CAVOK", lifetime: time.Minute},
+		{name: "validity long after the issue time", body: "TAF LZA1 191100Z 2112/2212 31006KT CAVOK", lifetime: time.Minute},
+		{
+			name: "validity long after now", body: "TAF LZA1 191305Z 2013/2113 31006KT CAVOK", fetched: -5 * time.Minute,
+			lifetime: time.Minute,
+		},
+		{name: "unreadable report", body: good + "\nTAF LZA1 191200Z XXXX", lifetime: time.Minute},
+		{name: "future report", body: good + "\nTAF LZA1 191400Z 1914/2014 31006KT CAVOK", lifetime: time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertCachedFor(t, scheduleConfig(), weather.FetchKindTaf, tc)
+		})
+	}
+}

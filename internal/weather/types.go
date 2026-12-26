@@ -188,6 +188,9 @@ type Metar struct {
 	SkippedUnparseableLines []string `json:"skipped_unparseable_lines,omitempty"`
 	// SkippedFutureLines lists lines of a multi-line payload issued more than MaxIssueLead in the future.
 	SkippedFutureLines []string `json:"skipped_future_lines,omitempty"`
+	// SameTime lists the other lines of a payload which have the issue time of this one, differ from it and
+	// neither replace it nor are replaced by it, so that which of them holds is unknown.
+	SameTime []*Metar `json:"same_time,omitempty"`
 }
 
 // TemperatureExtreme holds a parsed TAF TX (max) or TN (min) forecast temperature group.
@@ -256,6 +259,31 @@ type Taf struct {
 	HasCorruptGroup bool `json:"has_corrupt_group,omitempty"`
 	// HasOutOfValidityGroup is true when any change group falls outside [ValidFromUTC, ValidToUTC].
 	HasOutOfValidityGroup bool `json:"has_out_of_validity_group,omitempty"`
+	// SkippedUnparseableLines lists the reports of a payload of several which failed to parse.
+	SkippedUnparseableLines []string `json:"skipped_unparseable_lines,omitempty"`
+	// SkippedFutureLines lists the other reports of a payload issued more than MaxIssueLead in the future.
+	SkippedFutureLines []string `json:"skipped_future_lines,omitempty"`
+	// SkippedUndatedLines lists the other reports of a payload without an issue time, which cannot be ordered.
+	SkippedUndatedLines []string `json:"skipped_undated_lines,omitempty"`
+	// SameTime lists the other reports of a payload which have the issue time of this one, or none as this one, differ
+	// from it and neither replace it nor are replaced by it, so that which of them holds is unknown.
+	SameTime []*Taf `json:"same_time,omitempty"`
+}
+
+// DateProblem says why the validity dates of the TAF cannot be trusted at nowUTC, as words which follow "TAF", or
+// is empty. Such a TAF never rates green and does not cover a flight window.
+// nowUTC: Current UTC time.
+func (t *Taf) DateProblem(nowUTC time.Time) string {
+	switch {
+	case t.IssuedAtUTC.IsZero():
+		return "has no issue time, so its validity dates cannot be confirmed"
+	case t.ValidFromUTC.Sub(t.IssuedAtUTC) > MaxTafValidityLead:
+		return "validity starts more than 24 h after its issue time"
+	case t.ValidFromUTC.Sub(nowUTC) > MaxTafValidityLead:
+		return "validity starts more than 24 h from now"
+	default:
+		return ""
+	}
 }
 
 // TafSegment represents one resolved interval on the prevailing TAF timeline.

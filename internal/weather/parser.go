@@ -143,7 +143,7 @@ func ParseTaf(raw string, anchorUTC time.Time) (*Taf, error) {
 // Timestamps are compared across valid, NIL, and CNL reports together so a newer NIL/CNL report is never
 // silently dropped in favor of an older observation. Any non-empty unparseable lines are recorded on the
 // returned Metar in SkippedUnparseableLines, lines issued more than MaxIssueLead after anchorUTC in
-// SkippedFutureLines.
+// SkippedFutureLines, and differing reports with the same issue time, of which none replaces the other, in SameTime.
 // rawLines: Newline-delimited raw METAR/SPECI reports for a single station.
 // anchorUTC: Current UTC time, used to resolve day/hour rollovers and to skip future reports.
 func SelectLatestMetar(rawLines string, anchorUTC time.Time) (*Metar, error) {
@@ -154,7 +154,7 @@ func SelectLatestMetar(rawLines string, anchorUTC time.Time) (*Metar, error) {
 	lines := strings.Split(normalized, "\n")
 
 	var (
-		best        *Metar
+		current     []*Metar
 		unparseable []string
 		future      []string
 		lastErr     error
@@ -175,12 +175,11 @@ func SelectLatestMetar(rawLines string, anchorUTC time.Time) (*Metar, error) {
 			future = append(future, trimmed)
 			continue
 		}
-		if metarSupersedes(parsed, best) {
-			best = parsed
-		}
+		current = append(current, parsed)
 	}
 
-	if best != nil {
+	if best, sameTime := latestReport(current); best != nil {
+		best.SameTime = sameTime
 		if len(unparseable) > 0 {
 			best.SkippedUnparseableLines = unparseable
 		}
@@ -196,24 +195,185 @@ func SelectLatestMetar(rawLines string, anchorUTC time.Time) (*Metar, error) {
 	return nil, ErrNoValidMetar
 }
 
-func metarSupersedes(cand, current *Metar) bool {
-	if current == nil {
+// SelectLatestTaf parses a response of one or more TAFs report by report and returns the latest one, in the order
+// of SelectLatestMetar. A report issued more than MaxIssueLead after anchorUTC is returned only when there is no
+// readable one which is current or has no issue time. The reports which are skipped are recorded on the returned Taf.
+// raw: The TAF reports of a single station, each of which may span several lines.
+// anchorUTC: Current UTC time, used to resolve day/hour rollovers and to skip future reports.
+func SelectLatestTaf(raw string, anchorUTC time.Time) (*Taf, error) {
+	if err := validateWeatherText(raw); err != nil {
+		return nil, err
+	}
+
+	var (
+		dated, future, undated []*Taf
+		unparseable            []string
+		lastErr                error
+	)
+	for _, report := range splitTafReports(raw) {
+		parsed, err := ParseTaf(report, anchorUTC)
+		switch {
+		case err != nil:
+			lastErr = err
+			unparseable = append(unparseable, report)
+		case parsed.IssuedAtUTC.IsZero():
+			undated = append(undated, parsed)
+		case parsed.IssuedAtUTC.After(anchorUTC.Add(MaxIssueLead)):
+			future = append(future, parsed)
+		default:
+			dated = append(dated, parsed)
+		}
+	}
+
+	best, sameTime := latestReport(dated)
+	if best == nil {
+		best, sameTime = latestReport(undated)
+	}
+	if best == nil {
+		best, sameTime = latestReport(future)
+	}
+	if best == nil {
+		if lastErr != nil {
+			return nil, fmt.Errorf("%w: %w", ErrNoValidTaf, &UnreadableTafError{Reports: unparseable, err: lastErr})
+		}
+		return nil, ErrNoValidTaf
+	}
+	best.SkippedUnparseableLines = unparseable
+	rated := append([]*Taf{best}, sameTime...)
+	best.SkippedFutureLines = unratedTexts(future, rated)
+	best.SkippedUndatedLines = unratedTexts(undated, rated)
+	best.SameTime = sameTime
+	return best, nil
+}
+
+// splitTafReports cuts a payload before each line which starts a report, and after each line which ends in "=".
+func splitTafReports(raw string) []string {
+	var reports []string
+	ended := true
+	for line := range strings.SplitSeq(raw, "\n") {
+		// indentation says nothing: a report may be indented as well as a continuation line
+		line = strings.TrimSpace(line)
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if ended || fields[0] == ReportKindTaf || isHeaderModifier(fields[0]) || headerStation(line) != "" {
+			reports = append(reports, line)
+		} else {
+			reports[len(reports)-1] += " " + line
+		}
+		ended = strings.HasSuffix(line, "=")
+	}
+	return reports
+}
+
+// weatherReport is a METAR or TAF as one of several of a station.
+type weatherReport interface {
+	comparable
+	version() reportVersion
+	text() string
+	// validUntil is the end of a forecast, and zero for an observation
+	validUntil() time.Time
+}
+
+// latestReport returns the report which no other one replaces, or nil, and those which it does not replace and
+// which differ from it and from each other. Of several such, it takes the one which is valid the longest, so that
+// the order of the payload does not decide whether the station has a current forecast.
+func latestReport[R weatherReport](reports []R) (R, []R) {
+	var best, none R
+	for _, r := range reports {
+		if best == none || r.version().supersedes(best.version()) ||
+			(!best.version().supersedes(r.version()) && r.validUntil().After(best.validUntil())) {
+			best = r
+		}
+	}
+	if best == none {
+		return none, nil
+	}
+
+	var others []R
+	seen := map[string]bool{reportContent(best.text()): true}
+	for _, r := range reports {
+		content := reportContent(r.text())
+		if !seen[content] && !best.version().supersedes(r.version()) {
+			seen[content] = true
+			others = append(others, r)
+		}
+	}
+	return best, others
+}
+
+// reportContent is the text of a report without what may differ between copies of it: white space, a trailing "=",
+// which is cut off already, and the leading report kind.
+func reportContent(text string) string {
+	fields := strings.Fields(text)
+	for len(fields) > 0 && isReportKind(fields[0]) {
+		fields = fields[1:]
+	}
+	return strings.Join(fields, " ")
+}
+
+// unratedTexts returns the texts of the reports which are neither rated nor a copy of a rated one, copies once.
+func unratedTexts(tafs, rated []*Taf) []string {
+	seen := make(map[string]bool, len(rated)+len(tafs))
+	for _, taf := range rated {
+		seen[reportContent(taf.RawText)] = true
+	}
+	var texts []string
+	for _, taf := range tafs {
+		if content := reportContent(taf.RawText); !seen[content] {
+			seen[content] = true
+			texts = append(texts, taf.RawText)
+		}
+	}
+	return texts
+}
+
+// reportVersion is what decides which of two reports of a station replaces the other.
+type reportVersion struct {
+	issuedAt   time.Time
+	isCanceled bool
+	isNil      bool
+	modifiers  []string
+}
+
+func (t *Taf) version() reportVersion {
+	return reportVersion{t.IssuedAtUTC, t.IsCanceled, t.IsNil, t.Modifiers}
+}
+
+func (t *Taf) text() string { return t.RawText }
+
+func (t *Taf) validUntil() time.Time { return t.ValidToUTC }
+
+func (m *Metar) version() reportVersion {
+	return reportVersion{m.IssuedAtUTC, m.IsCanceled, m.IsNil, m.Modifiers}
+}
+
+func (m *Metar) text() string { return m.RawText }
+
+func (m *Metar) validUntil() time.Time { return time.Time{} }
+
+func (v reportVersion) supersedes(current reportVersion) bool {
+	// without issue times nothing shows which report is newer, so only a forecast replaces one without any
+	if v.issuedAt.IsZero() && current.issuedAt.IsZero() {
+		return v.hasForecast() && !current.hasForecast()
+	}
+	if v.issuedAt.After(current.issuedAt) {
 		return true
 	}
-	if cand.IssuedAtUTC.After(current.IssuedAtUTC) {
-		return true
-	}
-	if !cand.IssuedAtUTC.Equal(current.IssuedAtUTC) {
+	if !v.issuedAt.Equal(current.issuedAt) {
 		return false
 	}
-	if cand.IsCanceled != current.IsCanceled {
-		return cand.IsCanceled
+	if v.isCanceled != current.isCanceled {
+		return v.isCanceled
 	}
-	if cand.IsNil != current.IsNil {
-		return !cand.IsNil
+	if v.isNil != current.isNil {
+		return !v.isNil
 	}
-	return isAmendedOrCorrected(cand.Modifiers) && !isAmendedOrCorrected(current.Modifiers)
+	return isAmendedOrCorrected(v.modifiers) && !isAmendedOrCorrected(current.modifiers)
 }
+
+func (v reportVersion) hasForecast() bool { return !v.isNil && !v.isCanceled }
 
 func isAmendedOrCorrected(mods []string) bool {
 	for _, m := range mods {
@@ -247,6 +407,10 @@ func splitRemarks(tokens []string) ([]string, string) {
 		}
 	}
 	return tokens, ""
+}
+
+func isReportKind(token string) bool {
+	return token == ReportKindMetar || token == ReportKindSpeci || token == ReportKindTaf
 }
 
 // isHeaderModifier reports whether a token before the station modifies the report, so that AUTO, which has the
@@ -862,7 +1026,8 @@ func hasFreezingPrecipCode(precip []string) bool {
 
 func parseTafHeader(tokens []string, anchorUTC time.Time, taf *Taf) (int, error) {
 	idx := 0
-	if idx < len(tokens) && tokens[idx] == ReportKindTaf {
+	// some answers repeat the report kind
+	for idx < len(tokens) && tokens[idx] == ReportKindTaf {
 		idx++
 	}
 	for idx < len(tokens) && isHeaderModifier(tokens[idx]) {

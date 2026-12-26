@@ -21,7 +21,8 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 		return EvalResult{}, ErrNilRules
 	}
 
-	seedInvalid, seedCapReason, seedNC, seedMissing := checkSeedValidity(in.Seed, in.ETD)
+	first, last := checkedSpan(in)
+	seedInvalid, seedCapReason, seedNC, seedMissing := checkSeedValidity(in.Seed, first, last)
 	seedStaleAt := seedValidityEndTimestamp(in.Seed.ValidTo)
 	pastWindow := isPastDepartureWindow(in)
 
@@ -67,6 +68,17 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 			Item:   itemBetweenAerodromes,
 			Reason: ReasonLaterPhase,
 		})
+		// their arrival times follow from ETD alone, so a departure far from it is not covered
+		if window := in.Rules.Defaults.ETAWindowMin; in.ETDBeforeMin > window || in.ETDAfterMin > window {
+			runtimeNotChecked = append(runtimeNotChecked, NotCheckedItem{
+				ID: mustUUIDv7(),
+				Item: fmt.Sprintf(
+					"Destination and alternate for a departure more than %d min before or after ETD",
+					window,
+				),
+				Reason: ReasonNotProvided,
+			})
+		}
 	}
 
 	if pastWindow {
@@ -284,7 +296,27 @@ func endGreenAtDeparturePhase(findings []Finding, ad AerodromeEvalInput, in Eval
 	}
 }
 
-func checkSeedValidity(seed SeedInfo, etdUTC time.Time) (bool, string, *NotCheckedItem, *InputsStatusMissingItem) {
+// checkedSpan returns the first and the last time which any check of the flight reads reference data for.
+func checkedSpan(in EvalInput) (time.Time, time.Time) {
+	first, last := in.ETD, in.ETD
+	for _, ad := range in.Aerodromes {
+		if ad.SameAsDestination || ad.OutOfSeed || ad.NoArrivalTime {
+			continue
+		}
+		if !ad.WindowStart.IsZero() && ad.WindowStart.Before(first) {
+			first = ad.WindowStart
+		}
+		if ad.WindowEnd.After(last) {
+			last = ad.WindowEnd
+		}
+	}
+	return first, last
+}
+
+func checkSeedValidity(
+	seed SeedInfo,
+	firstUTC, lastUTC time.Time,
+) (bool, string, *NotCheckedItem, *InputsStatusMissingItem) {
 	if !seed.Enabled {
 		return invalidSeedOutcome(
 			"Aerodrome and runway reference data (disabled)",
@@ -325,11 +357,10 @@ func checkSeedValidity(seed SeedInfo, etdUTC time.Time) (bool, string, *NotCheck
 		)
 	}
 
-	flightDay := truncateToUTCDate(etdUTC)
 	validFrom := truncateToUTCDate(*seed.ValidFrom)
 	validTo := truncateToUTCDate(*seed.ValidTo)
 
-	if flightDay.Before(validFrom) || flightDay.After(validTo) {
+	if truncateToUTCDate(firstUTC).Before(validFrom) || truncateToUTCDate(lastUTC).After(validTo) {
 		return invalidSeedOutcome(
 			fmt.Sprintf(
 				"Aerodrome and runway reference data (edition %s outside validity %s to %s)",

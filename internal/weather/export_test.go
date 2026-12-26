@@ -18,3 +18,10 @@ func PauseEndForTest(c *AWCClient) time.Time {
 	defer c.pause.mu.Unlock()
 	return c.pause.until
 }
+
+// MergeCheckForTest exposes mergeCheck to external tests.
+// a: The first rating of the check.
+// b: The second rating of the check.
+func MergeCheckForTest(a, b CheckRating) CheckRating {
+	return mergeCheck(a, b)
+}

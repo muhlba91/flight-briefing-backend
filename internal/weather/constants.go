@@ -108,6 +108,9 @@ const (
 
 	// MaxIssueLead is how far after the current time the issue time of a report may be, to allow for clock differences.
 	MaxIssueLead = 10 * time.Minute
+	// MaxTafValidityLead is how far after its issue time, or after the current time, the validity of a TAF may start.
+	// Its dates name no month, so a later start cannot be told from a wrong or an old one.
+	MaxTafValidityLead = 24 * time.Hour
 
 	// defaultPause is the length of the pause after a status 429 without a usable Retry-After header.
 	defaultPause = 5 * time.Second

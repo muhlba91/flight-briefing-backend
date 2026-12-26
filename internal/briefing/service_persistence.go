@@ -698,8 +698,10 @@ func (s *Service) applyTafFetchResult(
 		res,
 		fetchErr,
 		nowUTC,
-		weather.ParseTaf,
-		func(t *weather.Taf) (string, int) { return t.ReportKind, len(t.UnrecognizedTokens) },
+		weather.SelectLatestTaf,
+		func(t *weather.Taf) (string, int) {
+			return t.ReportKind, len(t.UnrecognizedTokens) + len(t.SkippedUnparseableLines)
+		},
 	)
 	rep.TafFetched = true
 	rep.TafFetchedAt = outcome.fetchedAt

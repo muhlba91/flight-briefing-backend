@@ -450,18 +450,15 @@ func resolveBecmgCheck(before, after CheckRating, settledOverlapsCore bool) Chec
 	if sevBefore > sevAfter {
 		return before
 	}
-	if sevAfter > sevBefore {
-		if settledOverlapsCore {
-			return after
-		}
-		if after.Rating == RatingRed || after.Rating == RatingAmber {
-			after.Rating = RatingAmber
-			after.Basis = BasisPersonal
-			after.Callout = calloutBecmgTransition
-		}
-		return after
+	if sevAfter == sevBefore {
+		return mergeCheck(before, after)
 	}
-	return before
+	if !settledOverlapsCore && (after.Rating == RatingRed || after.Rating == RatingAmber) {
+		after.Rating = RatingAmber
+		after.Basis = BasisPersonal
+		after.Callout = calloutBecmgTransition
+	}
+	return after
 }
 
 func applyOverlayModifier(c CheckRating, kind string, isProb, inCore bool) CheckRating {
@@ -811,26 +808,31 @@ func mergeCheck(a, b CheckRating) CheckRating {
 	if sb < sa {
 		return a
 	}
+	out := a
 	if isNumericallyWorse(b, a) {
-		return b
+		out = b
 	}
-	return a
+	if out.Rating == RatingPurple {
+		out.CeilingUnknown = a.CeilingUnknown || b.CeilingUnknown
+	}
+	return out
 }
 
+// isNumericallyWorse compares two ratings of one check with the same rank. A value is worse than none, as CAVOK
+// next to BKN030 has no ceiling.
 func isNumericallyWorse(cand, curr CheckRating) bool {
-	if cand.AdjustedCeilingFt != nil && curr.AdjustedCeilingFt != nil {
-		return *cand.AdjustedCeilingFt < *curr.AdjustedCeilingFt
+	switch {
+	case cand.AdjustedCeilingFt != nil:
+		return curr.AdjustedCeilingFt == nil || *cand.AdjustedCeilingFt < *curr.AdjustedCeilingFt
+	case cand.VisibilityM != nil:
+		return curr.VisibilityM == nil || *cand.VisibilityM < *curr.VisibilityM
+	case cand.SurfaceWindKt != nil:
+		return curr.SurfaceWindKt == nil || *cand.SurfaceWindKt > *curr.SurfaceWindKt
+	case cand.GustSpreadKt != nil:
+		return curr.GustSpreadKt == nil || *cand.GustSpreadKt > *curr.GustSpreadKt
+	default:
+		return false
 	}
-	if cand.VisibilityM != nil && curr.VisibilityM != nil {
-		return *cand.VisibilityM < *curr.VisibilityM
-	}
-	if cand.SurfaceWindKt != nil && curr.SurfaceWindKt != nil {
-		return *cand.SurfaceWindKt > *curr.SurfaceWindKt
-	}
-	if cand.GustSpreadKt != nil && curr.GustSpreadKt != nil {
-		return *cand.GustSpreadKt > *curr.GustSpreadKt
-	}
-	return false
 }
 
 func cloneElements(el Elements) Elements {
