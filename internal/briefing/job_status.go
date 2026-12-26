@@ -57,6 +57,8 @@ type Status struct {
 	FlightID uuid.UUID
 	// Sequence rises with every change of the flight's jobs and snapshots, 0 before the first one.
 	Sequence int64
+	// VersionFloor is the highest version number of the snapshots which a change has hidden, 0 without one.
+	VersionFloor int
 	// LatestSnapshotID is the newest snapshot, or nil.
 	LatestSnapshotID *uuid.UUID
 	// Refreshing is true while a flight with a snapshot has an active job.
@@ -93,6 +95,8 @@ type JobFlight struct {
 	Destination *RouteEnd
 	// ETDUTC is the estimated time of departure.
 	ETDUTC time.Time
+	// VersionFloor is the highest version number of the snapshots which a change has hidden, 0 without one.
+	VersionFloor int
 }
 
 // ListBriefingJobs returns the briefing jobs of a user, newest first. The second result is true when there are
@@ -143,7 +147,8 @@ func (s *Service) ListBriefingJobs(ctx context.Context, userID uuid.UUID, limit 
 				Destination: routeEnd(
 					r.DestinationIcao, r.DestinationName, r.DestinationLat, r.DestinationLon,
 				),
-				ETDUTC: r.EtdUtc,
+				ETDUTC:       r.EtdUtc,
+				VersionFloor: int(r.VersionFloor),
 			},
 			Job:         *job,
 			Attempt:     int(r.Attempt),
@@ -187,6 +192,7 @@ func loadStatus(ctx context.Context, q *sqlc.Queries, userID, flightID uuid.UUID
 	return Status{
 		FlightID:         row.FlightID,
 		Sequence:         row.Sequence,
+		VersionFloor:     int(row.VersionFloor),
 		LatestSnapshotID: row.LatestSnapshotID,
 		Refreshing:       isRefreshing(row.LatestSnapshotID, job),
 		RefreshFailed:    row.LatestSnapshotID != nil && row.LastRunFailed,

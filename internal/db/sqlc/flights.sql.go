@@ -230,6 +230,7 @@ func (q *Queries) DeleteRoute(ctx context.Context, arg DeleteRouteParams) (int64
 const getBriefingStatus = `-- name: GetBriefingStatus :one
 SELECT
     f.id AS flight_id,
+    COALESCE(f.version_floor, 0)::integer AS version_floor,
     COALESCE(seq.seq, 0)::bigint AS sequence,
     latest.id AS latest_snapshot_id,
     job.id AS job_id,
@@ -256,7 +257,8 @@ LEFT JOIN app.briefing_snapshot latest
    AND latest.version_no = (
        SELECT MAX(bs.version_no)
        FROM app.briefing_snapshot bs
-       WHERE bs.flight_id = f.id
+       -- the snapshots up to the floor were made for values which the flight no longer has
+       WHERE bs.flight_id = f.id AND bs.version_no > COALESCE(f.version_floor, 0)
    )
 LEFT JOIN app.briefing_job job
     ON job.id = (
@@ -276,6 +278,7 @@ type GetBriefingStatusParams struct {
 
 type GetBriefingStatusRow struct {
 	FlightID         uuid.UUID  `json:"flight_id"`
+	VersionFloor     int32      `json:"version_floor"`
 	Sequence         int64      `json:"sequence"`
 	LatestSnapshotID *uuid.UUID `json:"latest_snapshot_id"`
 	JobID            *uuid.UUID `json:"job_id"`
@@ -296,6 +299,7 @@ func (q *Queries) GetBriefingStatus(ctx context.Context, arg GetBriefingStatusPa
 	var i GetBriefingStatusRow
 	err := row.Scan(
 		&i.FlightID,
+		&i.VersionFloor,
 		&i.Sequence,
 		&i.LatestSnapshotID,
 		&i.JobID,
@@ -423,6 +427,30 @@ func (q *Queries) GetRoute(ctx context.Context, arg GetRouteParams) (GetRouteRow
 	return i, err
 }
 
+const getRouteFiles = `-- name: GetRouteFiles :one
+SELECT r.source_file, r.gpx_file
+FROM app.route r
+WHERE r.id = $1 AND r.user_id = $2
+`
+
+type GetRouteFilesParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type GetRouteFilesRow struct {
+	SourceFile []byte `json:"source_file"`
+	GpxFile    []byte `json:"gpx_file"`
+}
+
+// only for a new alternate which the reference data does not have, as the files can give it a position
+func (q *Queries) GetRouteFiles(ctx context.Context, arg GetRouteFilesParams) (GetRouteFilesRow, error) {
+	row := q.db.QueryRow(ctx, getRouteFiles, arg.ID, arg.UserID)
+	var i GetRouteFilesRow
+	err := row.Scan(&i.SourceFile, &i.GpxFile)
+	return i, err
+}
+
 const listFlightsByUser = `-- name: ListFlightsByUser :many
 SELECT
     f.id,
@@ -441,6 +469,7 @@ SELECT
     f.briefed_at,
     f.created_at,
     f.updated_at,
+    COALESCE(f.version_floor, 0)::integer AS version_floor,
     -- null for quick checks; of an end of a route only code and name can be null
     departure.icao AS departure_icao,
     departure.name AS departure_name,
@@ -539,7 +568,8 @@ LEFT JOIN app.briefing_snapshot latest
    AND latest.version_no = (
        SELECT MAX(bs.version_no)
        FROM app.briefing_snapshot bs
-       WHERE bs.flight_id = f.id
+       -- the snapshots up to the floor were made for values which the flight no longer has
+       WHERE bs.flight_id = f.id AND bs.version_no > COALESCE(f.version_floor, 0)
    )
 LEFT JOIN LATERAL (
     SELECT fn.stale_at
@@ -593,6 +623,7 @@ type ListFlightsByUserRow struct {
 	BriefedAt                   *time.Time `json:"briefed_at"`
 	CreatedAt                   time.Time  `json:"created_at"`
 	UpdatedAt                   time.Time  `json:"updated_at"`
+	VersionFloor                int32      `json:"version_floor"`
 	DepartureIcao               *string    `json:"departure_icao"`
 	DepartureName               *string    `json:"departure_name"`
 	DepartureLat                *float64   `json:"departure_lat"`
@@ -651,6 +682,7 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.BriefedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.VersionFloor,
 			&i.DepartureIcao,
 			&i.DepartureName,
 			&i.DepartureLat,
@@ -872,12 +904,27 @@ func (q *Queries) UnmarkFlightBriefed(ctx context.Context, arg UnmarkFlightBrief
 	return i, err
 }
 
-const updateFlightTexts = `-- name: UpdateFlightTexts :one
-UPDATE app.flight
-SET title = $3,
-    description = $4,
+const updateFlight = `-- name: UpdateFlight :one
+UPDATE app.flight AS f
+SET title = $1,
+    description = $2,
+    etd_utc = $3,
+    registration_id = $4,
+    alternate_icao = $5,
+    alternate_lat = $6,
+    alternate_lon = $7,
+    briefed_snapshot_id = CASE WHEN $8::boolean THEN NULL ELSE f.briefed_snapshot_id END,
+    briefed_at = CASE WHEN $8::boolean THEN NULL ELSE f.briefed_at END,
+    version_floor = CASE
+        WHEN $8::boolean
+        THEN COALESCE(
+            (SELECT MAX(bs.version_no) FROM app.briefing_snapshot bs WHERE bs.flight_id = f.id),
+            f.version_floor
+        )
+        ELSE f.version_floor
+    END,
     updated_at = now()
-WHERE id = $1 AND user_id = $2
+WHERE f.id = $9 AND f.user_id = $10
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
@@ -885,19 +932,32 @@ RETURNING
     alternate_lat, alternate_lon, version_floor
 `
 
-type UpdateFlightTextsParams struct {
-	ID          uuid.UUID `json:"id"`
-	UserID      uuid.UUID `json:"user_id"`
-	Title       *string   `json:"title"`
-	Description *string   `json:"description"`
+type UpdateFlightParams struct {
+	Title          *string    `json:"title"`
+	Description    *string    `json:"description"`
+	EtdUtc         time.Time  `json:"etd_utc"`
+	RegistrationID *uuid.UUID `json:"registration_id"`
+	AlternateIcao  *string    `json:"alternate_icao"`
+	AlternateLat   *float64   `json:"alternate_lat"`
+	AlternateLon   *float64   `json:"alternate_lon"`
+	Changed        bool       `json:"changed"`
+	ID             uuid.UUID  `json:"id"`
+	UserID         uuid.UUID  `json:"user_id"`
 }
 
-func (q *Queries) UpdateFlightTexts(ctx context.Context, arg UpdateFlightTextsParams) (AppFlight, error) {
-	row := q.db.QueryRow(ctx, updateFlightTexts,
-		arg.ID,
-		arg.UserID,
+// changed removes the mark and hides every snapshot which the flight has, without comparing times
+func (q *Queries) UpdateFlight(ctx context.Context, arg UpdateFlightParams) (AppFlight, error) {
+	row := q.db.QueryRow(ctx, updateFlight,
 		arg.Title,
 		arg.Description,
+		arg.EtdUtc,
+		arg.RegistrationID,
+		arg.AlternateIcao,
+		arg.AlternateLat,
+		arg.AlternateLon,
+		arg.Changed,
+		arg.ID,
+		arg.UserID,
 	)
 	var i AppFlight
 	err := row.Scan(
@@ -923,4 +983,21 @@ func (q *Queries) UpdateFlightTexts(ctx context.Context, arg UpdateFlightTextsPa
 		&i.VersionFloor,
 	)
 	return i, err
+}
+
+const updateRouteMeta = `-- name: UpdateRouteMeta :exec
+UPDATE app.route
+SET plan_meta = $3
+WHERE id = $1 AND user_id = $2
+`
+
+type UpdateRouteMetaParams struct {
+	ID       uuid.UUID `json:"id"`
+	UserID   uuid.UUID `json:"user_id"`
+	PlanMeta []byte    `json:"plan_meta"`
+}
+
+func (q *Queries) UpdateRouteMeta(ctx context.Context, arg UpdateRouteMetaParams) error {
+	_, err := q.db.Exec(ctx, updateRouteMeta, arg.ID, arg.UserID, arg.PlanMeta)
+	return err
 }

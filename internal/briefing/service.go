@@ -255,7 +255,8 @@ func (s *Service) MarkFlightBriefed(
 	var detail FlightDetail
 	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
-		if _, lockErr := lockFlightForUpdate(txCtx, q, userID, flightID); lockErr != nil {
+		flight, lockErr := lockFlightForUpdate(txCtx, q, userID, flightID)
+		if lockErr != nil {
 			return lockErr
 		}
 		latest, latestErr := q.GetLatestSnapshotByFlightID(txCtx, sqlc.GetLatestSnapshotByFlightIDParams{
@@ -270,7 +271,7 @@ func (s *Service) MarkFlightBriefed(
 		}
 		targetSnapID := latest.ID
 		if snapshotID != nil {
-			if snapErr := verifyFlightSnapshot(txCtx, q, userID, flightID, *snapshotID); snapErr != nil {
+			if snapErr := verifyFlightSnapshot(txCtx, q, flight, *snapshotID); snapErr != nil {
 				return snapErr
 			}
 			targetSnapID = *snapshotID
@@ -332,73 +333,6 @@ func (s *Service) UnmarkFlightBriefed(ctx context.Context, userID, flightID uuid
 		return FlightDetail{}, err
 	}
 
-	return detail, nil
-}
-
-// UpdateFlight changes the title and the description of a flight, without a new snapshot or job.
-// ctx: Request context.
-// userID: Authenticated user UUID.
-// flightID: Target flight UUID.
-// params: New texts, at least one of them set.
-func (s *Service) UpdateFlight(
-	ctx context.Context,
-	userID, flightID uuid.UUID,
-	params UpdateFlightParams,
-) (FlightDetail, error) {
-	if s.pool == nil {
-		return FlightDetail{}, ErrNilPool
-	}
-	if params.Title == nil && params.Description == nil {
-		return FlightDetail{}, &ValidationError{Messages: []profiles.Message{{
-			Severity: profiles.SeverityError,
-			Code:     "required",
-			Message:  "title or description is required",
-		}}}
-	}
-	var title string
-	var description *string
-	var msgs, descriptionMsgs []profiles.Message
-	if params.Title != nil {
-		title, msgs = validateFlightTitle(*params.Title)
-	}
-	if params.Description != nil {
-		description, descriptionMsgs = validateFlightDescription(*params.Description)
-		msgs = append(msgs, descriptionMsgs...)
-	}
-	if len(msgs) > 0 {
-		return FlightDetail{}, &ValidationError{Messages: msgs}
-	}
-
-	var detail FlightDetail
-	err := db.WithTx(ctx, s.pool, func(txCtx context.Context, tx pgx.Tx) error {
-		q := sqlc.New(tx)
-		flight, err := lockFlightForUpdate(txCtx, q, userID, flightID)
-		if err != nil {
-			return err
-		}
-		texts := sqlc.UpdateFlightTextsParams{
-			ID: flightID, UserID: userID, Title: flight.Title, Description: flight.Description,
-		}
-		if params.Title != nil {
-			routeName, loadErr := automaticRouteName(txCtx, q, userID, title, flight.RouteID)
-			if loadErr != nil {
-				return loadErr
-			}
-			texts.Title = titleOrAutomatic(title, routeName, flight.TargetAerodrome)
-		}
-		if params.Description != nil {
-			texts.Description = description
-		}
-		updated, err := q.UpdateFlightTexts(txCtx, texts)
-		if err != nil {
-			return fmt.Errorf("failed to update flight texts: %w", err)
-		}
-		detail, err = loadFlightDetailInTx(txCtx, q, userID, updated)
-		return err
-	})
-	if err != nil {
-		return FlightDetail{}, err
-	}
 	return detail, nil
 }
 

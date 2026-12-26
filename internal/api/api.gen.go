@@ -1175,7 +1175,7 @@ type AircraftTypeData struct {
 
 // AircraftTypeDeleteConflict defines model for AircraftTypeDeleteConflict.
 type AircraftTypeDeleteConflict struct {
-	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet. `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist. `reference_data_missing`: no reference data is loaded, nothing was created or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
+	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 	Code          *ErrorCode `json:"code,omitempty"`
 	Message       string     `json:"message"`
 	Registrations []string   `json:"registrations"`
@@ -1319,6 +1319,9 @@ type BriefingJobFlight struct {
 	Id              openapi_types.UUID `json:"id"`
 	TargetAerodrome *string            `json:"target_aerodrome"`
 	Title           *string            `json:"title"`
+
+	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+	VersionFloor VersionFloor `json:"version_floor"`
 }
 
 // BriefingJobList defines model for BriefingJobList.
@@ -1335,7 +1338,7 @@ type BriefingJobListItem struct {
 	Flight  BriefingJobFlight `json:"flight"`
 	Job     BriefingJob       `json:"job"`
 
-	// RetainUntil earliest time at which the cleanup deletes the ended run, null while it is queued or running; the last failed or expired run of a flight is kept beyond it until a later run ends with a result
+	// RetainUntil earliest time at which the cleanup deletes the ended run, null while it is queued or running; the last failed or expired run of a flight is kept beyond it until a later run ends with a result or the flight is changed
 	RetainUntil *time.Time `json:"retain_until"`
 }
 
@@ -1400,9 +1403,12 @@ type BriefingStatus struct {
 	FlightId         openapi_types.UUID  `json:"flight_id"`
 	LatestSnapshotId *openapi_types.UUID `json:"latest_snapshot_id"`
 
-	// RefreshFailed true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
 	RefreshFailed bool `json:"refresh_failed"`
 	Refreshing    bool `json:"refreshing"`
+
+	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+	VersionFloor VersionFloor `json:"version_floor"`
 }
 
 // CeilingState Resolution state for a ceiling check finding: `measured` when a numeric cloud ceiling or vertical visibility resolved without being degraded by an unreadable ceiling group; `no_ceiling` when clear sky or no BKN/OVC/VV ceiling layer was reported; `unreadable` when a cloud or vertical visibility group was unreadable or degraded a clear measured ceiling to `purple` (`incomplete`); `unavailable` when no usable ceiling data covered the evaluation window.
@@ -1468,14 +1474,14 @@ type DistanceUnit string
 
 // Error defines model for Error.
 type Error struct {
-	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet. `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist. `reference_data_missing`: no reference data is loaded, nothing was created or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
+	// Code Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 	Code *ErrorCode `json:"code,omitempty"`
 
 	// Message the HTTP status text, without internal details
 	Message string `json:"message"`
 }
 
-// ErrorCode Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing yet. `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist. `reference_data_missing`: no reference data is loaded, nothing was created or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
+// ErrorCode Reason of a 409, and of a 403, 404, 408, 429 or 503 which a client can act on; absent from any other error, also from the answer of a gateway. `refresh_cooldown`: the newest run of the flight succeeded too recently. `rate_limited`: too many requests to `/api/auth/`. `briefing_queue_full`: nothing was created, changed or queued. `stale_revision`: a newer revision than `base_rev_no` was saved. `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it. `revision_not_confirmable`: not the newest revision, or already confirmed. `aircraft_type_in_use`: registrations of the type still exist. `no_snapshot`: the flight has no briefing of its current values. `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in the reference data. `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does not exist. `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight. `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued. `request_timeout`: the request body took too long, nothing was changed. `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps. `account_not_allowed`: the account is not allowed anymore. A 404 for the resource in the path has no code.
 type ErrorCode string
 
 // EtdDefaultRule default ETD of a new flight; a setting without a value means `next_hour`, the next full hour
@@ -1549,10 +1555,10 @@ type FlightDetail struct {
 	KeepUntil      *time.Time              `json:"keep_until"`
 	LatestSnapshot *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
 
-	// RefreshFailed true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
 	RefreshFailed bool `json:"refresh_failed"`
 
-	// Refreshing true while a run is queued or running and the flight already has a snapshot
+	// Refreshing true while a run is queued or running and the flight has a briefing of its current values
 	Refreshing     bool                `json:"refreshing"`
 	Registration   *string             `json:"registration"`
 	RegistrationId *openapi_types.UUID `json:"registration_id"`
@@ -1563,6 +1569,9 @@ type FlightDetail struct {
 	TargetAerodrome *string             `json:"target_aerodrome"`
 	Title           *string             `json:"title"`
 	UpdatedAt       time.Time           `json:"updated_at"`
+
+	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+	VersionFloor VersionFloor `json:"version_floor"`
 }
 
 // FlightList defines model for FlightList.
@@ -1574,8 +1583,17 @@ type FlightList struct {
 
 // FlightPatch a missing field stays as it is
 type FlightPatch struct {
+	// AlternateIcao the alternate of a route flight; `null` or an empty text means no alternate. A quick check takes no code
+	AlternateIcao TextPatch `json:"alternate_icao,omitempty"`
+
 	// Description at most 500 characters after trimming; `null` or an empty text removes it. Control characters other than line breaks and tabs are refused, and a text without a visible character counts as empty
 	Description TextPatch `json:"description,omitempty"`
+
+	// EtdUtc the departure time, which cannot be removed; the departure window must not have ended
+	EtdUtc TimePatch `json:"etd_utc,omitempty"`
+
+	// RegistrationId the aircraft; `null` removes it from a quick check, a route flight needs one with a cruise speed
+	RegistrationId UUIDPatch `json:"registration_id,omitempty"`
 
 	// Title one line of at most 80 characters after trimming; `null` or an empty text brings back the automatic name. Control and text direction characters are refused, and a text without a visible character counts as empty
 	Title TextPatch `json:"title,omitempty"`
@@ -1629,10 +1647,10 @@ type FlightSummary struct {
 	OldestInputAt           *time.Time          `json:"oldest_input_at"`
 	Overall                 *Direction          `json:"overall,omitempty"`
 
-	// RefreshFailed true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds ends it, not a new or canceled one, and `green` must not be shown until then
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
 	RefreshFailed bool `json:"refresh_failed"`
 
-	// Refreshing true while a run is queued or running and the flight already has a snapshot
+	// Refreshing true while a run is queued or running and the flight has a briefing of its current values
 	Refreshing      bool                `json:"refreshing"`
 	Registration    *string             `json:"registration"`
 	RegistrationId  *openapi_types.UUID `json:"registration_id"`
@@ -1640,6 +1658,9 @@ type FlightSummary struct {
 	TargetAerodrome *string             `json:"target_aerodrome"`
 	Title           *string             `json:"title"`
 	UpdatedAt       time.Time           `json:"updated_at"`
+
+	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+	VersionFloor VersionFloor `json:"version_floor"`
 }
 
 // FuelMargins defines model for FuelMargins.
@@ -2326,6 +2347,9 @@ type ValidationError struct {
 	Messages []PlausibilityMessage `json:"messages"`
 }
 
+// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+type VersionFloor = int
+
 // WindUnit defines model for WindUnit.
 type WindUnit string
 
@@ -2563,7 +2587,7 @@ type ServerInterface interface {
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
 	// (GET /api/flights/{id})
 	GetFlight(ctx *echo.Context, id openapi_types.UUID) error
-	// UpdateFlight Change the name and the description of a flight
+	// UpdateFlight Change name, description, departure time, aircraft or alternate of a flight
 	// (PATCH /api/flights/{id})
 	UpdateFlight(ctx *echo.Context, id openapi_types.UUID) error
 	// CancelBriefingJob Cancel one briefing run of a flight
@@ -5248,6 +5272,31 @@ func (response UpdateFlight422JSONResponse) VisitUpdateFlightResponse(w http.Res
 	return err
 }
 
+type UpdateFlight503JSONResponse struct {
+	BriefingUnavailableResponseJSONResponse
+}
+
+func (response UpdateFlight503JSONResponse) VisitUpdateFlightResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateFlightdefaultJSONResponse struct {
 	Body       Error
 	StatusCode int
@@ -6863,7 +6912,7 @@ type StrictServerInterface interface {
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
 	// (GET /api/flights/{id})
 	GetFlight(ctx context.Context, request GetFlightRequestObject) (GetFlightResponseObject, error)
-	// UpdateFlight Change the name and the description of a flight
+	// UpdateFlight Change name, description, departure time, aircraft or alternate of a flight
 	// (PATCH /api/flights/{id})
 	UpdateFlight(ctx context.Context, request UpdateFlightRequestObject) (UpdateFlightResponseObject, error)
 	// CancelBriefingJob Cancel one briefing run of a flight

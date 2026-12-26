@@ -48,6 +48,7 @@ SELECT
     f.briefed_at,
     f.created_at,
     f.updated_at,
+    COALESCE(f.version_floor, 0)::integer AS version_floor,
     -- null for quick checks; of an end of a route only code and name can be null
     departure.icao AS departure_icao,
     departure.name AS departure_name,
@@ -146,7 +147,8 @@ LEFT JOIN app.briefing_snapshot latest
    AND latest.version_no = (
        SELECT MAX(bs.version_no)
        FROM app.briefing_snapshot bs
-       WHERE bs.flight_id = f.id
+       -- the snapshots up to the floor were made for values which the flight no longer has
+       WHERE bs.flight_id = f.id AND bs.version_no > COALESCE(f.version_floor, 0)
    )
 LEFT JOIN LATERAL (
     SELECT fn.stale_at
@@ -180,6 +182,7 @@ LIMIT $2;
 -- one statement, so that the sequence always matches the content
 SELECT
     f.id AS flight_id,
+    COALESCE(f.version_floor, 0)::integer AS version_floor,
     COALESCE(seq.seq, 0)::bigint AS sequence,
     latest.id AS latest_snapshot_id,
     job.id AS job_id,
@@ -206,7 +209,8 @@ LEFT JOIN app.briefing_snapshot latest
    AND latest.version_no = (
        SELECT MAX(bs.version_no)
        FROM app.briefing_snapshot bs
-       WHERE bs.flight_id = f.id
+       -- the snapshots up to the floor were made for values which the flight no longer has
+       WHERE bs.flight_id = f.id AND bs.version_no > COALESCE(f.version_floor, 0)
    )
 LEFT JOIN app.briefing_job job
     ON job.id = (
@@ -250,12 +254,28 @@ RETURNING
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
     alternate_lat, alternate_lon, version_floor;
 
--- name: UpdateFlightTexts :one
-UPDATE app.flight
-SET title = $3,
-    description = $4,
+-- name: UpdateFlight :one
+-- changed removes the mark and hides every snapshot which the flight has, without comparing times
+UPDATE app.flight AS f
+SET title = sqlc.narg('title'),
+    description = sqlc.narg('description'),
+    etd_utc = sqlc.arg('etd_utc'),
+    registration_id = sqlc.narg('registration_id'),
+    alternate_icao = sqlc.narg('alternate_icao'),
+    alternate_lat = sqlc.narg('alternate_lat'),
+    alternate_lon = sqlc.narg('alternate_lon'),
+    briefed_snapshot_id = CASE WHEN sqlc.arg('changed')::boolean THEN NULL ELSE f.briefed_snapshot_id END,
+    briefed_at = CASE WHEN sqlc.arg('changed')::boolean THEN NULL ELSE f.briefed_at END,
+    version_floor = CASE
+        WHEN sqlc.arg('changed')::boolean
+        THEN COALESCE(
+            (SELECT MAX(bs.version_no) FROM app.briefing_snapshot bs WHERE bs.flight_id = f.id),
+            f.version_floor
+        )
+        ELSE f.version_floor
+    END,
     updated_at = now()
-WHERE id = $1 AND user_id = $2
+WHERE f.id = sqlc.arg('id') AND f.user_id = sqlc.arg('user_id')
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
@@ -292,6 +312,17 @@ RETURNING
 -- the files are not read: no answer and no briefing needs their content
 SELECT name, plan_meta
 FROM app.route
+WHERE id = $1 AND user_id = $2;
+
+-- name: GetRouteFiles :one
+-- only for a new alternate which the reference data does not have, as the files can give it a position
+SELECT r.source_file, r.gpx_file
+FROM app.route r
+WHERE r.id = $1 AND r.user_id = $2;
+
+-- name: UpdateRouteMeta :exec
+UPDATE app.route
+SET plan_meta = $3
 WHERE id = $1 AND user_id = $2;
 
 -- name: ListRouteWaypoints :many

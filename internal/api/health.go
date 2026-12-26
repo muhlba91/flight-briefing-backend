@@ -81,8 +81,8 @@ func (h Handler) WithBriefingService(svc *briefing.Service) Handler {
 	return h
 }
 
-// WithJobWorker returns a shallow copy of Handler which queues and cancels briefing jobs with jobs.
-// jobs: The worker which creates, refreshes and cancels.
+// WithJobWorker returns a shallow copy of Handler which changes flights and queues and cancels briefing jobs with jobs.
+// jobs: The worker which creates, changes, refreshes and cancels.
 func (h Handler) WithJobWorker(jobs *briefing.JobWorker) Handler {
 	h.jobs = jobs
 	return h

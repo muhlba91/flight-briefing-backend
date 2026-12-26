@@ -109,7 +109,7 @@ func TestUpdateFlight_Rejects(t *testing.T) {
 		code string
 	}{
 		"no field":                       {`{}`, "required"},
-		"unknown field":                  {`{"title": "a", "etd_utc": "2026-12-26T10:00:00Z"}`, "unknown_field"},
+		"unknown field":                  {`{"title": "a", "etd_before_min": 5}`, "unknown_field"},
 		"wrong type":                     {`{"title": 7}`, "invalid_field_type"},
 		"long title":                     {`{"title": "` + strings.Repeat("ü", 81) + `"}`, "text_too_long"},
 		"long description":               {`{"description": "` + strings.Repeat("ß", 501) + `"}`, "text_too_long"},

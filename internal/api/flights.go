@@ -209,9 +209,9 @@ func (h Handler) GetFlight(
 	return GetFlight200JSONResponse(mapAPIFlightDetail(detail)), nil
 }
 
-// UpdateFlight changes the title and the description of a flight.
+// UpdateFlight changes a flight and queues a briefing job when its departure time, aircraft or alternate changes.
 // ctx: The request context.
-// request: The target flight UUID and the changed texts.
+// request: The target flight UUID and the changed values.
 func (h Handler) UpdateFlight(
 	ctx context.Context,
 	request UpdateFlightRequestObject,
@@ -225,32 +225,23 @@ func (h Handler) UpdateFlight(
 			ErrorResponseJSONResponse: statusErrorResp(http.StatusBadRequest),
 		}, nil
 	}
-	if h.briefing == nil {
+	if h.jobs == nil {
 		return UpdateFlightdefaultJSONResponse{
 			Body:       statusError(http.StatusServiceUnavailable),
 			StatusCode: http.StatusServiceUnavailable,
 		}, nil
 	}
 
-	detail, err := h.briefing.UpdateFlight(ctx, sess.UserID, request.Id, briefing.UpdateFlightParams{
-		Title:       request.Body.Title.Value,
-		Description: request.Body.Description.Value,
+	detail, err := h.jobs.UpdateFlight(ctx, sess.UserID, request.Id, briefing.UpdateFlightParams{
+		Title:           request.Body.Title.Value,
+		Description:     request.Body.Description.Value,
+		ETDUTC:          request.Body.EtdUtc.Value,
+		SetRegistration: request.Body.RegistrationId.Set,
+		RegistrationID:  openAPIUUIDPtrToStd(request.Body.RegistrationId.Value),
+		AlternateICAO:   request.Body.AlternateIcao.Value,
 	})
 	if err != nil {
-		if errors.Is(err, briefing.ErrFlightNotFound) {
-			return UpdateFlight404JSONResponse(statusError(http.StatusNotFound)), nil
-		}
-		var invalid *briefing.ValidationError
-		if errors.As(err, &invalid) {
-			return UpdateFlight422JSONResponse{
-				ValidationErrorResponseJSONResponse: validationError(invalid.Messages),
-			}, nil
-		}
-		h.log().ErrorContext(ctx, "failed to update flight", slog.Any(logging.KeyError, err))
-		return UpdateFlightdefaultJSONResponse{
-			Body:       statusError(http.StatusInternalServerError),
-			StatusCode: http.StatusInternalServerError,
-		}, nil
+		return h.mapUpdateFlightError(ctx, err), nil
 	}
 	return UpdateFlight200JSONResponse(mapAPIFlightDetail(detail)), nil
 }
@@ -447,6 +438,7 @@ func (h Handler) ListBriefingJobs(
 				Departure:       mapAPIRouteEnd(j.Flight.Departure),
 				Destination:     mapAPIRouteEnd(j.Flight.Destination),
 				EtdUtc:          j.Flight.ETDUTC.UTC(),
+				VersionFloor:    j.Flight.VersionFloor,
 			},
 			Job:         *mapAPIBriefingJob(&j.Job),
 			Attempt:     j.Attempt,
@@ -568,6 +560,41 @@ func (h Handler) mapCreateFlightError(ctx context.Context, err error) CreateFlig
 	}
 }
 
+func (h Handler) mapUpdateFlightError(ctx context.Context, err error) UpdateFlightResponseObject {
+	var invalid *briefing.ValidationError
+	if errors.As(err, &invalid) {
+		return UpdateFlight422JSONResponse{
+			ValidationErrorResponseJSONResponse: validationError(invalid.Messages),
+		}
+	}
+	if errors.Is(err, briefing.ErrInactiveRegistration) {
+		return UpdateFlight422JSONResponse{
+			ValidationErrorResponseJSONResponse: inactiveRegistrationValidationError(),
+		}
+	}
+	if errors.Is(err, briefing.ErrFlightNotFound) {
+		return UpdateFlight404JSONResponse(statusError(http.StatusNotFound))
+	}
+	if errors.Is(err, briefing.ErrAerodromeNotFound) {
+		return UpdateFlight404JSONResponse(codedError(http.StatusNotFound, ErrorCodeAerodromeNotFound))
+	}
+	if errors.Is(err, briefing.ErrRegistrationNotFound) {
+		return UpdateFlight404JSONResponse(codedError(http.StatusNotFound, ErrorCodeRegistrationNotFound))
+	}
+	if errors.Is(err, briefing.ErrNoReferenceData) {
+		return UpdateFlight503JSONResponse{BriefingUnavailableResponseJSONResponse: noReferenceDataResponse()}
+	}
+	var retry *briefing.RetryLaterError
+	if errors.As(err, &retry) {
+		return UpdateFlight503JSONResponse{BriefingUnavailableResponseJSONResponse: queueFullResponse(retry)}
+	}
+	h.log().ErrorContext(ctx, "failed to update flight", slog.Any(logging.KeyError, err))
+	return UpdateFlightdefaultJSONResponse{
+		Body:       statusError(http.StatusInternalServerError),
+		StatusCode: http.StatusInternalServerError,
+	}
+}
+
 func queueFullResponse(retry *briefing.RetryLaterError) BriefingUnavailableResponseJSONResponse {
 	return BriefingUnavailableResponseJSONResponse{
 		Body:    codedError(http.StatusServiceUnavailable, ErrorCodeBriefingQueueFull),
@@ -607,6 +634,7 @@ func mapAPIBriefingStatus(s briefing.Status) BriefingStatus {
 		Refreshing:       s.Refreshing,
 		RefreshFailed:    s.RefreshFailed,
 		BriefingSequence: s.Sequence,
+		VersionFloor:     s.VersionFloor,
 		BriefingJob:      mapAPIBriefingJob(s.Job),
 	}
 }
@@ -717,6 +745,7 @@ func mapAPIFlightSummary(s briefing.FlightSummary) FlightSummary {
 		Refreshing:              s.Refreshing,
 		RefreshFailed:           s.RefreshFailed,
 		BriefingSequence:        s.Sequence,
+		VersionFloor:            s.VersionFloor,
 		ChangedProfiles:         mapAPIChangedProfiles(s.ChangedProfiles),
 	}
 }
@@ -766,6 +795,7 @@ func mapAPIFlightDetail(d briefing.FlightDetail) FlightDetail {
 		Refreshing:        f.Refreshing,
 		RefreshFailed:     f.RefreshFailed,
 		BriefingSequence:  f.Sequence,
+		VersionFloor:      f.VersionFloor,
 		ChangedProfiles:   mapAPIChangedProfiles(f.ChangedProfiles),
 	}
 }

@@ -94,9 +94,7 @@ func (w *JobWorker) CreateRouteFlight(
 	b.totals(&params.ETDUTC)
 	// with a time for the destination an alternate has one too, except one of which only the code is known
 	if b.preview.Totals.ETAUTC == nil {
-		return FlightDetail{}, &ValidationError{Messages: invalidText(fieldRegistrationID, "no_cruise_speed",
-			"the aircraft has no usable cruise speed, so the route has no arrival time; add a cruise speed to the "+
-				"aircraft or choose another one")}
+		return FlightDetail{}, &ValidationError{Messages: noCruiseSpeed()}
 	}
 	stored := storedFromPreview(b.preview)
 	flight := newRouteFlight(userID, params, b.preview, stored.name)
@@ -151,8 +149,7 @@ func validateCreateRouteFlightParams(params CreateRouteFlightParams) (CreateRout
 			"give either target_aerodrome or the route files, not both")...)
 	}
 	if params.Route.RegistrationID == nil {
-		msgs = append(msgs, invalidText(fieldRegistrationID, "no_aircraft",
-			"choose an aircraft, a route needs one for its arrival times")...)
+		msgs = append(msgs, noAircraft()...)
 	}
 	msgs = appendETDValidation(msgs, params.ETDUTC)
 	msgs = appendETDWindowValidation(msgs, fieldETDBeforeMin, params.ETDBeforeMin)

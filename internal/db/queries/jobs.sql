@@ -44,6 +44,7 @@ WHERE id = (
 SELECT
     j.id, j.trigger, j.state, j.attempt, j.error_code, j.progress, j.enqueued_at, j.started_at, j.finished_at,
     j.expires_at, j.retain_until, f.id AS flight_id, f.title, f.target_aerodrome, f.etd_utc,
+    COALESCE(f.version_floor, 0)::integer AS version_floor,
     departure.icao AS departure_icao, departure.name AS departure_name,
     departure.lat AS departure_lat, departure.lon AS departure_lon,
     destination.icao AS destination_icao, destination.name AS destination_name,
@@ -200,16 +201,17 @@ RETURNING
     id, flight_id, user_id, trigger, state, attempt, claimed_by, lease_until, progress, error_code,
     cancel_reason, snapshot_id, enqueued_at, started_at, finished_at, expires_at, retain_until;
 
--- name: CancelBriefingJobByUser :one
--- an overdue job expires instead, so that a cancel cannot hide a failed refresh
+-- name: CancelBriefingJob :one
+-- without an id the active job of the flight. an overdue job expires instead, so that a cancel cannot hide a failed
+-- refresh
 UPDATE app.briefing_job
 SET state = CASE WHEN expires_at <= statement_timestamp() THEN 'expired' ELSE 'canceled' END,
-    cancel_reason = CASE WHEN expires_at > statement_timestamp() THEN 'user' END,
+    cancel_reason = CASE WHEN expires_at > statement_timestamp() THEN sqlc.arg('cancel_reason')::text END,
     claimed_by = NULL,
     lease_until = NULL,
     finished_at = statement_timestamp(),
     retain_until = statement_timestamp() + make_interval(secs => sqlc.arg('retention_seconds')::double precision)
-WHERE id = sqlc.arg('id')
+WHERE (sqlc.narg('id')::uuid IS NULL OR id = sqlc.narg('id'))
   AND flight_id = sqlc.arg('flight_id')
   AND user_id = sqlc.arg('user_id')
   AND state IN ('queued', 'running')
@@ -252,16 +254,17 @@ RETURNING
     j.finished_at, j.expires_at, j.retain_until;
 
 -- name: DeleteRetiredBriefingJobs :execrows
--- keeps the failed or expired job behind last_run_failed until a later job of the flight ends with a result, and
--- a succeeded job until the failed or expired ones before it are gone, so that none of them counts as the last run
+-- keeps the failed or expired job behind last_run_failed until a later job of the flight ends with a result or a
+-- change replaces it, and a succeeded job or one of a change until the failed or expired ones before it are gone, so
+-- that none of them counts as the last run
 DELETE FROM app.briefing_job
 WHERE id IN (
     SELECT job.id
     FROM app.briefing_job job
     WHERE job.retain_until <= statement_timestamp()
       AND (
-          job.state = 'canceled'
-          OR (job.state = 'succeeded' AND NOT EXISTS (
+          (job.state = 'canceled' AND job.trigger <> 'edit')
+          OR ((job.state = 'succeeded' OR (job.state = 'canceled' AND job.trigger = 'edit')) AND NOT EXISTS (
               SELECT 1
               FROM app.briefing_job earlier
               WHERE earlier.flight_id = job.flight_id
@@ -272,7 +275,7 @@ WHERE id IN (
               SELECT 1
               FROM app.briefing_job later
               WHERE later.flight_id = job.flight_id
-                AND later.state IN ('succeeded', 'failed', 'expired')
+                AND (later.state IN ('succeeded', 'failed', 'expired') OR later.trigger = 'edit')
                 AND (later.enqueued_at, later.id) > (job.enqueued_at, job.id)
           ))
       )
