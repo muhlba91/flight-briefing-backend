@@ -31,7 +31,7 @@ func (h Handler) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 	}
 
 	q := sqlc.New(h.pool)
-	settingsRow, err := loadSettingsOrEnsure(ctx, q, sess.UserID)
+	settingsRow, err := db.LoadSettingsOrEnsure(ctx, q, sess.UserID)
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load user settings", slog.Any(logging.KeyError, err))
 		return GetMedefaultJSONResponse{
@@ -93,7 +93,7 @@ func (h Handler) GetSettings(ctx context.Context, _ GetSettingsRequestObject) (G
 		return GetSettings401JSONResponse{ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized)}, nil
 	}
 
-	row, err := loadSettingsOrEnsure(ctx, sqlc.New(h.pool), sess.UserID)
+	row, err := db.LoadSettingsOrEnsure(ctx, sqlc.New(h.pool), sess.UserID)
 	if err != nil {
 		h.log().ErrorContext(ctx, "failed to load settings", slog.Any(logging.KeyError, err))
 		return GetSettingsdefaultJSONResponse{
@@ -201,8 +201,8 @@ func (h Handler) patchSettingsTx(
 		Theme:                   string(merged.Theme),
 		EtdDefaultRule:          (*string)(merged.EtdDefaultRule),
 		PreferredRegistrationID: merged.PreferredRegistrationId,
-		EtdBeforeMinDefault:     toInt32Ptr(merged.EtdBeforeMinDefault),
-		EtdAfterMinDefault:      toInt32Ptr(merged.EtdAfterMinDefault),
+		EtdBeforeMinDefault:     db.ToInt32Ptr(merged.EtdBeforeMinDefault),
+		EtdAfterMinDefault:      db.ToInt32Ptr(merged.EtdAfterMinDefault),
 	})
 	if err != nil {
 		return Settings{}, nil, fmt.Errorf("failed to update settings: %w", err)
@@ -450,7 +450,7 @@ func mapSettings(row sqlc.AppSetting) (Settings, error) {
 		Theme:                   Theme(row.Theme),
 		EtdDefaultRule:          rule,
 		PreferredRegistrationId: uuidPtrToOpenAPI(row.PreferredRegistrationID),
-		EtdBeforeMinDefault:     toIntPtr(row.EtdBeforeMinDefault),
-		EtdAfterMinDefault:      toIntPtr(row.EtdAfterMinDefault),
+		EtdBeforeMinDefault:     db.ToIntPtr(row.EtdBeforeMinDefault),
+		EtdAfterMinDefault:      db.ToIntPtr(row.EtdAfterMinDefault),
 	}, nil
 }

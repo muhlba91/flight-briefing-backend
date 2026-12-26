@@ -223,7 +223,7 @@ func validateRoutePreviewParams(params RoutePreviewParams) (RoutePreviewParams, 
 	}
 	if params.AlternateICAO != nil {
 		icao := strings.ToUpper(strings.TrimSpace(*params.AlternateICAO))
-		if *params.AlternateICAO != "" && !isValidICAO(icao) {
+		if *params.AlternateICAO != "" && !profiles.IsValidICAO(icao) {
 			msgs = append(msgs, invalidText(fieldAlternateICAO, "invalid_aerodrome_icao",
 				"alternate must be a 4-character ICAO code")...)
 		}
@@ -325,7 +325,7 @@ func resolveRouteAircraft(
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", fmt.Errorf("failed to load last used registration: %w", err)
 	}
-	id, source, _ := resolvePreferredAircraft(settings.PreferredRegistrationID, regs, lastUsed)
+	id, source, _ := ResolvePreferredAircraft(settings.PreferredRegistrationID, regs, lastUsed)
 	return id, source, nil
 }
 
@@ -398,7 +398,7 @@ func icaoOfFile(point RoutePoint) string {
 		return ""
 	}
 	icao := strings.ToUpper(*point.Code)
-	if !isValidICAO(icao) {
+	if !profiles.IsValidICAO(icao) {
 		return ""
 	}
 	return icao

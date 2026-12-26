@@ -734,7 +734,7 @@ func nextSettledOverlapsCore(
 	if idx+1 < len(timeline) {
 		next := timeline[idx+1]
 		if next.Kind == GroupKindBECMG {
-			return overlaps(next.StartUTC, next.EndUTC, coreStart, coreEnd)
+			return IntervalsOverlap(next.StartUTC, next.EndUTC, coreStart, coreEnd)
 		}
 		if !next.StartUTC.After(timeline[idx].EndUTC) {
 			return false
@@ -768,26 +768,37 @@ func isOverlayGroup(kind string) bool {
 
 func segmentOverlapsWindow(seg TafSegment, winStart, winEnd time.Time) bool {
 	if seg.OutOfValidity {
-		return overlapsOutOfValidity(seg.StartUTC, seg.EndUTC, winStart, winEnd)
+		return IntervalsOverlapOutOfValidity(seg.StartUTC, seg.EndUTC, winStart, winEnd)
 	}
-	return overlaps(seg.StartUTC, seg.EndUTC, winStart, winEnd)
+	return IntervalsOverlap(seg.StartUTC, seg.EndUTC, winStart, winEnd)
 }
 
 func overlayGroupOverlaps(g TafGroup, validFrom, validTo, start, end time.Time) bool {
 	if g.OutOfValidity || isChangeGroupOutOfValidity(g, validFrom, validTo) {
-		return overlapsOutOfValidity(g.ValidFromUTC, g.ValidToUTC, start, end)
+		return IntervalsOverlapOutOfValidity(g.ValidFromUTC, g.ValidToUTC, start, end)
 	}
-	return overlaps(g.ValidFromUTC, g.ValidToUTC, start, end)
+	return IntervalsOverlap(g.ValidFromUTC, g.ValidToUTC, start, end)
 }
 
-func overlaps(aStart, aEnd, bStart, bEnd time.Time) bool {
+// IntervalsOverlap reports whether two time ranges overlap. An empty second range is a point in time.
+// aStart: Start of the first range.
+// aEnd: End of the first range.
+// bStart: Start of the second range.
+// bEnd: End of the second range.
+func IntervalsOverlap(aStart, aEnd, bStart, bEnd time.Time) bool {
 	if bStart.Equal(bEnd) {
 		return !bStart.Before(aStart) && bStart.Before(aEnd)
 	}
 	return aStart.Before(bEnd) && aEnd.After(bStart)
 }
 
-func overlapsOutOfValidity(aStart, aEnd, bStart, bEnd time.Time) bool {
+// IntervalsOverlapOutOfValidity is IntervalsOverlap for a change group outside the validity of its TAF: it also
+// counts when it starts where the second range ends, and an empty first range on either end of it.
+// aStart: Start of the change group.
+// aEnd: End of the change group.
+// bStart: Start of the second range.
+// bEnd: End of the second range.
+func IntervalsOverlapOutOfValidity(aStart, aEnd, bStart, bEnd time.Time) bool {
 	if aStart.Equal(aEnd) {
 		return !aStart.Before(bStart) && !aStart.After(bEnd)
 	}

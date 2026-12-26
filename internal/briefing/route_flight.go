@@ -186,8 +186,8 @@ func newRouteFlight(
 		Title:          params.Title,
 		RouteID:        &routeID,
 		EtdUtc:         params.ETDUTC.UTC(),
-		EtdBeforeMin:   toInt32Ptr(params.ETDBeforeMin),
-		EtdAfterMin:    toInt32Ptr(params.ETDAfterMin),
+		EtdBeforeMin:   db.ToInt32Ptr(params.ETDBeforeMin),
+		EtdAfterMin:    db.ToInt32Ptr(params.ETDAfterMin),
 		RegistrationID: params.Route.RegistrationID,
 		Description:    params.Description,
 	}
@@ -213,7 +213,7 @@ func storedFromPreview(preview RoutePreview) storedRoute {
 		}
 		if i > 0 {
 			leg := preview.Legs[i-1]
-			waypoint.AltitudeFt, waypoint.AltitudeRef = toInt32Ptr(&leg.AltitudeFt), &leg.AltitudeRef
+			waypoint.AltitudeFt, waypoint.AltitudeRef = db.ToInt32Ptr(&leg.AltitudeFt), &leg.AltitudeRef
 		}
 		stored.waypoints = append(stored.waypoints, waypoint)
 		stored.meta.Codes = append(stored.meta.Codes, p.Code)
@@ -424,7 +424,7 @@ func (s *Service) loadRouteInputs(
 ) (loadedEvalInputs, error) {
 	inputs, err := s.loadTimeInputs(
 		ctx, q, flight.UserID, flight.EtdUtc,
-		toIntPtr(flight.EtdBeforeMin), toIntPtr(flight.EtdAfterMin), false,
+		db.ToIntPtr(flight.EtdBeforeMin), db.ToIntPtr(flight.EtdAfterMin), false,
 	)
 	if err != nil {
 		return loadedEvalInputs{}, err

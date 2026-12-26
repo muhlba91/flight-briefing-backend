@@ -129,8 +129,8 @@ func (w *JobWorker) CreateQuickCheck(
 			Title:           norm.Title,
 			TargetAerodrome: &norm.TargetAerodrome,
 			EtdUtc:          norm.ETDUTC.UTC(),
-			EtdBeforeMin:    toInt32Ptr(norm.ETDBeforeMin),
-			EtdAfterMin:     toInt32Ptr(norm.ETDAfterMin),
+			EtdBeforeMin:    db.ToInt32Ptr(norm.ETDBeforeMin),
+			EtdAfterMin:     db.ToInt32Ptr(norm.ETDAfterMin),
 			RegistrationID:  norm.RegistrationID,
 			Description:     norm.Description,
 		})

@@ -129,7 +129,7 @@ func validateUpdateFlightParams(params UpdateFlightParams) (UpdateFlightParams, 
 	}
 	if params.AlternateICAO != nil && *params.AlternateICAO != "" {
 		icao := strings.ToUpper(strings.TrimSpace(*params.AlternateICAO))
-		if !isValidICAO(icao) {
+		if !profiles.IsValidICAO(icao) {
 			msgs = append(msgs, invalidText(fieldAlternateICAO, "invalid_aerodrome_icao",
 				"alternate_icao must be a 4-character ICAO code, or null for no alternate")...)
 		}
@@ -168,7 +168,7 @@ func (s *Service) checkFlightChange(
 	next *sqlc.AppFlight,
 ) error {
 	inputs, err := s.loadTimeInputs(
-		ctx, q, next.UserID, next.EtdUtc, toIntPtr(next.EtdBeforeMin), toIntPtr(next.EtdAfterMin), false,
+		ctx, q, next.UserID, next.EtdUtc, db.ToIntPtr(next.EtdBeforeMin), db.ToIntPtr(next.EtdAfterMin), false,
 	)
 	if err != nil {
 		return err

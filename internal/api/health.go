@@ -261,23 +261,6 @@ func toDatePtr(t *time.Time) *openapi_types.Date {
 	return &d
 }
 
-func toIntPtr(v *int32) *int {
-	if v == nil {
-		return nil
-	}
-	n := int(*v)
-	return &n
-}
-
-func toInt32Ptr(v *int) *int32 {
-	if v == nil {
-		return nil
-	}
-	//nolint:gosec // minute offsets are validated within 0 to 1440
-	n := int32(*v)
-	return &n
-}
-
 // failureStatus is the status of a request whose database call failed without an answer of its own. A transaction
 // which ran into its limit is 503 without a code, as the result of its commit can be unknown.
 func failureStatus(err error) int {
@@ -363,15 +346,4 @@ func uuidPtrToOpenAPI(id *uuid.UUID) *openapi_types.UUID {
 	}
 	val := *id
 	return &val
-}
-
-func loadSettingsOrEnsure(ctx context.Context, q *sqlc.Queries, userID uuid.UUID) (sqlc.AppSetting, error) {
-	row, err := q.GetSettings(ctx, userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		row, err = q.EnsureSettings(ctx, userID)
-	}
-	if err != nil {
-		return sqlc.AppSetting{}, fmt.Errorf("failed to load settings: %w", err)
-	}
-	return row, nil
 }

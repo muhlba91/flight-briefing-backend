@@ -563,7 +563,7 @@ func tafBecmgTransitionAfterSource(
 	hasNext := idx+1 < len(pt.eval.PrevailingSegments)
 	if hasNext &&
 		pt.eval.PrevailingSegments[idx+1].Kind == weather.GroupKindBECMG &&
-		intervalsOverlap(
+		weather.IntervalsOverlap(
 			pt.eval.PrevailingSegments[idx+1].StartUTC,
 			pt.eval.PrevailingSegments[idx+1].EndUTC,
 			ad.CoreStart.UTC(),
@@ -636,9 +636,9 @@ func mapTafOverlaySourceKind(g weather.TafGroup, coreStart, coreEnd time.Time) s
 		weather.GroupKindPROB30TEMPO, weather.GroupKindPROB40TEMPO:
 		return crosswind.SourceTafProb
 	default:
-		inCore := intervalsOverlap(g.ValidFromUTC.UTC(), g.ValidToUTC.UTC(), coreStart, coreEnd)
+		inCore := weather.IntervalsOverlap(g.ValidFromUTC.UTC(), g.ValidToUTC.UTC(), coreStart, coreEnd)
 		if g.OutOfValidity {
-			inCore = intervalsOverlapOutOfValidity(g.ValidFromUTC.UTC(), g.ValidToUTC.UTC(), coreStart, coreEnd)
+			inCore = weather.IntervalsOverlapOutOfValidity(g.ValidFromUTC.UTC(), g.ValidToUTC.UTC(), coreStart, coreEnd)
 		}
 		if inCore {
 			return crosswind.SourceTafTempoCore
@@ -936,7 +936,7 @@ func finalizeWindCheck(
 
 	reason := check.Reason
 	if check.StationICAO != "" {
-		srcKind := resolveWindSourceKind(check, wctx)
+		srcKind := resolveWindSourceKind(check)
 		src := formatSourceWithSub(check.StationICAO, srcKind, targetICAO, wctx)
 		reason = fmt.Sprintf("%s (%s)", reason, src)
 	}
@@ -971,7 +971,7 @@ func finalizeWindCheck(
 	return rating, subType, reason
 }
 
-func resolveWindSourceKind(check crosswind.CheckResult, _ *aerodromeWeatherContext) string {
+func resolveWindSourceKind(check crosswind.CheckResult) string {
 	if !strings.HasPrefix(check.SourceKind, "taf") {
 		return sourceMetar
 	}

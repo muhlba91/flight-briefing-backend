@@ -172,7 +172,8 @@ func ValidateAircraftTypeWithBaselines(
 	msgs := make([]Message, 0)
 	if !isValidCode(strings.TrimSpace(code)) {
 		msgs = append(msgs, errMsg("invalid_aircraft_code", fieldCode,
-			"code must be 1 to 32 uppercase alphanumeric or hyphen characters"))
+			"code must be 1 to 32 uppercase letters, digits, hyphens and underscores, "+
+				"starting with a letter or digit"))
 	}
 	if strings.TrimSpace(name) == "" {
 		msgs = append(msgs, errMsg("invalid_aircraft_name", fieldName, "name is required"))

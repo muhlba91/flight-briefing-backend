@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -52,86 +53,88 @@ func newTestHTTPClient(handler http.Handler, timeout time.Duration) *http.Client
 func TestAWCClient_CacheAndSingleflight(t *testing.T) {
 	t.Parallel()
 
-	var hits atomic.Int32
-	started := make(chan struct{})
-	release := make(chan struct{})
+	synctest.Test(t, func(t *testing.T) {
+		var hits atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
 
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/data/metar", r.URL.Path)
-		assert.Equal(t, "LZA1", r.URL.Query().Get("ids"))
-		assert.Equal(t, "3", r.URL.Query().Get("hours"))
-		assert.Equal(t, "raw", r.URL.Query().Get("format"))
-		assert.Equal(t, "vfr-briefing/1.0", r.Header.Get("User-Agent"))
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/api/data/metar", r.URL.Path)
+			assert.Equal(t, "LZA1", r.URL.Query().Get("ids"))
+			assert.Equal(t, "3", r.URL.Query().Get("hours"))
+			assert.Equal(t, "raw", r.URL.Query().Get("format"))
+			assert.Equal(t, "vfr-briefing/1.0", r.Header.Get("User-Agent"))
 
-		n := hits.Add(1)
-		if n == 1 {
-			close(started)
-			<-release
+			n := hits.Add(1)
+			if n == 1 {
+				close(started)
+				<-release
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("METAR LZA1 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+		})
+
+		var clockMu sync.Mutex
+		now := time.Date(2026, 12, 19, 13, 15, 0, 0, time.UTC)
+		getNow := func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("METAR LZA1 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+		advance := func(d time.Duration) {
+			clockMu.Lock()
+			now = now.Add(d)
+			clockMu.Unlock()
+		}
+
+		reg := prometheus.NewRegistry()
+		metrics := weather.NewMetrics(reg)
+		client := weather.NewAWCClient(weather.AWCConfig{
+			BaseURL:    "https://awc.example.test",
+			HTTPClient: newTestHTTPClient(handler, 5*time.Second),
+			Now:        getNow,
+		}, metrics)
+
+		// coalesce concurrent requests via singleflight
+		const callers = 4
+		results := make([]weather.FetchResult, callers)
+		errs := make([]error, callers)
+		var wg sync.WaitGroup
+		for i := range callers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				results[idx], errs[idx] = client.FetchMetar(context.Background(), "LZA1")
+			}(i)
+		}
+		<-started
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+
+		assert.Equal(t, int32(1), hits.Load())
+		for i := range callers {
+			require.NoError(t, errs[i])
+			assert.Equal(t, weather.FetchStatusOK, results[i].Status)
+		}
+
+		// cache hit while the report is current
+		resHit, err := client.FetchMetar(context.Background(), "LZA1")
+		require.NoError(t, err)
+		assert.True(t, resHit.CacheHit)
+		assert.Equal(t, int32(1), hits.Load())
+
+		advance(time.Hour)
+		resFresh, err := client.FetchMetar(context.Background(), "LZA1")
+		require.NoError(t, err)
+		assert.False(t, resFresh.CacheHit)
+		assert.Equal(t, int32(2), hits.Load())
+
+		metrics.RecordUnknownTokens(weather.ReportKindMetar, 1)
+		families, err := reg.Gather()
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, len(families), 4)
 	})
-
-	var clockMu sync.Mutex
-	now := time.Date(2026, 12, 19, 13, 15, 0, 0, time.UTC)
-	getNow := func() time.Time {
-		clockMu.Lock()
-		defer clockMu.Unlock()
-		return now
-	}
-	advance := func(d time.Duration) {
-		clockMu.Lock()
-		now = now.Add(d)
-		clockMu.Unlock()
-	}
-
-	reg := prometheus.NewRegistry()
-	metrics := weather.NewMetrics(reg)
-	client := weather.NewAWCClient(weather.AWCConfig{
-		BaseURL:    "https://awc.example.test",
-		HTTPClient: newTestHTTPClient(handler, 5*time.Second),
-		Now:        getNow,
-	}, metrics)
-
-	// coalesce concurrent requests via singleflight
-	const callers = 4
-	results := make([]weather.FetchResult, callers)
-	errs := make([]error, callers)
-	var wg sync.WaitGroup
-	for i := range callers {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			results[idx], errs[idx] = client.FetchMetar(context.Background(), "LZA1")
-		}(i)
-	}
-	<-started
-	time.Sleep(20 * time.Millisecond)
-	close(release)
-	wg.Wait()
-
-	assert.Equal(t, int32(1), hits.Load())
-	for i := range callers {
-		require.NoError(t, errs[i])
-		assert.Equal(t, weather.FetchStatusOK, results[i].Status)
-	}
-
-	// cache hit while the report is current
-	resHit, err := client.FetchMetar(context.Background(), "LZA1")
-	require.NoError(t, err)
-	assert.True(t, resHit.CacheHit)
-	assert.Equal(t, int32(1), hits.Load())
-
-	advance(time.Hour)
-	resFresh, err := client.FetchMetar(context.Background(), "LZA1")
-	require.NoError(t, err)
-	assert.False(t, resFresh.CacheHit)
-	assert.Equal(t, int32(2), hits.Load())
-
-	metrics.RecordUnknownTokens(weather.ReportKindMetar, 1)
-	families, err := reg.Gather()
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(families), 4)
 }
 
 func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
@@ -278,24 +281,27 @@ func TestAWCClient_StatusHandlingRetriesAndLimits(t *testing.T) {
 
 	t.Run("timeout fails cleanly without retry", func(t *testing.T) {
 		t.Parallel()
-		var attempts atomic.Int32
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			attempts.Add(1)
-			select {
-			case <-time.After(500 * time.Millisecond):
-				w.WriteHeader(http.StatusOK)
-			case <-r.Context().Done():
-			}
-		})
 
-		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:    "https://awc.example.test",
-			HTTPClient: newTestHTTPClient(handler, 30*time.Millisecond),
-			Timeout:    30 * time.Millisecond,
-		}, nil)
-		_, err := client.FetchMetar(context.Background(), "LZA1")
-		require.Error(t, err)
-		assert.Equal(t, int32(1), attempts.Load())
+		synctest.Test(t, func(t *testing.T) {
+			var attempts atomic.Int32
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				select {
+				case <-time.After(500 * time.Millisecond):
+					w.WriteHeader(http.StatusOK)
+				case <-r.Context().Done():
+				}
+			})
+
+			client := weather.NewAWCClient(weather.AWCConfig{
+				BaseURL:    "https://awc.example.test",
+				HTTPClient: newTestHTTPClient(handler, 30*time.Millisecond),
+				Timeout:    30 * time.Millisecond,
+			}, nil)
+			_, err := client.FetchMetar(context.Background(), "LZA1")
+			require.Error(t, err)
+			assert.Equal(t, int32(1), attempts.Load())
+		})
 	})
 
 	t.Run("invalid station ICAO rejected before request", func(t *testing.T) {
@@ -312,87 +318,93 @@ func TestAWCClient_BatchCooldownAndResilience(t *testing.T) {
 
 	t.Run("batch enforces concurrency limit and isolates station failures", func(t *testing.T) {
 		t.Parallel()
-		var active, maxSeen atomic.Int32
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			cur := active.Add(1)
-			for {
-				prev := maxSeen.Load()
-				if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
-					break
+
+		synctest.Test(t, func(t *testing.T) {
+			var active, maxSeen atomic.Int32
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				cur := active.Add(1)
+				for {
+					prev := maxSeen.Load()
+					if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
+						break
+					}
 				}
-			}
-			time.Sleep(25 * time.Millisecond)
-			active.Add(-1)
+				time.Sleep(25 * time.Millisecond)
+				active.Add(-1)
 
-			if r.URL.Query().Get("ids") == "LZA2" {
-				w.WriteHeader(http.StatusBadRequest)
-				return
+				if r.URL.Query().Get("ids") == "LZA2" {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("METAR " + r.URL.Query().Get("ids") + " 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+			})
+
+			client := weather.NewAWCClient(weather.AWCConfig{
+				BaseURL:        "https://awc.example.test",
+				HTTPClient:     newTestHTTPClient(handler, 5*time.Second),
+				MaxConcurrency: 2,
+			}, nil)
+			reqs := []weather.FetchRequest{
+				{StationICAO: "LZA1", Kind: "metar"},
+				{StationICAO: "LZA2", Kind: "metar"},
+				{StationICAO: "LZA3", Kind: "metar"},
+				{StationICAO: "LZA4", Kind: "metar"},
 			}
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("METAR " + r.URL.Query().Get("ids") + " 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+			results, errs := client.FetchBatch(context.Background(), reqs)
+			assert.LessOrEqual(t, maxSeen.Load(), int32(2))
+			require.NoError(t, errs[0])
+			assert.Equal(t, weather.FetchStatusOK, results[0].Status)
+			require.Error(t, errs[1])
+			require.NoError(t, errs[2])
+			require.NoError(t, errs[3])
 		})
-
-		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:        "https://awc.example.test",
-			HTTPClient:     newTestHTTPClient(handler, 5*time.Second),
-			MaxConcurrency: 2,
-		}, nil)
-		reqs := []weather.FetchRequest{
-			{StationICAO: "LZA1", Kind: "metar"},
-			{StationICAO: "LZA2", Kind: "metar"},
-			{StationICAO: "LZA3", Kind: "metar"},
-			{StationICAO: "LZA4", Kind: "metar"},
-		}
-		results, errs := client.FetchBatch(context.Background(), reqs)
-		assert.LessOrEqual(t, maxSeen.Load(), int32(2))
-		require.NoError(t, errs[0])
-		assert.Equal(t, weather.FetchStatusOK, results[0].Status)
-		require.Error(t, errs[1])
-		require.NoError(t, errs[2])
-		require.NoError(t, errs[3])
 	})
 
 	t.Run("singleflight caller cancellation does not poison peer waiter", func(t *testing.T) {
 		t.Parallel()
-		started := make(chan struct{})
-		release := make(chan struct{})
-		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			close(started)
-			<-release
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("METAR LZA1 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+
+		synctest.Test(t, func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				close(started)
+				<-release
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("METAR LZA1 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+			})
+			client := weather.NewAWCClient(weather.AWCConfig{
+				BaseURL:      "https://awc.example.test",
+				HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
+				RetryBackoff: time.Millisecond,
+			}, nil)
+
+			ctx1, cancel1 := context.WithCancel(context.Background())
+			var (
+				wg         sync.WaitGroup
+				res2       weather.FetchResult
+				err1, err2 error
+			)
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				_, err1 = client.FetchMetar(ctx1, "LZA1")
+			}()
+			<-started
+			go func() {
+				defer wg.Done()
+				res2, err2 = client.FetchMetar(context.Background(), "LZA1")
+			}()
+			synctest.Wait()
+			cancel1()
+			synctest.Wait()
+			close(release)
+			wg.Wait()
+
+			require.ErrorIs(t, err1, context.Canceled)
+			require.NoError(t, err2)
+			assert.Equal(t, weather.FetchStatusOK, res2.Status)
 		})
-		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:      "https://awc.example.test",
-			HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
-			RetryBackoff: time.Millisecond,
-		}, nil)
-
-		ctx1, cancel1 := context.WithCancel(context.Background())
-		var (
-			wg         sync.WaitGroup
-			res2       weather.FetchResult
-			err1, err2 error
-		)
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			_, err1 = client.FetchMetar(ctx1, "LZA1")
-		}()
-		<-started
-		go func() {
-			defer wg.Done()
-			res2, err2 = client.FetchMetar(context.Background(), "LZA1")
-		}()
-		time.Sleep(20 * time.Millisecond)
-		cancel1()
-		time.Sleep(20 * time.Millisecond)
-		close(release)
-		wg.Wait()
-
-		require.ErrorIs(t, err1, context.Canceled)
-		require.NoError(t, err2)
-		assert.Equal(t, weather.FetchStatusOK, res2.Status)
 	})
 
 	t.Run("failure cooldown and Retry-After prevent upstream hammering", func(t *testing.T) {
@@ -492,44 +504,47 @@ func TestAWCClient_HardeningConcurrencySemaphore(t *testing.T) {
 
 	t.Run("global concurrency semaphore caps concurrent batches and direct calls", func(t *testing.T) {
 		t.Parallel()
-		var active, maxSeen atomic.Int32
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			cur := active.Add(1)
-			for {
-				prev := maxSeen.Load()
-				if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
-					break
+
+		synctest.Test(t, func(t *testing.T) {
+			var active, maxSeen atomic.Int32
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				cur := active.Add(1)
+				for {
+					prev := maxSeen.Load()
+					if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
+						break
+					}
 				}
+				time.Sleep(25 * time.Millisecond)
+				active.Add(-1)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("METAR " + r.URL.Query().Get("ids") + " 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+			})
+
+			client := weather.NewAWCClient(weather.AWCConfig{
+				BaseURL:        "https://awc.example.test",
+				HTTPClient:     newTestHTTPClient(handler, 5*time.Second),
+				MaxConcurrency: 2,
+			}, nil)
+
+			var wg sync.WaitGroup
+			for b := range 3 {
+				wg.Add(1)
+				go func(batch int) {
+					defer wg.Done()
+					reqs := []weather.FetchRequest{
+						{StationICAO: stationCodeForIndex(batch*2 + 10), Kind: "metar"},
+						{StationICAO: stationCodeForIndex(batch*2 + 11), Kind: "metar"},
+					}
+					_, errs := client.FetchBatch(context.Background(), reqs)
+					for _, err := range errs {
+						assert.NoError(t, err)
+					}
+				}(b)
 			}
-			time.Sleep(25 * time.Millisecond)
-			active.Add(-1)
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("METAR " + r.URL.Query().Get("ids") + " 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+			wg.Wait()
+			assert.LessOrEqual(t, maxSeen.Load(), int32(2))
 		})
-
-		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:        "https://awc.example.test",
-			HTTPClient:     newTestHTTPClient(handler, 5*time.Second),
-			MaxConcurrency: 2,
-		}, nil)
-
-		var wg sync.WaitGroup
-		for b := range 3 {
-			wg.Add(1)
-			go func(batch int) {
-				defer wg.Done()
-				reqs := []weather.FetchRequest{
-					{StationICAO: stationCodeForIndex(batch*2 + 10), Kind: "metar"},
-					{StationICAO: stationCodeForIndex(batch*2 + 11), Kind: "metar"},
-				}
-				_, errs := client.FetchBatch(context.Background(), reqs)
-				for _, err := range errs {
-					assert.NoError(t, err)
-				}
-			}(b)
-		}
-		wg.Wait()
-		assert.LessOrEqual(t, maxSeen.Load(), int32(2))
 	})
 }
 
@@ -602,52 +617,61 @@ func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 
 	t.Run("5xx retry waits configured backoff before second attempt", func(t *testing.T) {
 		t.Parallel()
-		var attempts atomic.Int32
-		var firstAt, secondAt time.Time
-		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			if attempts.Add(1) == 1 {
-				firstAt = time.Now()
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-			secondAt = time.Now()
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("TAF LZA9 161115Z 1612/1712 18008KT CAVOK\n"))
+		synctest.Test(t, func(t *testing.T) {
+			var attempts atomic.Int32
+			var firstAt, secondAt time.Time
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if attempts.Add(1) == 1 {
+					firstAt = time.Now()
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				secondAt = time.Now()
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("TAF LZA9 161115Z 1612/1712 18008KT CAVOK\n"))
+			})
+
+			client := weather.NewAWCClient(weather.AWCConfig{
+				BaseURL:      "https://awc.example.test",
+				HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
+				RetryBackoff: 35 * time.Millisecond,
+			}, nil)
+
+			res, err := client.FetchTaf(context.Background(), "LZA9")
+			require.NoError(t, err)
+			assert.Equal(t, weather.FetchStatusOK, res.Status)
+			assert.Equal(t, int32(2), attempts.Load())
+			assert.Equal(t, 35*time.Millisecond, secondAt.Sub(firstAt))
 		})
-
-		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:      "https://awc.example.test",
-			HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
-			RetryBackoff: 35 * time.Millisecond,
-		}, nil)
-
-		res, err := client.FetchTaf(context.Background(), "LZA9")
-		require.NoError(t, err)
-		assert.Equal(t, weather.FetchStatusOK, res.Status)
-		assert.Equal(t, int32(2), attempts.Load())
-		assert.GreaterOrEqual(t, secondAt.Sub(firstAt), 30*time.Millisecond)
 	})
 
-	t.Run("5xx retry aborts when timeout expires during backoff", func(t *testing.T) {
+	t.Run("canceled caller does not end the 5xx retry for others", func(t *testing.T) {
 		t.Parallel()
-		var attempts atomic.Int32
-		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			attempts.Add(1)
-			w.WriteHeader(http.StatusInternalServerError)
+		synctest.Test(t, func(t *testing.T) {
+			var attempts atomic.Int32
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				attempts.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			})
+
+			client := weather.NewAWCClient(weather.AWCConfig{
+				BaseURL:      "https://awc.example.test",
+				HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
+				RetryBackoff: 200 * time.Millisecond,
+			}, nil)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+			defer cancel()
+			_, err := client.FetchTaf(ctx, "LZA9")
+			require.Error(t, err)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Equal(t, int32(1), attempts.Load())
+
+			// the fetch goes on for other callers
+			time.Sleep(200 * time.Millisecond)
+			synctest.Wait()
+			assert.Equal(t, int32(2), attempts.Load())
 		})
-
-		client := weather.NewAWCClient(weather.AWCConfig{
-			BaseURL:      "https://awc.example.test",
-			HTTPClient:   newTestHTTPClient(handler, 5*time.Second),
-			Timeout:      50 * time.Millisecond,
-			RetryBackoff: 200 * time.Millisecond,
-		}, nil)
-
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-		defer cancel()
-		_, err := client.FetchTaf(ctx, "LZA9")
-		require.Error(t, err)
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
 	t.Run("validates returned report station ICAO for METAR and TAF", func(t *testing.T) {
@@ -725,89 +749,90 @@ func TestAWCClient_HardeningBackoffRetryAfterAndICAO(t *testing.T) {
 func TestAWCClient_SemaphoreWaitMetric(t *testing.T) {
 	t.Parallel()
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var firstDone atomic.Bool
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		icao := r.URL.Query().Get("ids")
-		if icao == "LZA1" && firstDone.CompareAndSwap(false, true) {
-			close(started)
-			<-release
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("METAR " + icao + " 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var firstDone atomic.Bool
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			icao := r.URL.Query().Get("ids")
+			if icao == "LZA1" && firstDone.CompareAndSwap(false, true) {
+				close(started)
+				<-release
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("METAR " + icao + " 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+		})
+
+		reg := prometheus.NewRegistry()
+		metrics := weather.NewMetrics(reg)
+		client := weather.NewAWCClient(weather.AWCConfig{
+			BaseURL:        "https://awc.example.test",
+			HTTPClient:     newTestHTTPClient(handler, 5*time.Second),
+			MaxConcurrency: 1,
+		}, metrics)
+
+		var wg sync.WaitGroup
+		var err1, err2 error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, err1 = client.FetchMetar(context.Background(), "LZA1")
+		}()
+		<-started
+		go func() {
+			defer wg.Done()
+			_, err2 = client.FetchMetar(context.Background(), "LZA2")
+		}()
+		// the second caller waits for the slot of the first one
+		synctest.Wait()
+		time.Sleep(40 * time.Millisecond)
+		close(release)
+		wg.Wait()
+
+		require.NoError(t, err1)
+		require.NoError(t, err2)
+
+		sampleCount, sampleSum := findHistogramMetric(t, reg, "weather_awc_semaphore_wait_seconds")
+		assert.Equal(t, uint64(2), sampleCount)
+		assert.InDelta(t, 0.04, sampleSum, 1e-9)
+
+		// canceled waiter while semaphore is saturated also records wait time
+		started2 := make(chan struct{})
+		release2 := make(chan struct{})
+		handler2 := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("ids") == "LZA3" {
+				close(started2)
+				<-release2
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("METAR " + r.URL.Query().Get("ids") + " 191300Z 31006KT CAVOK 05/01 Q1020\n"))
+		})
+		client2 := weather.NewAWCClient(weather.AWCConfig{
+			BaseURL:        "https://awc.example.test",
+			HTTPClient:     newTestHTTPClient(handler2, 5*time.Second),
+			MaxConcurrency: 1,
+		}, metrics)
+
+		doneHold := make(chan error, 1)
+		go func() {
+			_, err := client2.FetchMetar(context.Background(), "LZA3")
+			doneHold <- err
+		}()
+		<-started2
+
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+		defer cancel()
+		_, errCanceled := client2.FetchMetar(cancelCtx, "LZA4")
+		require.ErrorIs(t, errCanceled, context.DeadlineExceeded)
+		close(release2)
+		require.NoError(t, <-doneHold)
+
+		// the fetch of the canceled waiter goes on and records its wait for the slot
+		synctest.Wait()
+		afterCount, afterSum := findHistogramMetric(t, reg, "weather_awc_semaphore_wait_seconds")
+		assert.Equal(t, uint64(4), afterCount)
+		assert.InDelta(t, 0.065, afterSum, 1e-9)
 	})
-
-	reg := prometheus.NewRegistry()
-	metrics := weather.NewMetrics(reg)
-	client := weather.NewAWCClient(weather.AWCConfig{
-		BaseURL:        "https://awc.example.test",
-		HTTPClient:     newTestHTTPClient(handler, 5*time.Second),
-		MaxConcurrency: 1,
-	}, metrics)
-
-	var wg sync.WaitGroup
-	var err1, err2 error
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, err1 = client.FetchMetar(context.Background(), "LZA1")
-	}()
-	<-started
-	go func() {
-		defer wg.Done()
-		_, err2 = client.FetchMetar(context.Background(), "LZA2")
-	}()
-	time.Sleep(40 * time.Millisecond)
-	close(release)
-	wg.Wait()
-
-	require.NoError(t, err1)
-	require.NoError(t, err2)
-
-	sampleCount, sampleSum := findHistogramMetric(t, reg, "weather_awc_semaphore_wait_seconds")
-	assert.Equal(t, uint64(2), sampleCount)
-	assert.Greater(t, sampleSum, 0.02)
-
-	// canceled waiter while semaphore is saturated also records wait time
-	started2 := make(chan struct{})
-	release2 := make(chan struct{})
-	handler2 := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("ids") == "LZA3" {
-			close(started2)
-			<-release2
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("METAR " + r.URL.Query().Get("ids") + " 191300Z 31006KT CAVOK 05/01 Q1020\n"))
-	})
-	client2 := weather.NewAWCClient(weather.AWCConfig{
-		BaseURL:        "https://awc.example.test",
-		HTTPClient:     newTestHTTPClient(handler2, 5*time.Second),
-		MaxConcurrency: 1,
-	}, metrics)
-
-	doneHold := make(chan error, 1)
-	go func() {
-		_, err := client2.FetchMetar(context.Background(), "LZA3")
-		doneHold <- err
-	}()
-	<-started2
-
-	cancelCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
-	defer cancel()
-	_, errCanceled := client2.FetchMetar(cancelCtx, "LZA4")
-	require.ErrorIs(t, errCanceled, context.DeadlineExceeded)
-	close(release2)
-	require.NoError(t, <-doneHold)
-
-	// wait briefly for the singleflight goroutine holding the canceled waiter to observe semaphore wait or finish
-	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		cnt, _ := findHistogramMetric(c, reg, "weather_awc_semaphore_wait_seconds")
-		assert.GreaterOrEqual(c, cnt, uint64(3))
-	}, time.Second, 10*time.Millisecond)
-	afterCount, afterSum := findHistogramMetric(t, reg, "weather_awc_semaphore_wait_seconds")
-	assert.GreaterOrEqual(t, afterCount, uint64(3))
-	assert.Greater(t, afterSum, sampleSum)
 }
 
 func TestAWCClient_WaitMetricBuckets(t *testing.T) {
@@ -850,11 +875,7 @@ func findHistogramFiniteBucketBounds(t *testing.T, reg *prometheus.Registry, nam
 	return nil
 }
 
-func findHistogramMetric(t interface {
-	require.TestingT
-	Helper()
-}, reg *prometheus.Registry, name string,
-) (uint64, float64) {
+func findHistogramMetric(t *testing.T, reg *prometheus.Registry, name string) (uint64, float64) {
 	t.Helper()
 	families, err := reg.Gather()
 	require.NoError(t, err)

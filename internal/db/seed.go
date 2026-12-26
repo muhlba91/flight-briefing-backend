@@ -23,6 +23,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.yaml.in/yaml/v4"
 	"go.yaml.in/yaml/v4/plugin/loaderlimits"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
 )
 
 const (
@@ -48,7 +50,6 @@ const (
 	maxEstimatedEpsilonDeg    = 0.01
 	maxOppositeHeadingDiffDeg = 0.15
 	headingFloatEpsilon       = 1e-9
-	icaoLength                = 4
 	countryCodeLen            = 2
 	minRunwayDesigLen         = 2
 	maxRunwayDesigLen         = 3
@@ -913,7 +914,7 @@ func indexSeedAerodromes(aerodromes []seedAerodrome) (map[string]float64, error)
 }
 
 func validateSeedAerodrome(ad seedAerodrome) error {
-	if !isValidICAO(ad.ICAO) {
+	if !profiles.IsValidICAO(ad.ICAO) {
 		return fmt.Errorf("%w: invalid aerodrome icao %q", ErrInvalidSeedData, ad.ICAO)
 	}
 	if strings.TrimSpace(ad.Name) == "" {
@@ -1045,7 +1046,7 @@ func indexSeedStations(stations []seedStation) (map[string]struct{}, error) {
 }
 
 func validateSeedStation(st seedStation) error {
-	if !isValidICAO(st.ICAO) {
+	if !profiles.IsValidICAO(st.ICAO) {
 		return fmt.Errorf("%w: invalid station icao %q", ErrInvalidSeedData, st.ICAO)
 	}
 	if strings.TrimSpace(st.Name) == "" {
@@ -1527,21 +1528,6 @@ func validateSeedStationPins(
 		seen[key] = struct{}{}
 	}
 	return nil
-}
-
-func isValidICAO(icao string) bool {
-	if len(icao) != icaoLength {
-		return false
-	}
-	for i := range icaoLength {
-		c := icao[i]
-		isUpper := c >= 'A' && c <= 'Z'
-		isDigit := c >= '0' && c <= '9'
-		if !isUpper && !isDigit {
-			return false
-		}
-	}
-	return true
 }
 
 func parseNormalRunwayDesignator(designator string) (int, bool) {

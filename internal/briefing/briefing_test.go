@@ -5279,142 +5279,116 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 	})
 }
 
-func TestIntervalsOverlapOutOfValidity_ZeroWidth(t *testing.T) {
+func TestEvaluate_ZeroWidthOutOfValidityTempo(t *testing.T) {
 	t.Parallel()
 
-	winStart := utcTime(2026, time.December, 26, 18, 0)
-	winEnd := utcTime(2026, time.December, 26, 19, 0)
+	now := utcTime(2026, time.December, 26, 15, 0)
+	etd := utcTime(2026, time.December, 26, 19, 0)
+	outerStart := utcTime(2026, time.December, 26, 18, 0)
+	outerEnd := utcTime(2026, time.December, 26, 20, 0)
+	coreStart := utcTime(2026, time.December, 26, 18, 30)
+	coreEnd := utcTime(2026, time.December, 26, 19, 30)
 
-	tests := []struct {
-		name  string
-		point time.Time
-		want  bool
-	}{
-		{name: "point inside window", point: utcTime(2026, time.December, 26, 18, 30), want: true},
-		{name: "point at window start", point: winStart, want: true},
-		{name: "point at window end", point: winEnd, want: true},
-		{name: "point before window", point: utcTime(2026, time.December, 26, 17, 59), want: false},
-		{name: "point after window", point: utcTime(2026, time.December, 26, 19, 1), want: false},
+	stOwn := weather.Station{
+		ICAO: "LZA1", Lat: 45.2, Lon: 12.4, ElevationFt: 800,
+		Reports: []string{"taf"},
 	}
+	validFrom := utcTime(2026, time.December, 26, 12, 0)
+	validTo := utcTime(2026, time.December, 26, 18, 0)
+	dir270 := 270
+	dir180 := 180
+	spd40 := 40.0
+	spd8 := 8.0
+	visTenKm := 10000
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := briefing.IntervalsOverlapOutOfValidityForTest(tc.point, tc.point, winStart, winEnd)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-
-	t.Run("zero-width out-of-validity TEMPO wind classifies core vs outer in briefing evaluation", func(t *testing.T) {
-		t.Parallel()
-		now := utcTime(2026, time.December, 26, 15, 0)
-		etd := utcTime(2026, time.December, 26, 19, 0)
-		outerStart := utcTime(2026, time.December, 26, 18, 0)
-		outerEnd := utcTime(2026, time.December, 26, 20, 0)
-		coreStart := utcTime(2026, time.December, 26, 18, 30)
-		coreEnd := utcTime(2026, time.December, 26, 19, 30)
-
-		stOwn := weather.Station{
-			ICAO: "LZA1", Lat: 45.2, Lon: 12.4, ElevationFt: 800,
-			Reports: []string{"taf"},
-		}
-		validFrom := utcTime(2026, time.December, 26, 12, 0)
-		validTo := utcTime(2026, time.December, 26, 18, 0)
-		dir270 := 270
-		dir180 := 180
-		spd40 := 40.0
-		spd8 := 8.0
-		visTenKm := 10000
-
-		evalPoint := func(t *testing.T, pt time.Time) briefing.EvalResult {
-			t.Helper()
-			taf := &weather.Taf{
-				ReportKind:            weather.ReportKindTaf,
-				StationICAO:           "LZA1",
-				IssuedAtUTC:           utcTime(2026, time.December, 26, 11, 15),
-				ValidFromUTC:          validFrom,
-				ValidToUTC:            validTo,
-				HasOutOfValidityGroup: true,
-				Groups: []weather.TafGroup{
-					{
-						Kind:         weather.GroupKindBase,
-						ValidFromUTC: validFrom,
-						ValidToUTC:   validTo,
-						Elements: weather.Elements{
-							Wind:        &weather.Wind{DirectionDeg: &dir180, SpeedKt: &spd8},
-							VisibilityM: &visTenKm,
-							CAVOK:       true,
-						},
-					},
-					{
-						Kind:          weather.GroupKindTEMPO,
-						ValidFromUTC:  pt,
-						ValidToUTC:    pt,
-						OutOfValidity: true,
-						HasWind:       true,
-						Elements: weather.Elements{
-							Wind: &weather.Wind{DirectionDeg: &dir270, SpeedKt: &spd40},
-						},
+	evalPoint := func(t *testing.T, pt time.Time) briefing.EvalResult {
+		t.Helper()
+		taf := &weather.Taf{
+			ReportKind:            weather.ReportKindTaf,
+			StationICAO:           "LZA1",
+			IssuedAtUTC:           utcTime(2026, time.December, 26, 11, 15),
+			ValidFromUTC:          validFrom,
+			ValidToUTC:            validTo,
+			HasOutOfValidityGroup: true,
+			Groups: []weather.TafGroup{
+				{
+					Kind:         weather.GroupKindBase,
+					ValidFromUTC: validFrom,
+					ValidToUTC:   validTo,
+					Elements: weather.Elements{
+						Wind:        &weather.Wind{DirectionDeg: &dir180, SpeedKt: &spd8},
+						VisibilityM: &visTenKm,
+						CAVOK:       true,
 					},
 				},
-			}
-			res, err := evaluateChecked(t, briefing.EvalInput{
-				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
-				ETDBeforeMin: 60, ETDAfterMin: 60, TimeDisplay: "utc",
-				Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
-				Aerodromes: []briefing.AerodromeEvalInput{{
-					Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
-					TargetTime: etd, WindowStart: outerStart, WindowEnd: outerEnd,
-					CoreStart: coreStart, CoreEnd: coreEnd,
-					Stations: []briefing.StationReportInput{{
-						Selected:     weather.SelectedStation{Station: stOwn, Category: weather.StationCategoryOwn},
-						TafFetched:   true,
-						TafFetchedAt: now,
-						Taf:          taf,
-					}},
-				}},
-				Rules: loadTestRules(t),
-			})
-			require.NoError(t, err)
-			return res
+				{
+					Kind:          weather.GroupKindTEMPO,
+					ValidFromUTC:  pt,
+					ValidToUTC:    pt,
+					OutOfValidity: true,
+					HasWind:       true,
+					Elements: weather.Elements{
+						Wind: &weather.Wind{DirectionDeg: &dir270, SpeedKt: &spd40},
+					},
+				},
+			},
 		}
+		res, err := evaluateChecked(t, briefing.EvalInput{
+			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
+			ETDBeforeMin: 60, ETDAfterMin: 60, TimeDisplay: "utc",
+			Seed: validSeed(), Minima: defaultMinima(), Aircraft: confirmedAircraft(17),
+			Aerodromes: []briefing.AerodromeEvalInput{{
+				Role: briefing.RoleQuickCheck, Aerodrome: primaryFieldRef(), Runways: primaryFieldRunways(),
+				TargetTime: etd, WindowStart: outerStart, WindowEnd: outerEnd,
+				CoreStart: coreStart, CoreEnd: coreEnd,
+				Stations: []briefing.StationReportInput{{
+					Selected:     weather.SelectedStation{Station: stOwn, Category: weather.StationCategoryOwn},
+					TafFetched:   true,
+					TafFetchedAt: now,
+					Taf:          taf,
+				}},
+			}},
+			Rules: loadTestRules(t),
+		})
+		require.NoError(t, err)
+		return res
+	}
 
-		// point at core start 18:30 -> core TEMPO -> RED
-		resAtCoreStart := evalPoint(t, coreStart)
-		assert.Equal(
-			t,
-			briefing.RatingRed,
-			*findCheck(t, resAtCoreStart.Findings, "LZA1", rules.CheckSurfaceWind).Rating,
-		)
-		assert.Equal(t, briefing.RatingRed, *findCheck(t, resAtCoreStart.Findings, "LZA1", rules.CheckCrosswind).Rating)
+	// point at core start 18:30: core TEMPO, RED
+	resAtCoreStart := evalPoint(t, coreStart)
+	assert.Equal(
+		t,
+		briefing.RatingRed,
+		*findCheck(t, resAtCoreStart.Findings, "LZA1", rules.CheckSurfaceWind).Rating,
+	)
+	assert.Equal(t, briefing.RatingRed, *findCheck(t, resAtCoreStart.Findings, "LZA1", rules.CheckCrosswind).Rating)
 
-		// point in outer window before core 18:15 -> outer TEMPO -> AMBER
-		resBeforeCore := evalPoint(t, utcTime(2026, time.December, 26, 18, 15))
-		assert.Equal(
-			t,
-			briefing.RatingAmber,
-			*findCheck(t, resBeforeCore.Findings, "LZA1", rules.CheckSurfaceWind).Rating,
-		)
-		assert.Equal(
-			t,
-			briefing.RatingAmber,
-			*findCheck(t, resBeforeCore.Findings, "LZA1", rules.CheckCrosswind).Rating,
-		)
+	// point in outer window before core 18:15: outer TEMPO, AMBER
+	resBeforeCore := evalPoint(t, utcTime(2026, time.December, 26, 18, 15))
+	assert.Equal(
+		t,
+		briefing.RatingAmber,
+		*findCheck(t, resBeforeCore.Findings, "LZA1", rules.CheckSurfaceWind).Rating,
+	)
+	assert.Equal(
+		t,
+		briefing.RatingAmber,
+		*findCheck(t, resBeforeCore.Findings, "LZA1", rules.CheckCrosswind).Rating,
+	)
 
-		// point at core end 19:30 -> core TEMPO -> RED
-		resAtCoreEnd := evalPoint(t, coreEnd)
-		assert.Equal(t, briefing.RatingRed, *findCheck(t, resAtCoreEnd.Findings, "LZA1", rules.CheckSurfaceWind).Rating)
-		assert.Equal(t, briefing.RatingRed, *findCheck(t, resAtCoreEnd.Findings, "LZA1", rules.CheckCrosswind).Rating)
+	// point at core end 19:30: core TEMPO, RED
+	resAtCoreEnd := evalPoint(t, coreEnd)
+	assert.Equal(t, briefing.RatingRed, *findCheck(t, resAtCoreEnd.Findings, "LZA1", rules.CheckSurfaceWind).Rating)
+	assert.Equal(t, briefing.RatingRed, *findCheck(t, resAtCoreEnd.Findings, "LZA1", rules.CheckCrosswind).Rating)
 
-		// point in outer window after core 19:45 -> outer TEMPO -> AMBER
-		resAfterCore := evalPoint(t, utcTime(2026, time.December, 26, 19, 45))
-		assert.Equal(
-			t,
-			briefing.RatingAmber,
-			*findCheck(t, resAfterCore.Findings, "LZA1", rules.CheckSurfaceWind).Rating,
-		)
-		assert.Equal(t, briefing.RatingAmber, *findCheck(t, resAfterCore.Findings, "LZA1", rules.CheckCrosswind).Rating)
-	})
+	// point in outer window after core 19:45: outer TEMPO, AMBER
+	resAfterCore := evalPoint(t, utcTime(2026, time.December, 26, 19, 45))
+	assert.Equal(
+		t,
+		briefing.RatingAmber,
+		*findCheck(t, resAfterCore.Findings, "LZA1", rules.CheckSurfaceWind).Rating,
+	)
+	assert.Equal(t, briefing.RatingAmber, *findCheck(t, resAfterCore.Findings, "LZA1", rules.CheckCrosswind).Rating)
 }
 
 func TestEvaluate_MultiTafLiftToGreen_MutationKilling(t *testing.T) {
