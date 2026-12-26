@@ -272,87 +272,94 @@ func recordStationFetchOrParseFailure(
 	if fetchErr != nil {
 		rec.Status = InputStatusFailed
 		wctx.inputs = append(wctx.inputs, rec)
-		if errors.Is(fetchErr, weather.ErrInvalidWeatherText) {
-			recordInvalidWeatherTextRejection(wctx, stationICAO, source)
-			return true
-		}
-		if errors.Is(fetchErr, weather.ErrRequestsPaused) {
-			recordRetryableFetchFailure(wctx, stationICAO, source, "the weather service asked to wait")
-			return true
-		}
-		if errors.Is(fetchErr, weather.ErrRequestWait) {
-			recordRetryableFetchFailure(wctx, stationICAO, source, "too many weather requests right now")
-			return true
-		}
-		if errors.Is(fetchErr, context.DeadlineExceeded) {
-			recordRetryableFetchFailure(wctx, stationICAO, source, "no answer in time")
-			return true
-		}
-		recordMissingInput(wctx, stationICAO, source, InputStatusFailed, nil)
+		recordFetchFailure(wctx, stationICAO, source, fetchErr)
 		return true
 	}
 	if parseErr != nil {
 		rec.Status = InputStatusFailed
-		// an unreadable TAF can hold any hazard; for a METAR the caller decides by the station
-		if source == sourceTaf {
-			wctx.hasUnknownTokens = true
-		}
-		var future *weather.FutureIssueError
-		if errors.As(parseErr, &future) {
-			raw := rawText
-			rec.Payload = &raw
-			wctx.inputs = append(wctx.inputs, rec)
-			recordFutureLines(wctx, stationICAO, source, future.Lines)
-			return true
-		}
-		if errors.Is(parseErr, weather.ErrInvalidWeatherText) {
-			wctx.inputs = append(wctx.inputs, rec)
-			recordInvalidWeatherTextRejection(wctx, stationICAO, source)
-			return true
-		}
-		if rawText != "" {
-			raw := rawText
-			rec.Payload = &raw
-		}
-		wctx.inputs = append(wctx.inputs, rec)
-		recordMissingInput(wctx, stationICAO, source, InputStatusFailed, nil)
+		recordParseFailure(wctx, rec, stationICAO, source, parseErr, rawText)
 		return true
 	}
 	return false
 }
 
-// recordRetryableFetchFailure lists a report which a refresh is likely to get.
-func recordRetryableFetchFailure(wctx *aerodromeWeatherContext, stationICAO, source, cause string) {
-	wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
-		Subject: stationICAO,
-		Source:  source,
-		Status:  InputStatusFailed,
-	})
-	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
-		ID: mustUUIDv7(),
-		Item: fmt.Sprintf(
-			"%s %s (could not be checked: %s, refresh in a minute)",
+// recordParseFailure lists a report which arrived but gives no usable one.
+func recordParseFailure(
+	wctx *aerodromeWeatherContext,
+	rec SnapshotInput,
+	stationICAO string,
+	source string,
+	parseErr error,
+	rawText string,
+) {
+	// an unreadable TAF can hold any hazard; for a METAR the caller decides by the station
+	if source == sourceTaf {
+		wctx.hasUnknownTokens = true
+	}
+	var future *weather.FutureIssueError
+	if errors.As(parseErr, &future) {
+		raw := rawText
+		rec.Payload = &raw
+		wctx.inputs = append(wctx.inputs, rec)
+		recordFutureLines(wctx, stationICAO, source, future.Lines)
+		recordUnreadableReports(wctx, stationICAO, source, future.Unreadable)
+		return
+	}
+	if errors.Is(parseErr, weather.ErrInvalidWeatherText) {
+		wctx.inputs = append(wctx.inputs, rec)
+		recordUnusableReport(wctx, stationICAO, source, fmt.Sprintf(
+			"%s %s (received with invalid characters, use the official briefing)",
 			stationICAO,
 			strings.ToUpper(source),
-			cause,
-		),
-		Reason: ReasonMissing,
-	})
+		))
+		return
+	}
+	if rawText != "" {
+		raw := rawText
+		rec.Payload = &raw
+	}
+	wctx.inputs = append(wctx.inputs, rec)
+	recordUnusableReport(wctx, stationICAO, source,
+		fmt.Sprintf("%s %s (received, but unreadable)", stationICAO, strings.ToUpper(source)))
+	var unreadable *weather.UnreadableReportError
+	if errors.As(parseErr, &unreadable) {
+		recordUnreadableReports(wctx, stationICAO, source, unreadable.Reports)
+	}
 }
 
-func recordInvalidWeatherTextRejection(wctx *aerodromeWeatherContext, stationICAO, source string) {
+// recordFetchFailure lists a report which could not be fetched, with its cause and what the pilot can do.
+func recordFetchFailure(wctx *aerodromeWeatherContext, stationICAO, source string, fetchErr error) {
+	const refresh = ", refresh in a minute"
+	var cause string
+	switch {
+	case errors.Is(fetchErr, weather.ErrRequestsPaused):
+		cause = "the weather service asked to wait" + refresh
+	case errors.Is(fetchErr, weather.ErrRequestWait):
+		cause = "too many weather requests right now" + refresh
+	// before the network failures, which a timeout also is
+	case errors.Is(fetchErr, context.DeadlineExceeded):
+		cause = "no answer in time" + refresh
+	case errors.Is(fetchErr, weather.ErrUpstreamServer):
+		cause = "the weather service had an error" + refresh
+	case errors.Is(fetchErr, weather.ErrUpstreamUnreachable):
+		cause = "the weather service could not be reached" + refresh
+	default:
+		cause = "the weather service gave no usable answer, use the official briefing"
+	}
+	recordUnusableReport(wctx, stationICAO, source,
+		fmt.Sprintf("%s %s (could not be checked: %s)", stationICAO, strings.ToUpper(source), cause))
+}
+
+// recordUnusableReport lists a report of which nothing could be used, also in the missing inputs.
+func recordUnusableReport(wctx *aerodromeWeatherContext, stationICAO, source, item string) {
 	wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
 		Subject: stationICAO,
 		Source:  source,
 		Status:  InputStatusFailed,
 	})
 	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
-		ID: mustUUIDv7(),
-		Item: fmt.Sprintf(
-			"%s from %s rejected: response contained NUL byte or invalid UTF-8",
-			strings.ToUpper(source),
-			stationICAO,
-		),
+		ID:     mustUUIDv7(),
+		Item:   item,
 		Reason: ReasonMissing,
 	})
 }
@@ -399,7 +406,7 @@ func processStationMetar(
 	// before the checks of the chosen report, so that the gap is listed also when that one is stale or NIL
 	if sr.Metar != nil {
 		recordFutureLines(wctx, stICAO, sourceMetar, sr.Metar.SkippedFutureLines)
-		recordUnparseableMetarLines(wctx, stICAO, sr.Metar.SkippedUnparseableLines)
+		recordUnreadableReports(wctx, stICAO, sourceMetar, sr.Metar.SkippedUnparseableLines)
 		recordSameTimeMetars(wctx, stICAO, sr.Metar.SameTime, counts)
 		if isIssuedInFuture(sr.Metar.IssuedAtUTC, nowUTC) {
 			raw := metarText(sr)
@@ -636,12 +643,17 @@ func recordSkippedTafs(wctx *aerodromeWeatherContext, stICAO string, taf *weathe
 		capReason, what, condition = capReasonTafDates, "further report without an issue time", "without an issue time"
 	}
 	recordSkippedLines(wctx, stICAO, sourceTaf, sameTime, capReason, what, condition)
-	recordUnreadableTafs(wctx, stICAO, taf.SkippedUnparseableLines)
+	recordUnreadableReports(wctx, stICAO, sourceTaf, taf.SkippedUnparseableLines)
 }
 
-func recordUnreadableTafs(wctx *aerodromeWeatherContext, stICAO string, reports []string) {
-	recordSkippedLines(wctx, stICAO, sourceTaf, reports, capReasonUnreadable,
-		"unreadable report", "which cannot be read")
+// recordUnreadableReports lists the reports which cannot be read. An unreadable METAR line bars green only while
+// the METAR of the station counts for the rating, which processStationMetar decides.
+func recordUnreadableReports(wctx *aerodromeWeatherContext, stICAO, source string, reports []string) {
+	capReason := ""
+	if source == sourceTaf {
+		capReason = capReasonUnreadable
+	}
+	recordSkippedLines(wctx, stICAO, source, reports, capReason, "unreadable report", "which cannot be read")
 }
 
 func recordUnknownMetarTokens(wctx *aerodromeWeatherContext, stICAO string, m *weather.Metar) bool {
@@ -682,17 +694,6 @@ func recordUnratedHazards(wctx *aerodromeWeatherContext, stICAO, source string, 
 	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonNotRated})
 }
 
-func recordUnparseableMetarLines(wctx *aerodromeWeatherContext, stICAO string, lines []string) {
-	if len(lines) == 0 {
-		return
-	}
-	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
-		ID:     mustUUIDv7(),
-		Item:   fmt.Sprintf("%s METAR unparseable report line(s) (%d)", stICAO, len(lines)),
-		Reason: ReasonUnknownGroup,
-	})
-}
-
 func shouldIncludeMetarForRating(wctx *aerodromeWeatherContext, cat string, mode metarEvalMode) bool {
 	if mode == metarModeContextOnly {
 		return false
@@ -715,11 +716,6 @@ func processStationTaf(
 	rec := newStationSnapshotInput(inputID, sourceTaf, ad.Aerodrome.ICAO, st, sr.TafFetchedAt, nowUTC)
 
 	if recordStationFetchOrParseFailure(wctx, rec, stICAO, sourceTaf, sr.TafFetchErr, sr.TafParseErr, sr.TafRaw) {
-		// of an answer without any readable report, the texts are listed as next to a readable one
-		var unreadable *weather.UnreadableTafError
-		if errors.As(sr.TafParseErr, &unreadable) {
-			recordUnreadableTafs(wctx, stICAO, unreadable.Reports)
-		}
 		return
 	}
 	// before the checks of the chosen report, so that the gap is listed also when that one is stale or NIL
@@ -2152,8 +2148,6 @@ func recordMissingInput(
 		reason = ReasonNotYetAvailable
 	case InputStatusStale:
 		reason = ReasonStale
-	case InputStatusFailed:
-		item = fmt.Sprintf("%s %s (could not be checked)", stationICAO, strings.ToUpper(source))
 	}
 	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
 		ID:         mustUUIDv7(),

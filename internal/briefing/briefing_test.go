@@ -1894,7 +1894,7 @@ func TestEvaluate_AutoPresentWeatherSensorAndSkippedLines(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		assert.True(t, hasNotCheckedReason(res.NotChecked, briefing.ReasonUnknownGroup))
+		assert.Contains(t, notCheckedText(res), "LZA1 METAR unreadable report: ")
 		assert.Equal(t, briefing.RatingPurple, res.AutoDirection.Rating)
 		require.NotNil(t, res.AutoDirection.SubType)
 		assert.Equal(t, briefing.SubTypeIncomplete, *res.AutoDirection.SubType)
@@ -4172,41 +4172,30 @@ func TestEvaluate_RejectsNULAndInvalidUTF8PayloadsWithoutRawText(t *testing.T) {
 		Hours:   weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "H24", IntervalMin: 30}},
 	}
 
-	cases := []struct {
-		name   string
-		report briefing.StationReportInput
-	}{
-		{
-			name: "fetch errors wrapping ErrInvalidWeatherText",
-			report: briefing.StationReportInput{
-				Selected:       weather.SelectedStation{Station: stOwn, Category: weather.StationCategoryOwn},
-				MetarFetched:   true,
-				MetarFetchedAt: now,
-				MetarFetchErr:  fmt.Errorf("%w: contains NUL byte", weather.ErrInvalidWeatherText),
-				TafFetched:     true,
-				TafFetchedAt:   now,
-				TafFetchErr:    fmt.Errorf("%w: invalid UTF-8", weather.ErrInvalidWeatherText),
-			},
-		},
-		{
-			name: "parse errors wrapping ErrInvalidWeatherText drop raw text",
-			report: briefing.StationReportInput{
-				Selected:       weather.SelectedStation{Station: stOwn, Category: weather.StationCategoryOwn},
-				MetarFetched:   true,
-				MetarFetchedAt: now,
-				MetarRaw:       "METAR LZA1 260900Z 31006KT\x00 CAVOK \xff\xfe 04/M02 Q1022",
-				MetarParseErr:  fmt.Errorf("%w: contains NUL byte", weather.ErrInvalidWeatherText),
-				TafFetched:     true,
-				TafFetchedAt:   now,
-				TafRaw:         "TAF LZA1 260800Z 2609/2618 31006KT\x00 CAVOK \xff",
-				TafParseErr:    fmt.Errorf("%w: invalid UTF-8", weather.ErrInvalidWeatherText),
-			},
-		},
+	report := briefing.StationReportInput{
+		Selected:       weather.SelectedStation{Station: stOwn, Category: weather.StationCategoryOwn},
+		MetarFetched:   true,
+		MetarFetchedAt: now,
+		MetarRaw:       "METAR LZA1 260900Z 31006KT\x00 CAVOK \xff\xfe 04/M02 Q1022",
+		TafFetched:     true,
+		TafFetchedAt:   now,
+		TafRaw:         "TAF LZA1 260800Z 2609/2618 31006KT\x00 CAVOK \xff",
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	metarErr := fmt.Errorf("%w: contains NUL byte", weather.ErrInvalidWeatherText)
+	tafErr := fmt.Errorf("%w: invalid UTF-8", weather.ErrInvalidWeatherText)
+	refused := report
+	refused.MetarFetchErr, refused.TafFetchErr = metarErr, tafErr
+	unreadable := report
+	unreadable.MetarParseErr, unreadable.TafParseErr = metarErr, tafErr
+
+	for name, report := range map[string]briefing.StationReportInput{
+		"refused by the client": refused,
+		"refused by the parser": unreadable,
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+
 			res, err := evaluateChecked(t, briefing.EvalInput{
 				NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
 				ETDBeforeMin: 15, ETDAfterMin: 60, TimeDisplay: "utc",
@@ -4216,7 +4205,7 @@ func TestEvaluate_RejectsNULAndInvalidUTF8PayloadsWithoutRawText(t *testing.T) {
 					TargetTime: etd, WindowStart: etd.Add(-15 * time.Minute),
 					WindowEnd: etd.Add(60 * time.Minute), CoreStart: etd.Add(-15 * time.Minute),
 					CoreEnd:  etd.Add(60 * time.Minute),
-					Stations: []briefing.StationReportInput{tc.report},
+					Stations: []briefing.StationReportInput{report},
 				}},
 				Rules: loadTestRules(t),
 			})
@@ -4229,12 +4218,12 @@ func TestEvaluate_RejectsNULAndInvalidUTF8PayloadsWithoutRawText(t *testing.T) {
 			assert.True(t, hasNotCheckedEntry(
 				res.NotChecked,
 				briefing.ReasonMissing,
-				"METAR from LZA1 rejected: response contained NUL byte or invalid UTF-8",
+				"LZA1 METAR (received with invalid characters, use the official briefing)",
 			))
 			assert.True(t, hasNotCheckedEntry(
 				res.NotChecked,
 				briefing.ReasonMissing,
-				"TAF from LZA1 rejected: response contained NUL byte or invalid UTF-8",
+				"LZA1 TAF (received with invalid characters, use the official briefing)",
 			))
 		})
 	}

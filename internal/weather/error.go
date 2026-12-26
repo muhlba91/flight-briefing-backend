@@ -1,6 +1,9 @@
 package weather
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	// ErrEmptyReport is returned when raw METAR or TAF text is blank.
@@ -27,6 +30,10 @@ var (
 	ErrResponseTooLarge = errors.New("upstream weather response exceeds size limit")
 	// ErrUpstreamStatus is returned when NOAA AWC returns a non-success HTTP status code.
 	ErrUpstreamStatus = errors.New("upstream weather service error")
+	// ErrUpstreamServer is the ErrUpstreamStatus which is returned when NOAA AWC answered with a status 5xx.
+	ErrUpstreamServer = fmt.Errorf("%w: server failure", ErrUpstreamStatus)
+	// ErrUpstreamUnreachable is returned when a request or its answer did not get through.
+	ErrUpstreamUnreachable = errors.New("upstream weather service unreachable")
 	// ErrRequestWait is returned when a request could not start before the fetch deadline, because of the rate limit
 	// or the concurrency limit.
 	ErrRequestWait = errors.New("no weather request could start before the fetch deadline")
@@ -43,6 +50,8 @@ var (
 type FutureIssueError struct {
 	// Lines holds the raw report lines, so that a hazard in them can still be read.
 	Lines []string
+	// Unreadable holds the raw lines which cannot be read, next to those from the future.
+	Unreadable []string
 }
 
 // Error returns the message without the report lines.
@@ -50,19 +59,19 @@ func (e *FutureIssueError) Error() string {
 	return "report issue time is in the future"
 }
 
-// UnreadableTafError is returned when no report of a TAF answer can be read.
-type UnreadableTafError struct {
+// UnreadableReportError is returned when no report of a METAR or TAF answer can be read.
+type UnreadableReportError struct {
 	// Reports holds the raw reports, so that a hazard in them can still be read.
 	Reports []string
 	err     error
 }
 
 // Error returns the message of the last parse error, without the reports.
-func (e *UnreadableTafError) Error() string {
+func (e *UnreadableReportError) Error() string {
 	return e.err.Error()
 }
 
 // Unwrap returns the last parse error.
-func (e *UnreadableTafError) Unwrap() error {
+func (e *UnreadableReportError) Unwrap() error {
 	return e.err
 }

@@ -138,7 +138,7 @@ The frontend and backend share one public HTTPS origin behind the ingress or gat
 - **Path routing:** route `/api` (including `/api/auth/*`) to backend `:8080`; route all other paths to the frontend.
 - **TLS termination:** terminate TLS at the gateway and keep `COOKIE_SECURE=true` on `serve`.
 - **Forwarded client IP:** forward `X-Forwarded-For` from trusted private, link-local or loopback proxy addresses only. Echo ignores `X-Forwarded-For` from untrusted peers when enforcing per-IP `/api/auth/*` rate limits.
-- **Upstream timeouts:** configure upstream read and write timeouts to at least `65 s` so `60 s` backend responses are not truncated by the gateway.
+- **Upstream timeouts:** configure upstream read and write timeouts to at least 65 s so 60 s backend responses are not truncated by the gateway.
 - **Request body size:** allow request bodies of at least 5 MiB on `POST /api/routes/preview` and on `POST /api/flights`, and of at least 2 MiB on `POST /api/imports`.
 
 ## Deployment Order
@@ -147,7 +147,7 @@ Every rollout executes the three subcommands from the same container image in or
 
 1. **`migrate` (init container):** run `flight-briefing-backend migrate` with `DB_OWNER_URL`. `goose`'s PostgreSQL session locker serializes concurrent init containers safely. Migrations stay expand-and-contract compatible with the previous pod version.
 2. **`seed` (job or post-migrate step):** mount the operator-supplied reference seed YAML file (no seed file is baked into the image) and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL`.
-3. **`serve` (application container):** run `flight-briefing-backend serve` with `DB_APP_URL`. `/readyz` returns `503` while the database schema version is older than the binary's embedded migrations and `200` once current (a newer schema version is accepted). Before the first seed loads, `/readyz` returns `200` while `/status` reports `missing`.
+3. **`serve` (application container):** run `flight-briefing-backend serve` with `DB_APP_URL`. `/readyz` returns 503 while the database schema version is older than the binary's embedded migrations and 200 once current (a newer schema version is accepted). Before the first seed loads, `/readyz` returns 200 while `/status` reports `missing`.
 
 > [!WARNING]
 > Upgrade to route flights or to changes of flights: an older instance can delete a route flight without its route and files, and still returns a briefing which a change has hidden.
@@ -155,4 +155,4 @@ Every rollout executes the three subcommands from the same container image in or
 
 ## Reference Seed Rollback
 
-To roll back to a reference seed edition with an earlier `edition_valid_from` date, pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) to `flight-briefing-backend seed --file <path>`. See [Seed Immutability and Rollback](maintenance.md#seed-immutability-and-rollback) for cited-edition immutability, canonical hashing, `edition_valid_to` updates, `-r2` fixes and rollback rules.
+To roll back to a reference seed edition with an earlier `edition_valid_from` date, pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) to `flight-briefing-backend seed --file <path>`. See [`maintenance.md`](maintenance.md#seed-immutability-and-rollback) for cited-edition immutability, canonical hashing, `edition_valid_to` updates, `-r2` fixes and rollback rules.

@@ -84,7 +84,7 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 
 The container image contains no seed file. In a deployment, mount a seed YAML file and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL` after `migrate`. `deploy/dev/seed-fixture.yaml` shows the expected seed schema and is used for local runs and tests.
 
-Cited-edition immutability, canonical hashing, in-place `edition_valid_to` updates, `-r2` fixes and `--allow-older` rollbacks are documented in [Seed Immutability and Rollback](maintenance.md#seed-immutability-and-rollback); see [Maintenance](maintenance.md) for field-by-field seed and rule upkeep details.
+Cited-edition immutability, canonical hashing, in-place `edition_valid_to` updates, `-r2` fixes and `--allow-older` rollbacks are documented in [`maintenance.md`](maintenance.md#seed-immutability-and-rollback); `maintenance.md` also has the field-by-field seed and rule upkeep details.
 
 ### Containers
 

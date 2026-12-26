@@ -157,10 +157,10 @@ func TestEvaluate_UnreadableMetarLinePreventsGreen(t *testing.T) {
 
 				assertWeatherChecks(t, res, tc.rating)
 				var want []string
-				if metar != "" && tc.lines != metar {
-					want = []string{"LZA1 METAR unparseable report line(s) (1)"}
+				if strings.Contains(tc.lines, unreadable) {
+					want = []string{"LZA1 METAR unreadable report: " + strings.TrimSpace(unreadable)}
 				}
-				assert.Equal(t, want, unknownMetarGroups(res))
+				assert.Equal(t, want, notCheckedOf(res, "METAR unreadable"))
 			})
 		}
 	}
@@ -173,16 +173,6 @@ func assertWeatherChecks(t *testing.T, res briefing.EvalResult, rating string) {
 			assert.Equal(t, rating, *f.Rating, *f.CheckCode)
 		}
 	}
-}
-
-func unknownMetarGroups(res briefing.EvalResult) []string {
-	var listed []string
-	for _, item := range res.NotChecked {
-		if strings.Contains(item.Item, "LZA1 METAR") && item.Reason == briefing.ReasonUnknownGroup {
-			listed = append(listed, item.Item)
-		}
-	}
-	return listed
 }
 
 // answer is a transport which answers each request with one text.

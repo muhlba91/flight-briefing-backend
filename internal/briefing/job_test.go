@@ -1377,7 +1377,10 @@ func TestJobWorker_IncompleteRunsNeverRateGreen(t *testing.T) {
 		snapshot := env.latest(t, flightID)
 		assert.NotEqual(t, briefing.RatingGreen, snapshot.Overall.Rating)
 		assert.True(t, hasNotCheckedEntry(
-			snapshot.NotChecked, briefing.ReasonMissing, "LZZ1 METAR (could not be checked)",
+			snapshot.NotChecked,
+			briefing.ReasonMissing,
+			"LZZ1 METAR (could not be checked: the weather service gave no usable answer, "+
+				"use the official briefing)",
 		))
 		for _, station := range env.progress(t, job.ID).Stations {
 			assert.Equal(t, briefing.StationStatusFailed, station.Status, station.ICAO)

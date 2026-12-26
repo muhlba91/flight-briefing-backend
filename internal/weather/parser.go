@@ -187,10 +187,10 @@ func SelectLatestMetar(rawLines string, anchorUTC time.Time) (*Metar, error) {
 		return best, nil
 	}
 	if len(future) > 0 {
-		return nil, fmt.Errorf("%w: %w", ErrNoValidMetar, &FutureIssueError{Lines: future})
+		return nil, fmt.Errorf("%w: %w", ErrNoValidMetar, &FutureIssueError{Lines: future, Unreadable: unparseable})
 	}
 	if lastErr != nil {
-		return nil, fmt.Errorf("%w: %w", ErrNoValidMetar, lastErr)
+		return nil, fmt.Errorf("%w: %w", ErrNoValidMetar, &UnreadableReportError{Reports: unparseable, err: lastErr})
 	}
 	return nil, ErrNoValidMetar
 }
@@ -234,7 +234,7 @@ func SelectLatestTaf(raw string, anchorUTC time.Time) (*Taf, error) {
 	}
 	if best == nil {
 		if lastErr != nil {
-			return nil, fmt.Errorf("%w: %w", ErrNoValidTaf, &UnreadableTafError{Reports: unparseable, err: lastErr})
+			return nil, fmt.Errorf("%w: %w", ErrNoValidTaf, &UnreadableReportError{Reports: unparseable, err: lastErr})
 		}
 		return nil, ErrNoValidTaf
 	}

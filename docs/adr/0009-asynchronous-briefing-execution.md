@@ -6,7 +6,7 @@ Accepted, 2026-12-21
 
 `POST /api/flights` and `POST /api/flights/{id}/refresh` currently fetch live weather synchronously inside the HTTP request handler. With one weather provider (NOAA AWC) and single-aerodrome quick checks, synchronous execution stays within a 40 s fetch deadline and 60 s server write timeout. Adding a second weather or aviation data source (such as NOTAM, winds aloft or multi-aerodrome routes) will make synchronous HTTP execution brittle against slow upstreams, reverse-proxy timeouts and client disconnects.
 
-NOAA's Aviation Weather Center OpenAPI schema (`/data/schema/openapi.yaml`) documents `ids` as a comma-separated list of ICAO station IDs on `/api/data/metar` and `/api/data/taf`. With our own station cap of up to 8 stations per briefing, batching could collapse station lookups into 2 calls (1 METAR and 1 TAF). [ADR 7](0007-on-demand-weather-fetching-with-in-memory-cache.md) chose per-station requests because multi-station queries can drop stations under load; adopting batching later would amend ADR 7. Missing-station handling and maximum-length behaviour on batched queries are unmeasured, so batching stays a later optimisation and per-station attribution needs a test first so partial batch responses still preserve per-station cache hits and missing-source diagnostics. Even with batching, independent aviation sources have distinct latency profiles and need decoupled execution.
+NOAA's Aviation Weather Center OpenAPI schema (`/data/schema/openapi.yaml`) documents `ids` as a comma-separated list of ICAO station IDs on `/api/data/metar` and `/api/data/taf`. With our own station cap of up to 8 stations per briefing, batching could collapse station lookups into 2 calls (1 METAR and 1 TAF). [ADR 7](0007-on-demand-weather-fetching-with-in-memory-cache.md) chose per-station requests because multi-station queries can drop stations under load; adopting batching later would amend ADR 7. Missing-station handling and maximum-length behavior on batched queries are unmeasured, so batching stays a later optimization and per-station attribution needs a test first so partial batch responses still preserve per-station cache hits and missing-source diagnostics. Even with batching, independent aviation sources have distinct latency profiles and need decoupled execution.
 
 ## Decision
 
@@ -100,7 +100,7 @@ Briefing execution moves to an asynchronous PostgreSQL-backed job model before a
 
 - `POST /api/flights` and `POST /api/flights/{id}/refresh` return HTTP `202` once async execution ships, while clients tolerate both `200` and `202` across rolling upgrades.
 - Briefing flows remain single-binary and PostgreSQL-only until multi-replica weather caching justifies Valkey.
-- Batching NOAA AWC METAR and TAF requests via comma-separated `ids` may follow as a later optimisation once missing-station behaviour and maximum query length are measured and per-station attribution is tested.
+- Batching NOAA AWC METAR and TAF requests via comma-separated `ids` may follow as a later optimization once missing-station behavior and maximum query length are measured and per-station attribution is tested.
 - Every flight list and detail view must handle nullable `latest_snapshot` and the neutral `checking` state without treating `checking` as `PURPLE` or `GREEN`.
 
 ## More Information
