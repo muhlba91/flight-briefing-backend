@@ -434,7 +434,8 @@ func (c *AWCClient) doSingleRequest(
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return FetchResult{}, isRetryable(ctx, err), 0, fmt.Errorf("failed to fetch %s for %s: %w", kind, icao, err)
+		return FetchResult{}, isRetryable(ctx, err), 0, fmt.Errorf("%w: failed to fetch %s for %s: %w",
+			ErrUpstreamUnreachable, kind, icao, err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -459,7 +460,7 @@ func (c *AWCClient) doSingleRequest(
 	}
 	if resp.StatusCode >= httpServerErrMin {
 		return FetchResult{}, retryAfter == 0, retryAfter, fmt.Errorf("%w: status %d for %s %s",
-			ErrUpstreamStatus, resp.StatusCode, kind, icao)
+			ErrUpstreamServer, resp.StatusCode, kind, icao)
 	}
 	if resp.StatusCode >= httpClientErrMin && resp.StatusCode <= httpClientErrMax {
 		return FetchResult{}, false, retryAfter, fmt.Errorf("%w: status %d for %s %s",
@@ -473,7 +474,8 @@ func (c *AWCClient) doSingleRequest(
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxAWCResponseBytes+1))
 	if err != nil {
 		retryable := isRetryable(ctx, err)
-		return FetchResult{}, retryable, 0, fmt.Errorf("failed to read %s response for %s: %w", kind, icao, err)
+		return FetchResult{}, retryable, 0, fmt.Errorf("%w: failed to read %s response for %s: %w",
+			ErrUpstreamUnreachable, kind, icao, err)
 	}
 	if len(raw) > MaxAWCResponseBytes {
 		return FetchResult{}, false, 0, fmt.Errorf("%w: %s %s exceeded %d bytes",
