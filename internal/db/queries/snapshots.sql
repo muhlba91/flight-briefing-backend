@@ -22,7 +22,7 @@ SELECT
     s.app_version, s.oldest_input_at
 FROM app.briefing_snapshot s
 JOIN app.flight f ON f.id = s.flight_id
-WHERE s.flight_id = $1 AND f.user_id = $2
+WHERE s.flight_id = $1 AND f.user_id = $2 AND s.version_no > COALESCE(f.version_floor, 0)
 ORDER BY s.version_no DESC
 LIMIT 1;
 

@@ -379,9 +379,10 @@ func (w *JobWorker) CancelJob(ctx context.Context, userID, flightID, jobID uuid.
 	err := w.withTx(ctx, func(txCtx context.Context, tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		var err error
-		job, err = q.CancelBriefingJobByUser(txCtx, sqlc.CancelBriefingJobByUserParams{
+		job, err = q.CancelBriefingJob(txCtx, sqlc.CancelBriefingJobParams{
 			RetentionSeconds: w.cfg.Retention.Seconds(),
-			ID:               jobID,
+			CancelReason:     CancelReasonUser,
+			ID:               &jobID,
 			FlightID:         flightID,
 			UserID:           userID,
 		})
@@ -398,17 +399,22 @@ func (w *JobWorker) CancelJob(ctx context.Context, userID, flightID, jobID uuid.
 		return err
 	}
 
+	w.endCanceled(job)
+	w.Publish(flightID, sequence)
+	return nil
+}
+
+// endCanceled stops a run of a canceled or expired job in this process, after the change was committed.
+func (w *JobWorker) endCanceled(job sqlc.AppBriefingJob) {
 	w.mu.Lock()
 	for key, cancel := range w.runs {
-		if key.jobID == jobID {
+		if key.jobID == job.ID {
 			cancel()
 		}
 	}
 	w.mu.Unlock()
 
 	w.metrics.recordOutcome(job.State, "")
-	w.Publish(flightID, sequence)
-	return nil
 }
 
 // Publish announces a new briefing sequence of a flight after it was committed. It does nothing until

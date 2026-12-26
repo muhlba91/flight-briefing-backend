@@ -62,6 +62,11 @@ const (
 	// JobStateExpired marks a briefing job which did not finish within its maximum age.
 	JobStateExpired = "expired"
 
+	// CancelReasonUser marks a job which the pilot canceled.
+	CancelReasonUser = "user"
+	// CancelReasonSuperseded marks a job which a change of its flight canceled.
+	CancelReasonSuperseded = "superseded"
+
 	// JobErrorAerodromeNotFound marks a job whose aerodrome is not in the active reference seed.
 	JobErrorAerodromeNotFound = "aerodrome_not_found"
 	// JobErrorInputsChanged marks an attempt whose flight, stations or seed changed while it ran.

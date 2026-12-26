@@ -178,8 +178,8 @@ func TestJobWorker_RefreshFlight(t *testing.T) {
 		var refreshErr error
 		var group sync.WaitGroup
 		err := briefing.JobTxForTest(ctx, idle.JobWorker, func(txCtx context.Context, tx pgx.Tx) error {
-			_, cancelErr := sqlc.New(tx).CancelBriefingJobByUser(txCtx, sqlc.CancelBriefingJobByUserParams{
-				RetentionSeconds: 60, ID: job.ID, FlightID: flightID, UserID: env.userID,
+			_, cancelErr := sqlc.New(tx).CancelBriefingJob(txCtx, sqlc.CancelBriefingJobParams{
+				RetentionSeconds: 60, ID: &job.ID, FlightID: flightID, UserID: env.userID, CancelReason: "user",
 			})
 			group.Go(func() { detail, existing, refreshErr = idle.RefreshFlight(ctx, env.userID, flightID) })
 			eventually(t, func(t testingT) bool {

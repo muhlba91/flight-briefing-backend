@@ -136,6 +136,15 @@ A snapshot is rated with the personal minima and aircraft data of its time. Flig
 
 Without a snapshot the list is empty.
 
+## Changing a Flight
+
+`PATCH /api/flights/{id}` changes the departure time, the aircraft and the alternate, besides name and description. Aerodrome, route files and departure window stay.
+
+- A change is another departure time as an instant, another aircraft or another alternate code. `alternate_icao` of `null` or empty removes an alternate, also one of which only the position is known. The same values again change nothing.
+- A change is checked like a new flight: the departure window has not ended, a route has an aircraft with a usable cruise speed, a quick check has no alternate, its aerodrome is in the reference data, and a newly chosen aircraft is active. An aircraft which stays may have been deleted since, as for a refresh. Without reference data the change is refused.
+- A new alternate gets its position and name as on creation of a route. Another code does not keep the name of the alternate before it.
+- A change queues a run by itself and cancels an active one. It removes the mark and hides every earlier snapshot, so no rating is shown until a run succeeds, also after a failed or canceled run and also when the old values are set again ([`adr/0016-a-changed-flight-hides-its-earlier-briefings.md`](adr/0016-a-changed-flight-hides-its-earlier-briefings.md)).
+
 ## Route Briefing
 
 A route flight rates its departure, destination and alternate, not the way between them ([`adr/0015-the-worst-aerodrome-sets-the-rating.md`](adr/0015-the-worst-aerodrome-sets-the-rating.md)). The points along the route are not rated, and `not_checked` always lists `Weather between the aerodromes` (`later_phase`).

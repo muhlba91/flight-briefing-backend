@@ -2266,18 +2266,18 @@ func TestBriefingJob_FinishCancelAndRetention(t *testing.T) {
 	assert.Nil(t, snapshotID)
 
 	queued := env.enqueue(ctx, t, testMaxAgeSeconds)
-	cancel := sqlc.CancelBriefingJobByUserParams{
-		ID: queued.ID, FlightID: job.FlightID, UserID: env.userID, RetentionSeconds: -1,
+	cancel := sqlc.CancelBriefingJobParams{
+		ID: &queued.ID, FlightID: job.FlightID, UserID: env.userID, RetentionSeconds: -1, CancelReason: "user",
 	}
-	_, err = env.queries.CancelBriefingJobByUser(ctx, cancel)
+	_, err = env.queries.CancelBriefingJob(ctx, cancel)
 	require.ErrorIs(t, err, pgx.ErrNoRows, "job of another flight")
 	cancel.FlightID = queued.FlightID
-	canceled, err := env.queries.CancelBriefingJobByUser(ctx, cancel)
+	canceled, err := env.queries.CancelBriefingJob(ctx, cancel)
 	require.NoError(t, err)
 	assert.Equal(t, "canceled", canceled.State)
 	require.NotNil(t, canceled.CancelReason)
 	assert.Equal(t, "user", *canceled.CancelReason)
-	_, err = env.queries.CancelBriefingJobByUser(ctx, cancel)
+	_, err = env.queries.CancelBriefingJob(ctx, cancel)
 	require.ErrorIs(t, err, pgx.ErrNoRows)
 
 	// only the canceled job is past retain_until
@@ -2293,15 +2293,16 @@ func TestBriefingJob_RetentionKeepsTheLastResult(t *testing.T) {
 	flightID := env.createFlight(ctx, t)
 
 	// add writes an ended job whose retention time passes after the given number of hours
-	add := func(state string, enqueuedAt time.Time, retainHours int) uuid.UUID {
+	add := func(trigger, state string, enqueuedAt time.Time, retainHours int) uuid.UUID {
 		t.Helper()
 		id := uuid.Must(uuid.NewV7())
 		_, err := env.ownerPool.Exec(ctx, `
 			INSERT INTO app.briefing_job
-				(id, flight_id, user_id, trigger, state, error_code, enqueued_at, finished_at, expires_at, retain_until)
-			VALUES ($1, $2, $3, 'refresh', $4, CASE WHEN $4 = 'failed' THEN $5 END, $6, $6, $6,
+				(id, flight_id, user_id, trigger, state, error_code, cancel_reason, enqueued_at, finished_at, expires_at, retain_until)
+			VALUES ($1, $2, $3, $8, $4, CASE WHEN $4 = 'failed' THEN $5 END,
+				CASE WHEN $4 = 'canceled' THEN 'user' END, $6, $6, $6,
 				statement_timestamp() + make_interval(hours => $7))`,
-			id, flightID, env.userID, state, testErrorCode, enqueuedAt, retainHours)
+			id, flightID, env.userID, state, testErrorCode, enqueuedAt, retainHours, trigger)
 		require.NoError(t, err)
 		return id
 	}
@@ -2317,14 +2318,20 @@ func TestBriefingJob_RetentionKeepsTheLastResult(t *testing.T) {
 	}
 
 	start := time.Now().Add(-4 * time.Hour)
-	failed := add("failed", start, 1)
-	succeeded := add("succeeded", start.Add(time.Hour), -1)
+	failed := add("refresh", "failed", start, 1)
+	succeeded := add("refresh", "succeeded", start.Add(time.Hour), -1)
 	assert.Equal(t, []uuid.UUID{failed, succeeded}, remaining(), "the failed job would become the last result")
 
 	_, err := env.ownerPool.Exec(ctx,
 		`UPDATE app.briefing_job SET retain_until = statement_timestamp() WHERE id = $1`, failed)
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{succeeded}, remaining())
+	assert.Empty(t, remaining())
+
+	first := add("create", "failed", start, -1)
+	assert.Equal(t, []uuid.UUID{first}, remaining(), "nothing else tells that the first run failed")
+	change := add("edit", "canceled", start.Add(time.Hour), -1)
+	assert.Equal(t, []uuid.UUID{change}, remaining(), "the failed job would become the newest one again")
 	assert.Empty(t, remaining())
 }
 

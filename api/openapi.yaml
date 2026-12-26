@@ -841,10 +841,15 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
     patch:
       operationId: updateFlight
-      summary: Change the name and the description of a flight
+      summary: Change name, description, departure time, aircraft or alternate of a flight
       description: >-
-        Works at any time, also while a briefing run is active. It starts no run and changes no snapshot, rating,
-        `briefed_at` or `briefing_sequence`.
+        Works at any time, also while a briefing run is active. A name or description starts no run and changes no
+        snapshot, rating, `briefed_at` or `briefing_sequence`, and neither does a value which the flight already has.
+        Another departure time, aircraft or alternate removes the mark, cancels an active run and queues a new one with
+        the trigger `edit`. From then on the earlier snapshots are not returned, so `latest_snapshot` is `null` until a
+        run succeeds, also when the old values are set again. A change of these three is checked like a new flight, so a
+        flight whose departure window has ended also needs a later `etd_utc`. Either all changes of a request are saved
+        or none. The refresh cooldown does not apply.
       parameters:
         - name: id
           in: path
@@ -860,7 +865,7 @@ paths:
               $ref: "#/components/schemas/FlightPatch"
       responses:
         "200":
-          description: changed flight
+          description: changed flight, with the queued run in `briefing_job` when one was started
           content:
             application/json:
               schema:
@@ -873,6 +878,8 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
         "422":
           $ref: "#/components/responses/ValidationErrorResponse"
+        "503":
+          $ref: "#/components/responses/BriefingUnavailableResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
     delete:
@@ -1076,7 +1083,7 @@ paths:
         "404":
           $ref: "#/components/responses/ErrorResponse"
         "409":
-          description: the flight has no snapshot yet
+          description: the flight has no briefing of its current values
           content:
             application/json:
               schema:
@@ -1162,8 +1169,8 @@ components:
             $ref: "#/components/schemas/Error"
     BriefingUnavailableResponse:
       description: >-
-        nothing was created or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After` is set.
-        `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
+        nothing was created, changed or queued. `briefing_queue_full`: the queue of briefing runs is full, `Retry-After`
+        is set. `reference_data_missing`: no reference data is loaded, `Retry-After` is absent.
       headers:
         Retry-After:
           description: seconds to wait before the request can succeed
@@ -1211,17 +1218,18 @@ components:
         from the answer of a gateway.
         `refresh_cooldown`: the newest run of the flight succeeded too recently.
         `rate_limited`: too many requests to `/api/auth/`.
-        `briefing_queue_full`: nothing was created or queued.
+        `briefing_queue_full`: nothing was created, changed or queued.
         `stale_revision`: a newer revision than `base_rev_no` was saved.
         `duplicate_aircraft_type_code`, `duplicate_registration`: another aircraft type or registration of the user has it.
         `revision_not_confirmable`: not the newest revision, or already confirmed.
         `aircraft_type_in_use`: registrations of the type still exist.
-        `no_snapshot`: the flight has no briefing yet.
-        `aerodrome_not_found`: an aerodrome named in the request body is not in the reference data.
+        `no_snapshot`: the flight has no briefing of its current values.
+        `aerodrome_not_found`: an aerodrome named in the request body, or the one of the quick check to change, is not in
+        the reference data.
         `registration_not_found`, `aircraft_type_not_found`: the aircraft or aircraft type named in the request body does
         not exist.
-        `snapshot_not_found`: the briefing to mark does not exist.
-        `reference_data_missing`: no reference data is loaded, nothing was created or queued.
+        `snapshot_not_found`: the briefing to mark does not exist or is from before a change of the flight.
+        `reference_data_missing`: no reference data is loaded, nothing was created, changed or queued.
         `request_timeout`: the request body took too long, nothing was changed.
         `csrf_rejected`: the CSRF token is missing or wrong, reloading the page helps.
         `account_not_allowed`: the account is not allowed anymore.
@@ -3840,6 +3848,7 @@ components:
         - refreshing
         - refresh_failed
         - briefing_sequence
+        - version_floor
         - briefing_job
       properties:
         flight_id:
@@ -3854,8 +3863,11 @@ components:
         refresh_failed:
           type: boolean
           description: >-
-            true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds
-            ends it, not a new or canceled one, and `green` must not be shown until then
+            true while the flight has a briefing of its current values and a later run failed or expired. A run which
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
+            `green` must not be shown until then
+        version_floor:
+          $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:
           type: integer
           format: int64
@@ -3904,7 +3916,7 @@ components:
           nullable: true
           description: >-
             earliest time at which the cleanup deletes the ended run, null while it is queued or running; the last failed
-            or expired run of a flight is kept beyond it until a later run ends with a result
+            or expired run of a flight is kept beyond it until a later run ends with a result or the flight is changed
 
     BriefingJobFlight:
       type: object
@@ -3915,10 +3927,13 @@ components:
         - departure
         - destination
         - etd_utc
+        - version_floor
       properties:
         id:
           type: string
           format: uuid
+        version_floor:
+          $ref: "#/components/schemas/VersionFloor"
         title:
           type: string
           nullable: true
@@ -3950,6 +3965,14 @@ components:
         already_running:
           type: boolean
           description: true when the flight already had an active run; always false on create
+
+    VersionFloor:
+      type: integer
+      minimum: 0
+      description: >-
+        Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0
+        without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the
+        lower value are from before a change, and clients must not show them.
 
     ChangedProfiles:
       type: array
@@ -3983,6 +4006,7 @@ components:
         - refreshing
         - refresh_failed
         - briefing_sequence
+        - version_floor
         - changed_profiles
       properties:
         changed_profiles:
@@ -4081,12 +4105,15 @@ components:
           description: newest briefing run of the flight in any state, null when none exists or it was cleaned up
         refreshing:
           type: boolean
-          description: true while a run is queued or running and the flight already has a snapshot
+          description: true while a run is queued or running and the flight has a briefing of its current values
         refresh_failed:
           type: boolean
           description: >-
-            true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds
-            ends it, not a new or canceled one, and `green` must not be shown until then
+            true while the flight has a briefing of its current values and a later run failed or expired. A run which
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
+            `green` must not be shown until then
+        version_floor:
+          $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:
           type: integer
           format: int64
@@ -4121,6 +4148,7 @@ components:
         - refreshing
         - refresh_failed
         - briefing_sequence
+        - version_floor
         - changed_profiles
       properties:
         changed_profiles:
@@ -4209,12 +4237,15 @@ components:
           description: newest briefing run of the flight in any state, null when none exists or it was cleaned up
         refreshing:
           type: boolean
-          description: true while a run is queued or running and the flight already has a snapshot
+          description: true while a run is queued or running and the flight has a briefing of its current values
         refresh_failed:
           type: boolean
           description: >-
-            true while the flight has a snapshot and a later run failed or expired. Only a run which succeeds
-            ends it, not a new or canceled one, and `green` must not be shown until then
+            true while the flight has a briefing of its current values and a later run failed or expired. A run which
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
+            `green` must not be shown until then
+        version_floor:
+          $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:
           type: integer
           format: int64
@@ -4348,6 +4379,29 @@ components:
           description: >-
             at most 500 characters after trimming; `null` or an empty text removes it. Control characters other than line
             breaks and tabs are refused, and a text without a visible character counts as empty
+        etd_utc:
+          type: string
+          format: date-time
+          x-go-type: TimePatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: the departure time, which cannot be removed; the departure window must not have ended
+        registration_id:
+          type: string
+          format: uuid
+          nullable: true
+          x-go-type: UUIDPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: the aircraft; `null` removes it from a quick check, a route flight needs one with a cruise speed
+        alternate_icao:
+          type: string
+          nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            the alternate of a route flight; `null` or an empty text means no alternate. A quick check takes no code
 
     MarkFlightRequest:
       type: object

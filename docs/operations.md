@@ -63,7 +63,7 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `JOB_SWEEP_INTERVAL` | `serve` | no | `15s` | Time between sweeps of stale and old jobs and expired sessions, and queue measurements, the first at start; must be shorter than `JOB_LEASE_TTL` |
 | `JOB_MAX_ATTEMPTS` | `serve` | no | `3` | Attempts after which a job fails |
 | `JOB_MAX_AGE` | `serve` | no | `6m` | Time from enqueue after which a job expires; must exceed `JOB_MAX_ATTEMPTS` * `40s` (fetch deadline) |
-| `JOB_RETENTION` | `serve` | no | `168h` | Time a finished job is kept; the last failed or expired job of a flight stays until a later run succeeds, fails or expires |
+| `JOB_RETENTION` | `serve` | no | `168h` | Time a finished job is kept; the last failed or expired job of a flight stays until a later run succeeds, fails or expires, or the flight is changed |
 | `JOB_REFRESH_COOLDOWN` | `serve` | no | `15s` | Time after a successful job of a flight before it can be refreshed again |
 | `JOB_MAX_QUEUED_PER_USER` | `serve` | no | `5` | Queued jobs one user may have |
 | `JOB_MAX_QUEUED` | `serve` | no | `50` | Queued jobs of all users |
@@ -147,7 +147,7 @@ Every rollout executes the three subcommands from the same container image in or
 3. **`serve` (application container):** run `flight-briefing-backend serve` with `DB_APP_URL`. `/readyz` returns `503` while the database schema version is older than the binary's embedded migrations and `200` once current (a newer schema version is accepted). Before the first seed loads, `/readyz` returns `200` while `/status` reports `missing`.
 
 > [!WARNING]
-> Upgrade to route flights: an older instance can delete a route flight without deleting its route and files.
+> Upgrade to route flights or to changes of flights: an older instance can delete a route flight without its route and files, and still returns a briefing which a change has hidden.
 > Stop all instances of the older version before the new version starts serving.
 
 ## Reference Seed Rollback

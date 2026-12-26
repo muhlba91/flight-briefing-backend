@@ -20,7 +20,7 @@ var (
 	ErrRefreshCooldown = errors.New("briefing refresh cooldown is running")
 	// ErrQueueFull indicates a limit of queued briefing jobs is reached.
 	ErrQueueFull = errors.New("briefing job queue is full")
-	// ErrNoSnapshot indicates the flight has no briefing snapshot yet.
+	// ErrNoSnapshot indicates the flight has no briefing snapshot of its current values.
 	ErrNoSnapshot = errors.New("flight has no briefing snapshot")
 	// ErrSnapshotNotFound indicates the requested briefing snapshot does not exist for the flight and user.
 	ErrSnapshotNotFound = errors.New("briefing snapshot not found")

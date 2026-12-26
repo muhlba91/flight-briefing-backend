@@ -185,15 +185,16 @@ func strPtrEqual(a, b *string) bool {
 	return *a == *b
 }
 
-func verifyFlightSnapshot(ctx context.Context, q *sqlc.Queries, userID, flightID, snapshotID uuid.UUID) error {
-	snap, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{ID: snapshotID, UserID: userID})
+// verifyFlightSnapshot accepts a snapshot of the flight which is newer than its version floor.
+func verifyFlightSnapshot(ctx context.Context, q *sqlc.Queries, flight sqlc.AppFlight, snapshotID uuid.UUID) error {
+	snap, err := q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{ID: snapshotID, UserID: flight.UserID})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrSnapshotNotFound
 		}
 		return fmt.Errorf("failed to verify snapshot: %w", err)
 	}
-	if snap.FlightID != flightID {
+	if snap.FlightID != flight.ID || (flight.VersionFloor != nil && snap.VersionNo <= *flight.VersionFloor) {
 		return ErrSnapshotNotFound
 	}
 	return nil
@@ -257,6 +258,7 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		EarliestGreenStaleAt:    r.EarliestGreenStaleAt,
 		HasExceedsRed:           r.HasExceedsRed,
 		Sequence:                r.Sequence,
+		VersionFloor:            int(r.VersionFloor),
 		Job:                     job,
 		Refreshing:              isRefreshing(r.LatestSnapshotID, job),
 		RefreshFailed:           r.LatestSnapshotID != nil && r.LastRunFailed,
@@ -1140,6 +1142,7 @@ func loadFlightDetailInTx(
 		return FlightDetail{}, err
 	}
 	summary.Sequence = status.Sequence
+	summary.VersionFloor = status.VersionFloor
 	summary.Job = status.Job
 	summary.Refreshing = status.Refreshing
 	summary.RefreshFailed = status.RefreshFailed
@@ -1624,8 +1627,7 @@ func validateCreateQuickCheckParams(params CreateQuickCheckParams) (CreateQuickC
 			"target_aerodrome must be a 4-character alphanumeric ICAO code")...)
 	}
 	if params.AlternateICAO != nil && *params.AlternateICAO != "" {
-		msgs = append(msgs, invalidText(fieldAlternateICAO, "alternate_without_route",
-			"only a route can have an alternate, remove alternate_icao")...)
+		msgs = append(msgs, alternateWithoutRoute()...)
 	}
 	msgs = appendETDValidation(msgs, params.ETDUTC)
 	msgs = appendETDWindowValidation(msgs, fieldETDBeforeMin, params.ETDBeforeMin)
@@ -1756,6 +1758,22 @@ func isVisible(r rune) bool {
 
 func invalidText(field, code, message string) []profiles.Message {
 	return []profiles.Message{{Severity: profiles.SeverityError, Code: code, Field: &field, Message: message}}
+}
+
+func noAircraft() []profiles.Message {
+	return invalidText(fieldRegistrationID, "no_aircraft",
+		"choose an aircraft, a route needs one for its arrival times")
+}
+
+func noCruiseSpeed() []profiles.Message {
+	return invalidText(fieldRegistrationID, "no_cruise_speed",
+		"the aircraft has no usable cruise speed, so the route has no arrival time; add a cruise speed to the "+
+			"aircraft or choose another one")
+}
+
+func alternateWithoutRoute() []profiles.Message {
+	return invalidText(fieldAlternateICAO, "alternate_without_route",
+		"only a route can have an alternate, remove alternate_icao")
 }
 
 func mapSeedRunways(rows []sqlc.ReferenceRunway) []crosswind.Runway {

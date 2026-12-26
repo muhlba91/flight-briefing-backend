@@ -387,7 +387,7 @@ type SnapshotDetail struct {
 	ID uuid.UUID
 	// CreatedAt is the UTC creation timestamp.
 	CreatedAt time.Time
-	// Trigger is create, refresh, or scheduled.
+	// Trigger is create, refresh, edit or scheduled.
 	Trigger string
 	// Overall is the overall snapshot direction.
 	Overall Direction
@@ -499,6 +499,8 @@ type FlightSummary struct {
 	Job *Job
 	// Sequence rises with every change of the flight's jobs and snapshots, 0 before the first one.
 	Sequence int64
+	// VersionFloor is the highest version number of the snapshots which a change has hidden, 0 without one.
+	VersionFloor int
 	// Refreshing is true while a flight with a snapshot has an active job.
 	Refreshing bool
 	// RefreshFailed is true while a flight with a snapshot waits for a success after a failed or expired job.
@@ -521,13 +523,21 @@ type FlightDetail struct {
 	Description *string
 }
 
-// UpdateFlightParams changes the texts of a flight. A nil field keeps its text; an empty one brings back the
-// automatic title or removes the description.
+// UpdateFlightParams changes a flight. A nil field keeps its value; an empty text brings back the automatic title,
+// removes the description or means no alternate.
 type UpdateFlightParams struct {
 	// Title is the new title.
 	Title *string
 	// Description is the new free text of the pilot.
 	Description *string
+	// ETDUTC is the new departure time.
+	ETDUTC *time.Time
+	// SetRegistration is true when the aircraft is given.
+	SetRegistration bool
+	// RegistrationID is the new aircraft, nil for none. It counts only with SetRegistration.
+	RegistrationID *uuid.UUID
+	// AlternateICAO is the code of the new alternate of a route flight.
+	AlternateICAO *string
 }
 
 // QuickCheckDefaults holds pre-filled values for the Quick Check creation form.

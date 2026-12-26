@@ -12,33 +12,36 @@ import (
 	"github.com/google/uuid"
 )
 
-const cancelBriefingJobByUser = `-- name: CancelBriefingJobByUser :one
+const cancelBriefingJob = `-- name: CancelBriefingJob :one
 UPDATE app.briefing_job
 SET state = CASE WHEN expires_at <= statement_timestamp() THEN 'expired' ELSE 'canceled' END,
-    cancel_reason = CASE WHEN expires_at > statement_timestamp() THEN 'user' END,
+    cancel_reason = CASE WHEN expires_at > statement_timestamp() THEN $1::text END,
     claimed_by = NULL,
     lease_until = NULL,
     finished_at = statement_timestamp(),
-    retain_until = statement_timestamp() + make_interval(secs => $1::double precision)
-WHERE id = $2
-  AND flight_id = $3
-  AND user_id = $4
+    retain_until = statement_timestamp() + make_interval(secs => $2::double precision)
+WHERE ($3::uuid IS NULL OR id = $3)
+  AND flight_id = $4
+  AND user_id = $5
   AND state IN ('queued', 'running')
 RETURNING
     id, flight_id, user_id, trigger, state, attempt, claimed_by, lease_until, progress, error_code,
     cancel_reason, snapshot_id, enqueued_at, started_at, finished_at, expires_at, retain_until
 `
 
-type CancelBriefingJobByUserParams struct {
-	RetentionSeconds float64   `json:"retention_seconds"`
-	ID               uuid.UUID `json:"id"`
-	FlightID         uuid.UUID `json:"flight_id"`
-	UserID           uuid.UUID `json:"user_id"`
+type CancelBriefingJobParams struct {
+	CancelReason     string     `json:"cancel_reason"`
+	RetentionSeconds float64    `json:"retention_seconds"`
+	ID               *uuid.UUID `json:"id"`
+	FlightID         uuid.UUID  `json:"flight_id"`
+	UserID           uuid.UUID  `json:"user_id"`
 }
 
-// an overdue job expires instead, so that a cancel cannot hide a failed refresh
-func (q *Queries) CancelBriefingJobByUser(ctx context.Context, arg CancelBriefingJobByUserParams) (AppBriefingJob, error) {
-	row := q.db.QueryRow(ctx, cancelBriefingJobByUser,
+// without an id the active job of the flight. an overdue job expires instead, so that a cancel cannot hide a failed
+// refresh
+func (q *Queries) CancelBriefingJob(ctx context.Context, arg CancelBriefingJobParams) (AppBriefingJob, error) {
+	row := q.db.QueryRow(ctx, cancelBriefingJob,
+		arg.CancelReason,
 		arg.RetentionSeconds,
 		arg.ID,
 		arg.FlightID,
@@ -166,8 +169,8 @@ WHERE id IN (
     FROM app.briefing_job job
     WHERE job.retain_until <= statement_timestamp()
       AND (
-          job.state = 'canceled'
-          OR (job.state = 'succeeded' AND NOT EXISTS (
+          (job.state = 'canceled' AND job.trigger <> 'edit')
+          OR ((job.state = 'succeeded' OR (job.state = 'canceled' AND job.trigger = 'edit')) AND NOT EXISTS (
               SELECT 1
               FROM app.briefing_job earlier
               WHERE earlier.flight_id = job.flight_id
@@ -178,7 +181,7 @@ WHERE id IN (
               SELECT 1
               FROM app.briefing_job later
               WHERE later.flight_id = job.flight_id
-                AND later.state IN ('succeeded', 'failed', 'expired')
+                AND (later.state IN ('succeeded', 'failed', 'expired') OR later.trigger = 'edit')
                 AND (later.enqueued_at, later.id) > (job.enqueued_at, job.id)
           ))
       )
@@ -188,8 +191,9 @@ WHERE id IN (
 )
 `
 
-// keeps the failed or expired job behind last_run_failed until a later job of the flight ends with a result, and
-// a succeeded job until the failed or expired ones before it are gone, so that none of them counts as the last run
+// keeps the failed or expired job behind last_run_failed until a later job of the flight ends with a result or a
+// change replaces it, and a succeeded job or one of a change until the failed or expired ones before it are gone, so
+// that none of them counts as the last run
 func (q *Queries) DeleteRetiredBriefingJobs(ctx context.Context, batchSize int32) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteRetiredBriefingJobs, batchSize)
 	if err != nil {
@@ -460,6 +464,7 @@ const listBriefingJobsByUser = `-- name: ListBriefingJobsByUser :many
 SELECT
     j.id, j.trigger, j.state, j.attempt, j.error_code, j.progress, j.enqueued_at, j.started_at, j.finished_at,
     j.expires_at, j.retain_until, f.id AS flight_id, f.title, f.target_aerodrome, f.etd_utc,
+    COALESCE(f.version_floor, 0)::integer AS version_floor,
     departure.icao AS departure_icao, departure.name AS departure_name,
     departure.lat AS departure_lat, departure.lon AS departure_lon,
     destination.icao AS destination_icao, destination.name AS destination_name,
@@ -496,6 +501,7 @@ type ListBriefingJobsByUserRow struct {
 	Title           *string    `json:"title"`
 	TargetAerodrome *string    `json:"target_aerodrome"`
 	EtdUtc          time.Time  `json:"etd_utc"`
+	VersionFloor    int32      `json:"version_floor"`
 	DepartureIcao   *string    `json:"departure_icao"`
 	DepartureName   *string    `json:"departure_name"`
 	DepartureLat    *float64   `json:"departure_lat"`
@@ -532,6 +538,7 @@ func (q *Queries) ListBriefingJobsByUser(ctx context.Context, arg ListBriefingJo
 			&i.Title,
 			&i.TargetAerodrome,
 			&i.EtdUtc,
+			&i.VersionFloor,
 			&i.DepartureIcao,
 			&i.DepartureName,
 			&i.DepartureLat,
