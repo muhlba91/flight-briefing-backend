@@ -34,7 +34,7 @@ paths:
         - name: next
           in: query
           required: false
-          description: Optional relative path to redirect to after login
+          description: Optional relative path to redirect to after login; `/api`, `/login`, a path below them, a path with `%2F` or a value longer than 1024 bytes leads to `/`
           schema:
             type: string
       responses:

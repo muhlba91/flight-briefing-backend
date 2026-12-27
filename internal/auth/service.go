@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -651,11 +653,14 @@ func hashToken(raw string) string {
 }
 
 func encodeTransaction(tx oidcTransaction) (string, error) {
-	raw, err := json.Marshal(tx)
-	if err != nil {
+	var raw bytes.Buffer
+	encoder := json.NewEncoder(&raw)
+	// HTML escaping writes six bytes for each "&" of next, which can push the cookie over the 4096 bytes of a browser
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(tx); err != nil {
 		return "", fmt.Errorf("failed to marshal transaction: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
+	return base64.RawURLEncoding.EncodeToString(bytes.TrimSuffix(raw.Bytes(), []byte("\n"))), nil
 }
 
 func readTransactionCookie(c *echo.Context) (oidcTransaction, bool) {
@@ -678,6 +683,9 @@ func readTransactionCookie(c *echo.Context) (oidcTransaction, bool) {
 }
 
 func sanitizeNext(next string) string {
+	if len(next) > maxNextBytes {
+		return rootCookiePath
+	}
 	for _, r := range next {
 		if r < 0x20 || r == 0x7f {
 			return rootCookiePath
@@ -690,24 +698,79 @@ func sanitizeNext(next string) string {
 	if len(trimmed) > 1 && (trimmed[1] == '/' || trimmed[1] == '\\') {
 		return rootCookiePath
 	}
-	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/\\") || strings.Contains(trimmed, "\\") {
+	if hasHiddenSlash(trimmed) {
 		return rootCookiePath
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.Opaque != "" || parsed.User != nil {
 		return rootCookiePath
 	}
-	path := parsed.Path
-	if len(path) == 0 || path[0] != '/' {
+	target := parsed.Path
+	if len(target) == 0 || target[0] != '/' {
 		return rootCookiePath
 	}
-	if len(path) > 1 && (path[1] == '/' || path[1] == '\\') {
+	if len(target) > 1 && (target[1] == '/' || target[1] == '\\') {
 		return rootCookiePath
 	}
-	if strings.HasPrefix(path, "//") || strings.HasPrefix(path, "/\\") || strings.Contains(path, "\\") {
+	if strings.Contains(target, "\\") {
+		return rootCookiePath
+	}
+	if isReservedPath(target) {
 		return rootCookiePath
 	}
 	return trimmed
+}
+
+// hasHiddenSlash reports whether next has a backslash, which a browser reads as a slash, or a "%2F" in its path.
+// Decoded, the latter splits a segment which a browser keeps whole, and the check of the reserved paths would see
+// another path.
+func hasHiddenSlash(next string) bool {
+	if strings.Contains(next, "\\") {
+		return true
+	}
+	if end := strings.IndexAny(next, "?#"); end >= 0 {
+		next = next[:end]
+	}
+	return strings.Contains(strings.ToLower(next), "%2f")
+}
+
+// isReservedPath reports whether a sign-in must not lead to the path: the API, the login page and another host.
+func isReservedPath(target string) bool {
+	// a browser keeps empty segments when it resolves "..", path.Clean drops them first, so both results count
+	resolved := resolveAsBrowser(target)
+	// a path which starts with "//" names another host
+	if strings.HasPrefix(resolved, "//") {
+		return true
+	}
+	for _, candidate := range []string{path.Clean(target), resolved} {
+		for _, reserved := range []string{apiPath, loginPagePath} {
+			if candidate == reserved || strings.HasPrefix(candidate, reserved+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resolveAsBrowser resolves the dot segments of a path which starts with "/" as the URL standard of browsers does:
+// an empty segment counts like any other, so the result can start with "//".
+func resolveAsBrowser(target string) string {
+	segments := strings.Split(target[1:], "/")
+	var resolved []string
+	for i, segment := range segments {
+		if segment != "." && segment != ".." {
+			resolved = append(resolved, segment)
+			continue
+		}
+		if segment == ".." && len(resolved) > 0 {
+			resolved = resolved[:len(resolved)-1]
+		}
+		// a path which ends in a dot segment keeps its trailing slash
+		if i == len(segments)-1 {
+			resolved = append(resolved, "")
+		}
+	}
+	return rootCookiePath + strings.Join(resolved, "/")
 }
 
 func isMutatingMethod(method string) bool {

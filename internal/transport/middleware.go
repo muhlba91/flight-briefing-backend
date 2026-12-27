@@ -106,8 +106,15 @@ func requestLogger(logger *slog.Logger, failuresOnly bool) echo.MiddlewareFunc {
 	})
 }
 
-// requireJSONContentType rejects non-JSON Content-Type headers on /api/* and non-empty
-// POST/PUT/PATCH bodies that omit Content-Type with 415 Unsupported Media Type before Echo's binder runs.
+// isRouted reports whether a handler takes the method and path of the request. The body of any other request is
+// never read.
+func isRouted(c *echo.Context) bool {
+	name := c.RouteInfo().Name
+	return name != echo.NotFoundRouteName && name != echo.MethodNotAllowedRouteName
+}
+
+// requireJSONContentType rejects with 415 Unsupported Media Type, before Echo's binder runs, a non-JSON
+// Content-Type on every /api/ path and, on a matching route and method, a non-empty POST/PUT/PATCH body without one.
 func requireJSONContentType() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
@@ -126,7 +133,7 @@ func requireJSONContentType() echo.MiddlewareFunc {
 				}
 				return next(c)
 			}
-			if isBodyBearingMethod(req.Method) && requestHasBody(req) {
+			if isRouted(c) && isBodyBearingMethod(req.Method) && requestHasBody(req) {
 				return echo.NewHTTPError(
 					http.StatusUnsupportedMediaType,
 					http.StatusText(http.StatusUnsupportedMediaType),
@@ -170,7 +177,8 @@ func isBodylessMethod(method string) bool {
 	}
 }
 
-// rejectNULBytes rejects any request containing NUL bytes or invalid UTF-8 in its URL, query string, or body with 422.
+// rejectNULBytes rejects any request containing NUL bytes or invalid UTF-8 in its URL or query string, and any
+// routed request with them in its body, with 422.
 func rejectNULBytes() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
@@ -181,8 +189,10 @@ func rejectNULBytes() echo.MiddlewareFunc {
 			if urlHasInvalidUTF8(req.URL, req.RequestURI) {
 				return newRequestValidationError(codeInvalidUTF8, "url", msgInvalidUTF8, nil)
 			}
-			if err := validateRequestBodyNUL(req); err != nil {
-				return err
+			if isRouted(c) {
+				if err := validateRequestBodyNUL(req); err != nil {
+					return err
+				}
 			}
 			return next(c)
 		}
