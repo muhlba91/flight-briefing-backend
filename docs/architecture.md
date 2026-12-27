@@ -1,6 +1,6 @@
 # Architecture
 
-The backend is one Go binary with three commands: `migrate` applies embedded PostgreSQL SQL migrations and exits, `seed` loads a reference seed YAML file and exits, and `serve` runs the public API and internal ports.
+The backend is one Go binary with three commands: `migrate` applies embedded PostgreSQL SQL migrations and exits, `seed` loads a reference seed YAML file (with `--check` it only shows what a load would change) and exits, and `serve` runs the public API and internal ports.
 
 ## Overview
 
@@ -184,7 +184,7 @@ stateDiagram-v2
 ## Database, Migrations and Immutability
 
 - Deployments run `flight-briefing-backend migrate` as an init container from the same image as `serve`, connecting under the non-superuser owner role (`flight_briefing_owner`) with `goose`'s PostgreSQL session locker so concurrent runs serialize safely. The initial schema migration fails loudly if `flight_briefing_app` does not exist.
-- Reference aerodrome, runway, weather station and default station-pin data is loaded separately through `flight-briefing-backend seed --file <path>` under `DB_OWNER_URL` after `migrate`. The container image contains no seed file; operators mount a seed YAML file at runtime (`deploy/dev/seed-fixture.yaml` shows the expected format), and the loader validates the file, updates `reference.source_manifest` and backfills default station pins for users who have none yet. Cited-edition immutability, canonical hashing, in-place `edition_valid_to` updates, concurrency checks and `--allow-older` rollbacks are specified in [`maintenance.md`](maintenance.md#seed-immutability-and-rollback). Before any seed is loaded, `/readyz` returns 200 and `/status` reports `missing`.
+- Reference aerodrome, runway, weather station and default station-pin data is loaded separately through `flight-briefing-backend seed --file <path>` under `DB_OWNER_URL` after `migrate`. The container image contains no seed file; operators mount a seed YAML file at runtime (`deploy/dev/seed-fixture.yaml` shows the expected format), and the loader validates the file, updates `reference.source_manifest` and backfills default station pins for users who have none yet. `seed --check` shows what a load would change and writes nothing, see [`maintenance.md`](maintenance.md#checking-a-seed-file). Cited-edition immutability, canonical hashing, in-place `edition_valid_to` updates, concurrency checks and `--allow-older` rollbacks are specified in [`maintenance.md`](maintenance.md#seed-immutability-and-rollback). Before any seed is loaded, `/readyz` returns 200 and `/status` reports `missing`.
 - Migration 0002 allows null ratings on informational awareness notes (`kind = 'note'`, enforced by `chk_finding_kind_rating`). It also bounds flight ETD window offsets to 0 to 1440 minutes via `chk_flight_etd_window`, indexes `app.snapshot_reference (ref_id)` for cited-edition checks and indexes `app.flight (briefed_snapshot_id)` via `idx_flight_briefed_snapshot_id` for marked-snapshot lookups.
 - Migration 0003 adds `app.briefing_job` and `app.flight_briefing_sequence`, both deleted with their flight.
 - Migration 0004 indexes the job list, the newest job of a flight and the flight list by departure time, and requires an `error_code` on `failed` jobs and on no other.

@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -335,6 +336,23 @@ func (s *statementTracer) TraceQueryStart(
 
 func (s *statementTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+func TestCheckSeed_CurrentVersionWithoutValidityDates(t *testing.T) {
+	ctx := context.Background()
+	ownerPool, _, fixture := setupSeedCheckTest(ctx, t)
+	_, err := db.LoadSeedBytes(ctx, ownerPool, []byte(fixture), db.SeedOptions{})
+	require.NoError(t, err)
+	_, err = ownerPool.Exec(ctx, `UPDATE reference.reference_version SET valid_from = NULL, valid_to = NULL`)
+	require.NoError(t, err)
+
+	check, err := db.CheckSeedBytes(ctx, ownerPool, []byte(fixture), db.SeedOptions{})
+	require.NoError(t, err)
+
+	require.NotNil(t, check.Current)
+	assert.Empty(t, check.Current.ValidFrom)
+	assert.Empty(t, check.Current.ValidTo)
+	assert.Contains(t, check.String(), "valid from: 2026-12-25 (current: none)\nvalid to: 2999-12-31 (current: none)\n")
+}
+
 func TestCheckSeed_RunsInAReadOnlyTransaction(t *testing.T) {
 	ctx := context.Background()
 	ownerPool, _, fixture := setupSeedCheckTest(ctx, t)
@@ -404,6 +422,14 @@ func TestCheckSeed_RefusesValuesWhichTheDatabaseDoesNotTake(t *testing.T) {
 		"station elevation":   {"elevation_ft: 1280", "elevation_ft: 2147483648"},
 		"taf validity":        {"taf_validity_h: 24", "taf_validity_h: 2147483648"},
 		"long edition":        {`"261225-dev"`, `"261225-` + strings.Repeat("x", 64) + `"`},
+		"long designator": {
+			"designator: \"09\"\n    status: open\n    usage: glider_only",
+			`designator: "` + strings.Repeat("9", 65) + "\"\n    status: open\n    usage: glider_only",
+		},
+		"tora": {"tora: 950", "tora: 2147483648"},
+		"toda": {"toda: 1010", "toda: 2147483648"},
+		"asda": {"asda: 950", "asda: 2147483648"},
+		"lda":  {"lda: 900", "lda: 2147483648"},
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -425,4 +451,14 @@ func TestCanonicalSeedHash_RefusesBinaryValues(t *testing.T) {
 
 	require.ErrorIs(t, err, db.ErrInvalidSeedData)
 	assert.ErrorContains(t, err, "!!binary")
+}
+
+func TestCheckSeed_QuotesTheRecordInEncodingErrors(t *testing.T) {
+	t.Parallel()
+
+	err := db.EncodeSeedRecordsForTest(math.NaN(), "station LZZ9\n")
+	require.ErrorContains(t, err, `failed to marshal "station LZZ9\n": `)
+
+	err = db.EncodeSeedRecordsForTest(1, "station LZZ9\n")
+	assert.ErrorContains(t, err, `failed to unmarshal "station LZZ9\n": `)
 }

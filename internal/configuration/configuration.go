@@ -85,7 +85,8 @@ type SeedConfig struct {
 	File string `env:"SEED_FILE" help:"Path to the reference seed YAML file."`
 	// AllowOlder permits loading a seed whose valid-from date is older than the current edition.
 	AllowOlder bool `default:"false" env:"SEED_ALLOW_OLDER" help:"Allow loading a seed whose valid-from date is older than the current edition."`
-	// Check shows what a load of the file would change and writes nothing. It has no environment variable.
+	// Check shows what a load of the file would change and writes nothing, defaults to false. It has no environment
+	// variable.
 	Check bool `default:"false" help:"Show what loading the file would change and write nothing."`
 }
 
