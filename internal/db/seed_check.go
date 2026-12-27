@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,9 +33,9 @@ const (
 type SeedValidity struct {
 	// Edition is the AIRAC edition identifier.
 	Edition string
-	// ValidFrom is the validity start date.
+	// ValidFrom is the validity start date, empty if the database has none.
 	ValidFrom string
-	// ValidTo is the validity end date.
+	// ValidTo is the validity end date, empty if the database has none.
 	ValidTo string
 }
 
@@ -88,7 +89,7 @@ func (c SeedCheck) String() string {
 	line := func(label string, file string, loaded string) {
 		fmt.Fprintf(&out, "%s: %s", label, seedText(file))
 		if c.Current != nil && loaded != file {
-			fmt.Fprintf(&out, " (current: %s)", seedText(loaded))
+			fmt.Fprintf(&out, " (current: %s)", cmp.Or(seedText(loaded), "none"))
 		}
 		out.WriteString("\n")
 	}
@@ -220,7 +221,7 @@ func checkValidatedSeed(
 		if orderErr := checkSeedEditionOrder(txCtx, tx, doc, validFrom, opts); orderErr != nil {
 			return orderErr
 		}
-		if _, _, checkErr := checkExistingSeedVersion(txCtx, tx, doc, contentHash, ""); checkErr != nil {
+		if _, _, checkErr := checkExistingSeedVersion(txCtx, tx, doc, contentHash, false); checkErr != nil {
 			return checkErr
 		}
 
@@ -288,7 +289,7 @@ func countUsersWithoutPins(ctx context.Context, tx pgx.Tx) (int, error) {
 func readCurrentSeed(ctx context.Context, tx pgx.Tx) (*SeedValidity, canonicalSeedPayload, error) {
 	var versionID uuid.UUID
 	var edition string
-	var validFrom, validTo time.Time
+	var validFrom, validTo *time.Time
 	err := tx.QueryRow(
 		ctx,
 		`SELECT rv.id, rv.edition, rv.valid_from, rv.valid_to
@@ -380,9 +381,17 @@ func readCurrentSeed(ctx context.Context, tx pgx.Tx) (*SeedValidity, canonicalSe
 	}
 	return &SeedValidity{
 		Edition:   edition,
-		ValidFrom: validFrom.Format(time.DateOnly),
-		ValidTo:   validTo.Format(time.DateOnly),
+		ValidFrom: seedDate(validFrom),
+		ValidTo:   seedDate(validTo),
 	}, payload, nil
+}
+
+// seedDate formats a nullable date column, empty without a value.
+func seedDate(date *time.Time) string {
+	if date == nil {
+		return ""
+	}
+	return date.Format(time.DateOnly)
 }
 
 func querySeedRecords[T any](
@@ -471,11 +480,11 @@ func encodeSeedRecords[T any](records []T, key func(T) string) (map[string]map[s
 	for _, record := range records {
 		raw, err := json.Marshal(record)
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal %s: %w", key(record), err)
+			return nil, fmt.Errorf("failed to marshal %q: %w", key(record), err)
 		}
 		var fields map[string]json.RawMessage
 		if err = json.Unmarshal(raw, &fields); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal %s: %w", key(record), err)
+			return nil, fmt.Errorf("failed to unmarshal %q: %w", key(record), err)
 		}
 		encoded[key(record)] = fields
 	}

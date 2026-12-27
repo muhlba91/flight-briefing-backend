@@ -124,8 +124,8 @@ Operators compile the external seed file from the national eAIP for their tracke
 
 - **Section mapping:** take aerodrome reference point coordinates, elevation and magnetic variation from eAIP AD 2.2; runway physical characteristics, published true bearings, displaced thresholds and permanent closures from AD 2.12 (including continuation remarks); declared distances from AD 2.13; primary ATS callsign and frequency from AD 2.18; local restrictions and glider strips from AD 2.20 to AD 2.23; and inspect the published Aerodrome Chart (`AD 2 MAP 1-1`) visually because charts often have no extractable text layer.
 - **Heading fallback and tolerances:** record `true_heading` in degrees true using `published` (AD 2.12 true bearing) first, then `chart` (Aerodrome Chart magnetic bearing plus published magnetic variation), and only otherwise `estimated` (`designator * 10 + mag_var`, using the aerodrome's `mag_var_deg` when present and defaulting `mag_var` to 5.0 degrees for Austria when `mag_var_deg` is omitted). `internal/db/seed.go` enforces that `published` and `chart` headings stay within 7 degrees of `designator * 10 + mag_var`, `estimated` headings match `designator * 10 + mag_var` within 0.01 degrees, and opposite `normal` ends stay within 0.15 degrees of 180 degrees. At briefing time, `internal/crosswind` reads the stored `true_heading` from the seed (it does not recompute it) and widens the wind sweep by +/-7 degrees around it whenever `heading_source` is `estimated`.
-- **Per-edition diffing:** on each new eAIP edition, compare the list of published charts (detecting new or removed charts), diff extracted AD 2 text per section, and compute rendered page-image pixel diffs alongside byte hashes for every chart; visually inspect every changed chart and page before loading.
-- **When to reuse an edition:** reuse the same `airac_edition` and extend `edition_valid_to` only when text, chart list and rendered charts are completely unchanged for every tracked aerodrome.
+- **Per-edition diffing:** on each new eAIP edition, compare the chart lists (detecting new or removed charts) and the AD 2 text files; compare the `MAP 1-1` charts by page image and the other charts by name only; visually inspect every changed chart and page before loading.
+- **When to reuse an edition:** reuse the same `airac_edition` and extend `edition_valid_to` when text, chart list and `MAP 1-1` page images are unchanged for every tracked aerodrome. A changed `MAP 1-1` chart also allows it when it was checked by eye and affects no rating-relevant seeded value.
 
 ### Seed Immutability and Rollback
 
@@ -157,7 +157,7 @@ DB_OWNER_URL=<url> flight-briefing-backend seed --check --file <path>
 
 ## Synthetic Development Fixture (`deploy/dev/seed-fixture.yaml`)
 
-`deploy/dev/seed-fixture.yaml` provides an invented dataset of three aerodromes (`LZZ1` to `LZZ3`) and four weather stations using the exact seed schema above. It is used by local `make run` development, `podman compose --profile container` smoke tests and PostgreSQL integration tests. Its validity window starts on `2026-12-25` and ends on `2999-12-31` (until `23:59:59` UTC), so local runs with flight dates before `2026-12-25` show the seed as not yet effective. A test which needs an expired seed sets its own dates.
+`deploy/dev/seed-fixture.yaml` provides an invented dataset of three aerodromes (`LZZ1` to `LZZ3`) and four weather stations using the exact seed schema above. It is used by local `make run` development, `podman compose --profile container` smoke tests and PostgreSQL integration tests. Its validity window starts on `2026-12-25` and ends on `2999-12-31` (until 23:59:59 UTC), so local runs with flight dates before `2026-12-25` show the seed as not yet effective. A test which needs an expired seed sets its own dates.
 
 ### Upkeep and Safeguards
 

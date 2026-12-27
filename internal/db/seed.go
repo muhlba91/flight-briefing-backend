@@ -380,7 +380,7 @@ func loadValidatedSeed(
 			return orderErr
 		}
 
-		existingID, citedSameHash, checkErr := checkExistingSeedVersion(txCtx, tx, doc, contentHash, " FOR UPDATE")
+		existingID, citedSameHash, checkErr := checkExistingSeedVersion(txCtx, tx, doc, contentHash, true)
 		if checkErr != nil {
 			return checkErr
 		}
@@ -893,7 +893,7 @@ func validateSeedStorable(doc *seedDocument, validFrom time.Time) error {
 		}
 	}
 	for _, rwy := range doc.Runways {
-		if !fitsInt32(rwy.LengthM, rwy.WidthM, rwy.DisplacedThresholdM, rwy.ThresholdElevationFt) {
+		if !fitsInt32(runwayIntegers(rwy)...) {
 			return fmt.Errorf(
 				"%w: integer outside the 32-bit range on runway %q %q",
 				ErrInvalidSeedData,
@@ -926,6 +926,15 @@ func validateSeedStorable(doc *seedDocument, validFrom time.Time) error {
 			return fmt.Errorf("%w: NUL character in %q", ErrInvalidSeedData, text)
 		}
 	}
+}
+
+// runwayIntegers returns the integers of a runway, the declared distances included.
+func runwayIntegers(rwy seedRunway) []*int {
+	values := []*int{rwy.LengthM, rwy.WidthM, rwy.DisplacedThresholdM, rwy.ThresholdElevationFt}
+	if d := rwy.DeclaredDistancesM; d != nil {
+		values = append(values, d.TORA, d.TODA, d.ASDA, d.LDA)
+	}
+	return values
 }
 
 func fitsInt32(values ...*int) bool {
@@ -1693,15 +1702,19 @@ func checkExistingSeedVersion(
 	tx pgx.Tx,
 	doc *seedDocument,
 	contentHash string,
-	rowLock string,
+	lockRow bool,
 ) (uuid.UUID, bool, error) {
+	query := `SELECT id, hash
+		 FROM reference.reference_version
+		 WHERE source = $1 AND edition = $2`
+	if lockRow {
+		query += " FOR UPDATE"
+	}
 	var existingID uuid.UUID
 	var existingHash string
 	err := tx.QueryRow(
 		ctx,
-		`SELECT id, hash
-		 FROM reference.reference_version
-		 WHERE source = $1 AND edition = $2`+rowLock,
+		query,
 		doc.Source,
 		doc.AiracEdition,
 	).Scan(&existingID, &existingHash)
