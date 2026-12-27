@@ -148,7 +148,7 @@ Every rollout executes the three subcommands from the same container image in or
 
 1. **`migrate` (init container):** run `flight-briefing-backend migrate` with `DB_OWNER_URL`. `goose`'s PostgreSQL session locker serializes concurrent init containers safely. Migrations stay expand-and-contract compatible with the previous pod version.
 2. **`seed` (job or post-migrate step):** mount the operator-supplied reference seed YAML file (no seed file is baked into the image) and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL`. Only a file with `status: verified` loads; `seed --check` with the same arguments shows the changes first and writes nothing, see [`maintenance.md`](maintenance.md#checking-a-seed-file).
-3. **`serve` (application container):** run `flight-briefing-backend serve` with `DB_APP_URL`. `/readyz` returns 503 while the database schema version is older than the binary's embedded migrations and 200 once current (a newer schema version is accepted). Before the first seed loads, `/readyz` returns 200 while `/status` reports `missing`.
+3. **`serve` (application container):** run `flight-briefing-backend serve` with `DB_APP_URL`. The server starts at once, and the briefing job worker waits for the schema of the binary's version. `/readyz` returns 503 while the database schema version is older than the binary's embedded migrations and 200 once current (a newer schema version is accepted). Before the first seed loads, `/readyz` returns 200 while `/status` reports `missing`.
 
 > [!WARNING]
 > Upgrade to route flights or to changes of flights: an older instance can delete a route flight without its route and files, and still returns a briefing which a change has hidden.

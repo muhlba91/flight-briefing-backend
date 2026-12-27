@@ -147,7 +147,7 @@ erDiagram
 
 ## Briefing Jobs
 
-`serve` runs a worker for briefing jobs, the only way a briefing is evaluated. Each job is one row in `app.briefing_job`, which it keeps across attempts.
+`serve` runs a worker for briefing jobs, the only way a briefing is evaluated; it starts once the database schema is ready. Each job is one row in `app.briefing_job`, which it keeps across attempts.
 
 ```mermaid
 stateDiagram-v2

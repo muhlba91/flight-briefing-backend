@@ -1520,6 +1520,58 @@ func TestJobWorker_ShutdownReleasesLeases(t *testing.T) {
 	}
 }
 
+func TestJobWorker_WaitsForTheSchema(t *testing.T) {
+	env := newJobEnv(t)
+	required, err := db.RequiredSchemaVersion()
+	require.NoError(t, err)
+	worker := env.worker(idleConfig())
+	job := env.enqueue(t, worker, env.flight(t, "LZZ1", nil))
+	env.exec(t, `UPDATE public.goose_db_version SET is_applied = false WHERE version_id = $1`, required)
+	warnings := func() int { return strings.Count(env.logs.String(), "waiting for the database schema") }
+
+	startWorker(t, worker)
+
+	assert.Never(t, func() bool { return env.job(t, job.ID).State != briefing.JobStateQueued }, time.Second, jobPoll)
+	assert.Equal(t, 1, warnings(), "an unchanged error is logged once")
+	// another error text
+	env.exec(t, `UPDATE public.goose_db_version SET is_applied = false WHERE version_id = $1`, required-1)
+	eventually(t, func(testingT) bool { return warnings() == 2 })
+
+	// another kind of error waits for the interval since the last warning
+	env.exec(t, `REVOKE SELECT ON public.goose_db_version FROM flight_briefing_app`)
+	assert.Never(t, func() bool { return warnings() > 2 }, time.Second, jobPoll)
+	env.clock.Set(env.clock.Now().Add(29 * time.Second))
+	assert.Never(t, func() bool { return warnings() > 2 }, time.Second, jobPoll)
+	env.clock.Set(env.clock.Now().Add(time.Second))
+	eventually(t, func(testingT) bool { return warnings() == 3 })
+	// an outdated schema does not wait
+	env.exec(t, `GRANT SELECT ON public.goose_db_version TO flight_briefing_app`)
+	eventually(t, func(testingT) bool { return warnings() == 4 })
+	assert.NotContains(t, env.logs.String(), "database schema ready")
+	env.exec(t, `UPDATE public.goose_db_version SET is_applied = true WHERE version_id >= $1`, required-1)
+	eventually(t, func(c testingT) bool { return env.job(c, job.ID).State == briefing.JobStateSucceeded })
+	assert.Equal(t, 1, strings.Count(env.logs.String(), "database schema ready"))
+}
+
+func TestJobWorker_StoppedBeforeTheSchemaWasReady(t *testing.T) {
+	t.Parallel()
+
+	pool, err := db.OpenPool(context.Background(), "postgres://app@127.0.0.1:1/flight_briefing_test?sslmode=disable")
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	logs := &syncBuffer{}
+	service := briefing.NewService(pool, loadTestRules(t), &jobFetcher{}, nil, "test", logging.New(logs))
+	worker := briefing.NewJobWorker(service, idleConfig(), briefing.NewJobMetrics(prometheus.NewRegistry()))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	worker.Run(ctx)
+
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+	assert.Equal(t, 1, strings.Count(logs.String(), "waiting for the database schema"))
+	assert.NotContains(t, logs.String(), "failed to release briefing jobs")
+}
+
 func TestJobWorker_SweepRaisesTheSequence(t *testing.T) {
 	env := newJobEnv(t)
 	flightID := env.flight(t, "LZZ1", nil)
