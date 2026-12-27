@@ -551,6 +551,8 @@ func extractTafWindInputs(pt preparedTaf, ad AerodromeEvalInput) []crosswind.Win
 	return out
 }
 
+// tafBecmgTransitionAfterSource returns how the wind after a BECMG change counts during its transition, and false
+// when the segment after the change already supplies it. The checks of the weather package use the same rule.
 func tafBecmgTransitionAfterSource(
 	pt preparedTaf,
 	idx int,
@@ -560,22 +562,17 @@ func tafBecmgTransitionAfterSource(
 	if seg.OutOfValidity {
 		return crosswind.SourceTafPrevailing, true
 	}
-	hasNext := idx+1 < len(pt.eval.PrevailingSegments)
-	if hasNext &&
-		pt.eval.PrevailingSegments[idx+1].Kind == weather.GroupKindBECMG &&
-		weather.IntervalsOverlap(
-			pt.eval.PrevailingSegments[idx+1].StartUTC,
-			pt.eval.PrevailingSegments[idx+1].EndUTC,
-			ad.CoreStart.UTC(),
-			ad.CoreEnd.UTC(),
-		) {
-		return "", false
+	if !seg.SettledOverlapsCore {
+		return crosswind.SourceTafBecmgTransition, true
 	}
-	supersededAtEnd := hasNext && !pt.eval.PrevailingSegments[idx+1].StartUTC.After(seg.EndUTC)
-	if !supersededAtEnd && !seg.EndUTC.Before(pt.taf.ValidToUTC) && ad.CoreEnd.UTC().After(seg.EndUTC) {
-		return crosswind.SourceTafPrevailing, true
+	if idx+1 < len(pt.eval.PrevailingSegments) {
+		next := pt.eval.PrevailingSegments[idx+1]
+		if next.Kind == weather.GroupKindBECMG &&
+			weather.IntervalsOverlap(next.StartUTC, next.EndUTC, ad.CoreStart.UTC(), ad.CoreEnd.UTC()) {
+			return "", false
+		}
 	}
-	return crosswind.SourceTafBecmgTransition, true
+	return crosswind.SourceTafPrevailing, true
 }
 
 func tafWindInputs(

@@ -296,6 +296,9 @@ type TafSegment struct {
 	EndUTC time.Time
 	// OutOfValidity is true when the segment comes from a change group outside TAF validity.
 	OutOfValidity bool
+	// SettledOverlapsCore is true when a settled BECMG segment follows and overlaps the core window, or when a
+	// BECMG_TRANSITION ends with the TAF and the core window goes on. Only the rating of a BECMG_TRANSITION reads it.
+	SettledOverlapsCore bool
 	// Before holds the state prior to a BECMG transition (populated for BECMG_TRANSITION).
 	Before *Elements
 	// Elements holds the prevailing (or post-BECMG settled) weather elements.
