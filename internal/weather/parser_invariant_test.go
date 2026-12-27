@@ -48,14 +48,10 @@ type tafInvariantCase struct {
 
 func invariantThresholds() weather.TafThresholds {
 	return weather.TafThresholds{
-		CeilingRedFt:          1500,
-		VisibilityRedM:        5000,
-		SurfaceWindRedKt:      25,
-		GustSpreadRedKt:       15,
-		CeilingGreenMinFt:     2500,
-		VisibilityGreenMinM:   8000,
-		SurfaceWindGreenMaxKt: 15,
-		GustSpreadGreenMaxKt:  10,
+		CeilingRedFt:        1500,
+		VisibilityRedM:      5000,
+		CeilingGreenMinFt:   2500,
+		VisibilityGreenMinM: 8000,
 	}
 }
 
@@ -274,10 +270,7 @@ func assertMetarNotWeaker(
 		weather.RatingRank(base.FreezingPrecip.Rating),
 		"%s weakened freezing_precip (%s -> %s)", label, base.FreezingPrecip.Rating, mut.FreezingPrecip.Rating,
 	)
-	assert.GreaterOrEqual(t, weather.RatingRank(mut.SurfaceWind.Rating), weather.RatingRank(base.SurfaceWind.Rating),
-		"%s weakened surface_wind (%s -> %s)", label, base.SurfaceWind.Rating, mut.SurfaceWind.Rating)
-	assert.GreaterOrEqual(t, weather.RatingRank(mut.GustSpread.Rating), weather.RatingRank(base.GustSpread.Rating),
-		"%s weakened gust_spread (%s -> %s)", label, base.GustSpread.Rating, mut.GustSpread.Rating)
+	assert.GreaterOrEqual(t, peakMetarWindKt(mutM, mut), peakMetarWindKt(baseM, base), "%s weakened wind", label)
 	if baseM.SpreadC != nil && mutM.SpreadC != nil {
 		assert.LessOrEqual(t, *mutM.SpreadC, *baseM.SpreadC+1e-9, "%s widened temp/dewpoint spread", label)
 	}
@@ -297,10 +290,7 @@ func assertTafNotWeaker(t *testing.T, label string, base, mut weather.TafEvalRes
 		weather.RatingRank(base.FreezingPrecip.Rating),
 		"%s weakened freezing_precip (%s -> %s)", label, base.FreezingPrecip.Rating, mut.FreezingPrecip.Rating,
 	)
-	assert.GreaterOrEqual(t, weather.RatingRank(mut.SurfaceWind.Rating), weather.RatingRank(base.SurfaceWind.Rating),
-		"%s weakened surface_wind (%s -> %s)", label, base.SurfaceWind.Rating, mut.SurfaceWind.Rating)
-	assert.GreaterOrEqual(t, weather.RatingRank(mut.GustSpread.Rating), weather.RatingRank(base.GustSpread.Rating),
-		"%s weakened gust_spread (%s -> %s)", label, base.GustSpread.Rating, mut.GustSpread.Rating)
+	assert.GreaterOrEqual(t, peakTafWindKt(mut), peakTafWindKt(base), "%s weakened wind", label)
 }
 
 type metarAdditionSpec struct {

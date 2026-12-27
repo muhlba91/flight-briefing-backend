@@ -39,7 +39,7 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingRed, inCoreRes.SurfaceWind.Rating)
+		assert.Greater(t, peakMetarWindKt(m, inCoreRes), redWindKt)
 		assert.Equal(t, weather.RatingRed, inCoreRes.Thunderstorm.Rating)
 		assert.Equal(t, weather.RatingGreen, inCoreRes.Ceiling.Rating)
 		assert.Equal(t, weather.RatingGreen, inCoreRes.Visibility.Rating)
@@ -60,8 +60,6 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingAmber, outerRes.SurfaceWind.Rating)
-		assert.Equal(t, "TEMPO outside core window", outerRes.SurfaceWind.Callout)
 		assert.Equal(t, weather.RatingAmber, outerRes.Thunderstorm.Rating)
 		require.Len(t, outerRes.TrendWinds, 1)
 		assert.False(t, outerRes.TrendWinds[0].InCore)
@@ -76,7 +74,6 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingGreen, afterRes.SurfaceWind.Rating)
 		assert.Equal(t, weather.RatingGreen, afterRes.Thunderstorm.Rating)
 		assert.Empty(t, afterRes.OverlappingTrends)
 		assert.Empty(t, afterRes.TrendWinds)
@@ -104,7 +101,7 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 		assert.Equal(t, weather.RatingRed, res.Ceiling.Rating)
 		assert.Equal(t, weather.RatingRed, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingRed, res.FreezingPrecip.Rating)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakMetarWindKt(m, res), redWindKt)
 		require.Len(t, res.TrendWinds, 1)
 		assert.Equal(t, weather.GroupKindBECMG, res.TrendWinds[0].TrendKind)
 		assert.False(t, res.TrendWinds[0].InTransition)
@@ -211,7 +208,6 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingGreen, beforeAtRes.SurfaceWind.Rating)
 		assert.Equal(t, weather.RatingGreen, beforeAtRes.Thunderstorm.Rating)
 
 		atRes, err := weather.EvaluateMetarWithTrendsAt(weather.MetarEvalInput{
@@ -224,7 +220,7 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingRed, atRes.SurfaceWind.Rating)
+		assert.Greater(t, peakMetarWindKt(mAt, atRes), redWindKt)
 		assert.Equal(t, weather.RatingRed, atRes.Thunderstorm.Rating)
 	})
 
@@ -275,7 +271,6 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 		assert.Empty(t, res.TrendWinds)
 		assert.Equal(t, weather.RatingGreen, res.Ceiling.Rating)
 		assert.Equal(t, weather.RatingGreen, res.Visibility.Rating)
-		assert.Equal(t, weather.RatingGreen, res.SurfaceWind.Rating)
 	})
 
 	t.Run("improving BECMG trend NEVER improves hazardous base METAR", func(t *testing.T) {
@@ -300,7 +295,7 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 		assert.Equal(t, weather.RatingRed, res.Ceiling.Rating)
 		assert.Equal(t, weather.RatingRed, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakMetarWindKt(m, res), redWindKt)
 	})
 
 	t.Run("unreadable and malformed trends flag UnrecognizedTokens and never drop hazards", func(t *testing.T) {
@@ -329,7 +324,7 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingRed, resUnknown.SurfaceWind.Rating)
+		assert.Greater(t, peakMetarWindKt(mUnknown, resUnknown), redWindKt)
 		assert.Equal(t, weather.RatingRed, resUnknown.Thunderstorm.Rating)
 
 		// inverted trend times FM1030 TL0930 flag unknown_group and conservatively cover full 2h
@@ -350,29 +345,16 @@ func TestEvaluateMetarWithTrendsAt_TempoAndBecmgAndTimeQualifiers(t *testing.T) 
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingRed, resInv.SurfaceWind.Rating)
+		assert.Greater(t, peakMetarWindKt(mInv, resInv), redWindKt)
 		assert.Equal(t, weather.RatingRed, resInv.Thunderstorm.Rating)
 
-		// partial-unknown wind in trend ///04KT flags partial_unknown and rates purple incomplete
+		// partial-unknown wind in trend ///04KT flags partial_unknown
 		mPart, err := weather.ParseMetar(
 			"METAR LZA1 260900Z 26006KT CAVOK 10/05 Q1015 TEMPO ///04KT",
 			anchor,
 		)
 		require.NoError(t, err)
 		assert.Contains(t, mPart.UnrecognizedTokens, "partial_unknown:///04KT")
-
-		resPart, err := weather.EvaluateMetarWithTrendsAt(weather.MetarEvalInput{
-			Metar:          mPart,
-			WindowStartUTC: time.Date(2026, 12, 26, 9, 15, 0, 0, time.UTC),
-			WindowEndUTC:   time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC),
-			CoreStartUTC:   time.Date(2026, 12, 26, 9, 15, 0, 0, time.UTC),
-			CoreEndUTC:     time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC),
-			IsOwnStation:   true,
-			Thresholds:     th,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, weather.RatingPurple, resPart.SurfaceWind.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, resPart.SurfaceWind.SubType)
 	})
 
 	t.Run("OverlappingMetarTrendWinds returns all conflicting trend winds and handles TL2400", func(t *testing.T) {

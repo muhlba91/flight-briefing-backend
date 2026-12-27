@@ -17,13 +17,21 @@ type oovCorpusScenario struct {
 	windows []oovCorpusWindow
 }
 
+// oovWind says whether a window must see a hazardous wind, and nothing is checked when it is empty.
+type oovWind string
+
+const (
+	windHazardous oovWind = "hazardous"
+	windBelowRed  oovWind = "below_red"
+)
+
 type oovCorpusWindow struct {
 	label    string
 	start    time.Time
 	end      time.Time
 	coreS    time.Time
 	coreE    time.Time
-	wantWind string
+	wind     oovWind
 	wantCeil string
 	wantVis  string
 	wantTS   string
@@ -52,11 +60,13 @@ func assertOovCorpusWindow(t *testing.T, taf *weather.Taf, th weather.TafThresho
 		assert.NotEqual(t, weather.RatingGreen, res.Visibility.Rating, "%s vis outside validity", w.label)
 		assert.NotEqual(t, weather.RatingGreen, res.Thunderstorm.Rating, "%s TS outside validity", w.label)
 		assert.NotEqual(t, weather.RatingGreen, res.FreezingPrecip.Rating, "%s FZ outside validity", w.label)
-		assert.NotEqual(t, weather.RatingGreen, res.SurfaceWind.Rating, "%s wind outside validity", w.label)
-		assert.NotEqual(t, weather.RatingGreen, res.GustSpread.Rating, "%s gust spread outside validity", w.label)
 	}
-	if w.wantWind != "" {
-		assert.Equal(t, w.wantWind, res.SurfaceWind.Rating, "%s wind", w.label)
+	switch w.wind {
+	case windHazardous:
+		assert.Greater(t, peakTafWindKt(res), redWindKt, "%s wind", w.label)
+	case windBelowRed:
+		assert.Positive(t, peakTafWindKt(res), "%s wind", w.label)
+		assert.Less(t, peakTafWindKt(res), redWindKt, "%s wind", w.label)
 	}
 	if w.wantCeil != "" {
 		assert.Equal(t, w.wantCeil, res.Ceiling.Rating, "%s ceiling", w.label)
@@ -92,19 +102,19 @@ func TestCorpus_OutOfValidityTafTimelineInvariants(t *testing.T) {
 			windows: []oovCorpusWindow{
 				{
 					label: "during FM before BECMG", start: dec26(18, 15), end: dec26(18, 45),
-					wantWind: weather.RatingRed, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
+					wind: windHazardous, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 				{
 					label: "during BECMG transition", start: dec26(19, 30), end: dec26(20, 45),
-					wantWind: weather.RatingRed, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
+					wind: windHazardous, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 				{
 					label: "at exact BECMG end", start: dec26(21, 0), end: dec26(22, 15),
-					wantWind: weather.RatingPurple, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
+					wind: windBelowRed, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 				{
 					label: "after BECMG end", start: dec26(21, 30), end: dec26(22, 45),
-					wantWind: weather.RatingPurple, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
+					wind: windBelowRed, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 			},
 		},
@@ -115,15 +125,15 @@ func TestCorpus_OutOfValidityTafTimelineInvariants(t *testing.T) {
 			windows: []oovCorpusWindow{
 				{
 					label: "during transition", start: dec26(19, 30), end: dec26(20, 45),
-					wantWind: weather.RatingRed, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
+					wind: windHazardous, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 				{
 					label: "after BECMG end", start: dec26(21, 30), end: dec26(22, 45),
-					wantWind: weather.RatingRed, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
+					wind: windHazardous, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 				{
 					label: "next morning still within 24h settled span", start: dec27(6, 0), end: dec27(7, 0),
-					wantWind: weather.RatingRed, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
+					wind: windHazardous, wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 			},
 		},
@@ -134,12 +144,12 @@ func TestCorpus_OutOfValidityTafTimelineInvariants(t *testing.T) {
 			windows: []oovCorpusWindow{
 				{
 					label: "during transition", start: dec26(19, 30), end: dec26(20, 45),
-					wantWind: weather.RatingRed, wantCeil: weather.RatingRed,
+					wind: windHazardous, wantCeil: weather.RatingRed,
 					wantVis: weather.RatingRed, wantTS: weather.RatingRed,
 				},
 				{
 					label: "after BECMG end", start: dec26(21, 30), end: dec26(22, 45),
-					wantWind: weather.RatingPurple, wantCeil: weather.RatingRed,
+					wind: windBelowRed, wantCeil: weather.RatingRed,
 					wantVis: weather.RatingRed, wantTS: weather.RatingRed,
 				},
 			},
@@ -152,15 +162,15 @@ func TestCorpus_OutOfValidityTafTimelineInvariants(t *testing.T) {
 			windows: []oovCorpusWindow{
 				{
 					label: "during first BECMG", start: dec26(19, 30), end: dec26(20, 30),
-					wantWind: weather.RatingRed, wantTS: weather.RatingRed,
+					wind: windHazardous, wantTS: weather.RatingRed,
 				},
 				{
 					label: "during second BECMG", start: dec26(21, 30), end: dec26(22, 30),
-					wantWind: weather.RatingRed, wantTS: weather.RatingPurple,
+					wind: windHazardous, wantTS: weather.RatingPurple,
 				},
 				{
 					label: "after second BECMG", start: dec26(23, 30), end: dec27(0, 30),
-					wantWind: weather.RatingPurple, wantTS: weather.RatingPurple,
+					wind: windBelowRed, wantTS: weather.RatingPurple,
 					wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 			},
@@ -172,12 +182,12 @@ func TestCorpus_OutOfValidityTafTimelineInvariants(t *testing.T) {
 			windows: []oovCorpusWindow{
 				{
 					label: "during Jan 01 BECMG", start: jan01(21, 30), end: jan01(22, 45),
-					wantWind: weather.RatingRed, wantTS: weather.RatingRed,
+					wind: windHazardous, wantTS: weather.RatingRed,
 					wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 				{
 					label: "after Jan 01 BECMG", start: jan01(23, 30), end: jan02(0, 30),
-					wantWind: weather.RatingPurple, wantTS: weather.RatingPurple,
+					wind: windBelowRed, wantTS: weather.RatingPurple,
 					wantCeil: weather.RatingPurple, wantVis: weather.RatingPurple,
 				},
 			},
@@ -189,11 +199,11 @@ func TestCorpus_OutOfValidityTafTimelineInvariants(t *testing.T) {
 			windows: []oovCorpusWindow{
 				{
 					label: "during Mar 01 BECMG", start: mar01(2, 30), end: mar01(3, 30),
-					wantWind: weather.RatingRed, wantFZ: weather.RatingRed,
+					wind: windHazardous, wantFZ: weather.RatingRed,
 				},
 				{
 					label: "after Mar 01 BECMG", start: mar01(5, 0), end: mar01(6, 0),
-					wantWind: weather.RatingRed, wantFZ: weather.RatingRed,
+					wind: windHazardous, wantFZ: weather.RatingRed,
 				},
 			},
 		},
@@ -204,13 +214,13 @@ func TestCorpus_OutOfValidityTafTimelineInvariants(t *testing.T) {
 			windows: []oovCorpusWindow{
 				{
 					label: "window starts at TEMPO end 20:00", start: dec26(20, 0), end: dec26(21, 15),
-					wantWind: weather.RatingUnknown, wantCeil: weather.RatingUnknown,
-					wantVis: weather.RatingUnknown, wantTS: weather.RatingUnknown, wantFZ: weather.RatingUnknown,
+					wantCeil: weather.RatingUnknown,
+					wantVis:  weather.RatingUnknown, wantTS: weather.RatingUnknown, wantFZ: weather.RatingUnknown,
 				},
 				{
 					label: "window overlaps clean TEMPO without base", start: dec26(18, 30), end: dec26(19, 30),
-					wantWind: weather.RatingUnknown, wantCeil: weather.RatingUnknown,
-					wantVis: weather.RatingUnknown, wantTS: weather.RatingUnknown, wantFZ: weather.RatingUnknown,
+					wantCeil: weather.RatingUnknown,
+					wantVis:  weather.RatingUnknown, wantTS: weather.RatingUnknown, wantFZ: weather.RatingUnknown,
 				},
 			},
 		},
@@ -221,11 +231,11 @@ func TestCorpus_OutOfValidityTafTimelineInvariants(t *testing.T) {
 			windows: []oovCorpusWindow{
 				{
 					label: "window 17:45-19:00 touches start 19:00", start: dec26(17, 45), end: dec26(19, 0),
-					wantWind: weather.RatingRed, wantTS: weather.RatingRed,
+					wind: windHazardous, wantTS: weather.RatingRed,
 				},
 				{
 					label: "window 22:00-23:15 starts at end 22:00", start: dec26(22, 0), end: dec26(23, 15),
-					wantWind: weather.RatingUnknown, wantTS: weather.RatingUnknown,
+					wantTS: weather.RatingUnknown,
 				},
 			},
 		},

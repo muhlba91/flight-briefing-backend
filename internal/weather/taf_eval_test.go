@@ -21,14 +21,10 @@ func loadTestRules(t *testing.T) *rules.Rules {
 
 func thresholdsFromRules(r *rules.Rules) weather.TafThresholds {
 	return weather.TafThresholds{
-		CeilingRedFt:          r.CeilingLegalRedFt(),
-		VisibilityRedM:        r.VisibilityLegalRedM(),
-		SurfaceWindRedKt:      r.SurfaceWindSafetyRedKt(),
-		GustSpreadRedKt:       r.GustSpreadSafetyRedKt(),
-		CeilingGreenMinFt:     r.PersonalDefaults.CeilingGreenMinFt,
-		VisibilityGreenMinM:   r.PersonalDefaults.VisibilityGreenMinM,
-		SurfaceWindGreenMaxKt: r.PersonalDefaults.SurfaceWindGreenMaxKt,
-		GustSpreadGreenMaxKt:  r.PersonalDefaults.GustSpreadGreenMaxKt,
+		CeilingRedFt:        r.CeilingLegalRedFt(),
+		VisibilityRedM:      r.VisibilityLegalRedM(),
+		CeilingGreenMinFt:   r.PersonalDefaults.CeilingGreenMinFt,
+		VisibilityGreenMinM: r.PersonalDefaults.VisibilityGreenMinM,
 	}
 }
 
@@ -189,7 +185,6 @@ func TestEvaluateTafAt_ImprovingVsDeterioratingBecmg(t *testing.T) {
 		require.NoError(t, evalErr)
 		assert.Equal(t, weather.RatingGreen, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingGreen, res.Ceiling.Rating)
-		assert.Equal(t, weather.RatingGreen, res.SurfaceWind.Rating)
 	})
 
 	t.Run("subcase C deteriorating BECMG inside transition yields AMBER callout", func(t *testing.T) {
@@ -274,8 +269,6 @@ func TestEvaluateTafAt_ImprovingVsDeterioratingBecmg(t *testing.T) {
 		require.NoError(t, evalErr)
 		assert.Equal(t, weather.RatingRed, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingRed, res.Ceiling.Rating)
-		assert.Equal(t, weather.RatingAmber, res.SurfaceWind.Rating)
-		assert.Equal(t, "BECMG in transition", res.SurfaceWind.Callout)
 	})
 }
 
@@ -354,19 +347,9 @@ func TestEvaluateTafAt_RulesSingleSourceOfTruthAndFailClosed(t *testing.T) {
 			{},
 			{
 				CeilingRedFt: 0, VisibilityRedM: valid.VisibilityRedM,
-				SurfaceWindRedKt: valid.SurfaceWindRedKt, GustSpreadRedKt: valid.GustSpreadRedKt,
 			},
 			{
 				CeilingRedFt: valid.CeilingRedFt, VisibilityRedM: 0,
-				SurfaceWindRedKt: valid.SurfaceWindRedKt, GustSpreadRedKt: valid.GustSpreadRedKt,
-			},
-			{
-				CeilingRedFt: valid.CeilingRedFt, VisibilityRedM: valid.VisibilityRedM,
-				SurfaceWindRedKt: 0, GustSpreadRedKt: valid.GustSpreadRedKt,
-			},
-			{
-				CeilingRedFt: valid.CeilingRedFt, VisibilityRedM: valid.VisibilityRedM,
-				SurfaceWindRedKt: valid.SurfaceWindRedKt, GustSpreadRedKt: 0,
 			},
 		}
 		for _, bad := range invalidCases {
@@ -385,7 +368,7 @@ func TestEvaluateTafAt_RulesSingleSourceOfTruthAndFailClosed(t *testing.T) {
 		}
 	})
 
-	t.Run("changing rules ceiling and surface wind RED limits flips TAF ratings", func(t *testing.T) {
+	t.Run("changing the ceiling RED limit flips the TAF rating", func(t *testing.T) {
 		t.Parallel()
 		baseRes, evalErr := weather.EvaluateTafAt(weather.TafEvalInput{
 			Taf:            taf,
@@ -399,11 +382,9 @@ func TestEvaluateTafAt_RulesSingleSourceOfTruthAndFailClosed(t *testing.T) {
 		})
 		require.NoError(t, evalErr)
 		assert.Equal(t, weather.RatingAmber, baseRes.Ceiling.Rating)
-		assert.Equal(t, weather.RatingAmber, baseRes.SurfaceWind.Rating)
 
 		customYAML := customTafRulesYAML()
 		customYAML = strings.Replace(customYAML, "red_limit: 1500.0", "red_limit: 2000.0", 1)
-		customYAML = strings.Replace(customYAML, "red_limit: 25.0", "red_limit: 20.0", 1)
 		strictRules, parseErr := rules.Parse([]byte(customYAML))
 		require.NoError(t, parseErr)
 
@@ -419,7 +400,6 @@ func TestEvaluateTafAt_RulesSingleSourceOfTruthAndFailClosed(t *testing.T) {
 		})
 		require.NoError(t, strictErr)
 		assert.Equal(t, weather.RatingRed, strictRes.Ceiling.Rating)
-		assert.Equal(t, weather.RatingRed, strictRes.SurfaceWind.Rating)
 	})
 }
 
@@ -530,25 +510,7 @@ func TestEvaluateTafAt_YearEndRolloverAndHazards(t *testing.T) {
 		assert.Equal(t, weather.RatingRed, cbRes.Thunderstorm.Rating)
 		assert.Equal(t, weather.RatingPurple, cbRes.Ceiling.Rating)
 		assert.Equal(t, weather.SubTypeIncomplete, cbRes.Ceiling.SubType)
-		assert.Equal(t, weather.RatingRed, cbRes.SurfaceWind.Rating)
-		assert.Equal(t, weather.RatingPurple, cbRes.GustSpread.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, cbRes.GustSpread.SubType)
-
-		mildGustTaf, parseErr := weather.ParseTaf("TAF LZA5 260900Z 2611/2618 240//G12KT CAVOK", a)
-		require.NoError(t, parseErr)
-		mildRes, evalErr := weather.EvaluateTafAt(weather.TafEvalInput{
-			Taf:            mildGustTaf,
-			TargetTimeUTC:  e,
-			WindowStartUTC: e.Add(-30 * time.Minute),
-			WindowEndUTC:   e.Add(30 * time.Minute),
-			CoreStartUTC:   e.Add(-15 * time.Minute),
-			CoreEndUTC:     e.Add(15 * time.Minute),
-			IsOwnStation:   true,
-			Thresholds:     th,
-		})
-		require.NoError(t, evalErr)
-		assert.Equal(t, weather.RatingPurple, mildRes.SurfaceWind.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, mildRes.SurfaceWind.SubType)
+		assert.Greater(t, peakTafWindKt(cbRes), redWindKt)
 	})
 
 	t.Run("missing or mixed visibility ceiling and auto unknown weather cap green to purple", func(t *testing.T) {
@@ -622,32 +584,6 @@ func TestEvaluateTafAt_YearEndRolloverAndHazards(t *testing.T) {
 		assert.Equal(t, weather.SubTypeIncomplete, cbRes.FreezingPrecip.SubType)
 	})
 
-	t.Run("zero personal thresholds are honored instead of replaced with defaults", func(t *testing.T) {
-		t.Parallel()
-		a := time.Date(2026, 12, 26, 9, 15, 0, 0, time.UTC)
-		e := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-		zeroTaf, parseErr := weather.ParseTaf("TAF LZA5 260900Z 2611/2618 26008G11KT 9999 FEW040", a)
-		require.NoError(t, parseErr)
-
-		zeroTh := th
-		zeroTh.GustSpreadGreenMaxKt = 0
-		zeroTh.SurfaceWindGreenMaxKt = 0
-
-		zeroRes, evalErr := weather.EvaluateTafAt(weather.TafEvalInput{
-			Taf:            zeroTaf,
-			TargetTimeUTC:  e,
-			WindowStartUTC: e.Add(-30 * time.Minute),
-			WindowEndUTC:   e.Add(30 * time.Minute),
-			CoreStartUTC:   e.Add(-15 * time.Minute),
-			CoreEndUTC:     e.Add(15 * time.Minute),
-			IsOwnStation:   true,
-			Thresholds:     zeroTh,
-		})
-		require.NoError(t, evalErr)
-		assert.Equal(t, weather.RatingAmber, zeroRes.GustSpread.Rating)
-		assert.Equal(t, weather.RatingAmber, zeroRes.SurfaceWind.Rating)
-	})
-
 	t.Run("window outside TAF validity with zero segments returns unknown", func(t *testing.T) {
 		t.Parallel()
 		a := time.Date(2026, 12, 26, 9, 15, 0, 0, time.UTC)
@@ -670,102 +606,6 @@ func TestEvaluateTafAt_YearEndRolloverAndHazards(t *testing.T) {
 		assert.Equal(t, weather.RatingUnknown, outsideRes.Visibility.Rating)
 		assert.Equal(t, weather.RatingUnknown, outsideRes.Thunderstorm.Rating)
 		assert.Equal(t, weather.RatingUnknown, outsideRes.FreezingPrecip.Rating)
-		assert.Equal(t, weather.RatingUnknown, outsideRes.SurfaceWind.Rating)
-		assert.Equal(t, weather.RatingUnknown, outsideRes.GustSpread.Rating)
-	})
-}
-
-func TestEvaluateTafAt_MissingAndSlashMaskedWind(t *testing.T) {
-	t.Parallel()
-
-	th := thresholdsFromRules(loadTestRules(t))
-	anchor := time.Date(2026, 12, 26, 9, 15, 0, 0, time.UTC)
-
-	t.Run("prevailing base without wind rates incomplete", func(t *testing.T) {
-		t.Parallel()
-		taf, err := weather.ParseTaf("TAF LZA5 260900Z 2611/2618 CAVOK", anchor)
-		require.NoError(t, err)
-		eta := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-
-		res, err := weather.EvaluateTafAt(weather.TafEvalInput{
-			Taf:            taf,
-			TargetTimeUTC:  eta,
-			WindowStartUTC: eta.Add(-30 * time.Minute),
-			WindowEndUTC:   eta.Add(30 * time.Minute),
-			CoreStartUTC:   eta.Add(-15 * time.Minute),
-			CoreEndUTC:     eta.Add(15 * time.Minute),
-			IsOwnStation:   true,
-			Thresholds:     th,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, weather.RatingPurple, res.SurfaceWind.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, res.SurfaceWind.SubType)
-		assert.Equal(t, weather.RatingPurple, res.GustSpread.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, res.GustSpread.SubType)
-	})
-
-	t.Run("prevailing FM without wind rates incomplete", func(t *testing.T) {
-		t.Parallel()
-		taf, err := weather.ParseTaf("TAF LZA5 260900Z 2611/2618 26008KT CAVOK FM261200 CAVOK", anchor)
-		require.NoError(t, err)
-		eta := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-
-		res, err := weather.EvaluateTafAt(weather.TafEvalInput{
-			Taf:            taf,
-			TargetTimeUTC:  eta,
-			WindowStartUTC: eta.Add(-30 * time.Minute),
-			WindowEndUTC:   eta.Add(30 * time.Minute),
-			CoreStartUTC:   eta.Add(-15 * time.Minute),
-			CoreEndUTC:     eta.Add(15 * time.Minute),
-			IsOwnStation:   true,
-			Thresholds:     th,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, weather.RatingPurple, res.SurfaceWind.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, res.SurfaceWind.SubType)
-		assert.Equal(t, weather.RatingPurple, res.GustSpread.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, res.GustSpread.SubType)
-	})
-
-	t.Run("prevailing and overlay slash-masked wind rate incomplete", func(t *testing.T) {
-		t.Parallel()
-		eta := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-
-		prevTaf, err := weather.ParseTaf("TAF LZA5 260900Z 2611/2618 /////KT CAVOK", anchor)
-		require.NoError(t, err)
-		prevRes, err := weather.EvaluateTafAt(weather.TafEvalInput{
-			Taf:            prevTaf,
-			TargetTimeUTC:  eta,
-			WindowStartUTC: eta.Add(-30 * time.Minute),
-			WindowEndUTC:   eta.Add(30 * time.Minute),
-			CoreStartUTC:   eta.Add(-15 * time.Minute),
-			CoreEndUTC:     eta.Add(15 * time.Minute),
-			IsOwnStation:   true,
-			Thresholds:     th,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, weather.RatingPurple, prevRes.SurfaceWind.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, prevRes.SurfaceWind.SubType)
-		assert.Equal(t, weather.RatingPurple, prevRes.GustSpread.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, prevRes.GustSpread.SubType)
-
-		overlayTaf, err := weather.ParseTaf("TAF LZA5 260900Z 2611/2618 26008KT CAVOK TEMPO 2611/2614 /////KT", anchor)
-		require.NoError(t, err)
-		overlayRes, err := weather.EvaluateTafAt(weather.TafEvalInput{
-			Taf:            overlayTaf,
-			TargetTimeUTC:  eta,
-			WindowStartUTC: eta.Add(-30 * time.Minute),
-			WindowEndUTC:   eta.Add(30 * time.Minute),
-			CoreStartUTC:   eta.Add(-15 * time.Minute),
-			CoreEndUTC:     eta.Add(15 * time.Minute),
-			IsOwnStation:   true,
-			Thresholds:     th,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, weather.RatingPurple, overlayRes.SurfaceWind.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, overlayRes.SurfaceWind.SubType)
-		assert.Equal(t, weather.RatingPurple, overlayRes.GustSpread.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, overlayRes.GustSpread.SubType)
 	})
 }
 
@@ -793,7 +633,6 @@ func TestEvaluateTafAt_ZeroWidthWindowAtExactValidFrom(t *testing.T) {
 	require.Len(t, resStart.PrevailingSegments, 1)
 	assert.Equal(t, weather.RatingGreen, resStart.Ceiling.Rating)
 	assert.Equal(t, weather.RatingGreen, resStart.Visibility.Rating)
-	assert.Equal(t, weather.RatingGreen, resStart.SurfaceWind.Rating)
 
 	exactEnd := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC)
 	resEnd, err := weather.EvaluateTafAt(weather.TafEvalInput{
@@ -817,29 +656,12 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 	th := thresholdsFromRules(loadTestRules(t))
 	anchor := time.Date(2026, 12, 26, 9, 15, 0, 0, time.UTC)
 
-	t.Run("TEMPO ///04KT flags partial_unknown and never rates green", func(t *testing.T) {
+	t.Run("TEMPO ///04KT flags partial_unknown", func(t *testing.T) {
 		t.Parallel()
 		raw := "TAF LZA1 260800Z 2609/2618 26006KT CAVOK TEMPO 2609/2612 ///04KT"
 		taf, err := weather.ParseTaf(raw, anchor)
 		require.NoError(t, err)
 		assert.Contains(t, taf.UnrecognizedTokens, "partial_unknown:///04KT")
-
-		eta := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
-		res, err := weather.EvaluateTafAt(weather.TafEvalInput{
-			Taf:            taf,
-			TargetTimeUTC:  eta,
-			WindowStartUTC: eta.Add(-15 * time.Minute),
-			WindowEndUTC:   eta.Add(60 * time.Minute),
-			CoreStartUTC:   eta.Add(-15 * time.Minute),
-			CoreEndUTC:     eta.Add(60 * time.Minute),
-			IsOwnStation:   true,
-			Thresholds:     th,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, weather.RatingPurple, res.SurfaceWind.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, res.SurfaceWind.SubType)
-		assert.Equal(t, weather.RatingPurple, res.GustSpread.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, res.GustSpread.SubType)
 	})
 
 	t.Run("out-of-validity FM260830 preserves RED hazards and flags out_of_validity", func(t *testing.T) {
@@ -865,7 +687,7 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 		assert.Equal(t, weather.RatingRed, res.Ceiling.Rating)
 		assert.Equal(t, weather.RatingRed, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(res), redWindKt)
 	})
 
 	t.Run("out-of-validity BECMG 2608/2610 preserves RED hazards and flags out_of_validity", func(t *testing.T) {
@@ -891,7 +713,7 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 		assert.Equal(t, weather.RatingRed, res.Ceiling.Rating)
 		assert.Equal(t, weather.RatingRed, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingRed, res.FreezingPrecip.Rating)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(res), redWindKt)
 	})
 
 	t.Run("out-of-validity BECMG 2616/2620 ending outside validity preserves RED hazards", func(t *testing.T) {
@@ -917,10 +739,10 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 		assert.Equal(t, weather.RatingRed, res.Ceiling.Rating)
 		assert.Equal(t, weather.RatingRed, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(res), redWindKt)
 	})
 
-	t.Run("contradictory repeated wind 31006G24KT 31022KT retains RED 18 kt gust spread", func(t *testing.T) {
+	t.Run("contradictory repeated wind 31006G24KT 31022KT keeps both readings", func(t *testing.T) {
 		t.Parallel()
 		raw := "TAF LZA1 260800Z 2609/2618 31006G24KT 31022KT CAVOK"
 		taf, err := weather.ParseTaf(raw, anchor)
@@ -939,9 +761,9 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingRed, res.GustSpread.Rating)
-		require.NotNil(t, res.GustSpread.GustSpreadKt)
-		assert.InDelta(t, 18.0, *res.GustSpread.GustSpreadKt, 1e-9)
+		require.NotEmpty(t, res.PrevailingSegments)
+		require.NotNil(t, res.PrevailingSegments[0].Elements.Wind)
+		assert.Len(t, res.PrevailingSegments[0].Elements.Wind.AllReadings(), 2)
 	})
 
 	t.Run("out-of-validity benign FM260830 CAVOK does not weaken RED base", func(t *testing.T) {
@@ -966,7 +788,7 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 		assert.Equal(t, weather.RatingRed, res.Ceiling.Rating)
 		assert.Equal(t, weather.RatingRed, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(res), redWindKt)
 	})
 
 	t.Run(
@@ -998,7 +820,7 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 					})
 					require.NoError(t, err)
 					assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
-					assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+					assert.Greater(t, peakTafWindKt(res), redWindKt)
 				})
 			}
 		})
@@ -1027,7 +849,7 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 			require.NoError(t, err)
 			assert.True(t, res.OutsideValidity)
 			assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
-			assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+			assert.Greater(t, peakTafWindKt(res), redWindKt)
 			require.Len(t, res.OverlappingChangeGroups, 1)
 		},
 	)
@@ -1070,7 +892,7 @@ func TestEvaluateTafAt_PartialUnknownWindAndConflictsAndOutOfValidity(t *testing
 		})
 		require.NoError(t, err)
 		assert.Equal(t, weather.RatingRed, resMid.Thunderstorm.Rating)
-		assert.Equal(t, weather.RatingRed, resMid.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(resMid), redWindKt)
 	})
 
 	t.Run("consistent inclusive boundary overlap for out-of-validity TEMPO and PROB and FM", func(t *testing.T) {
@@ -1151,7 +973,7 @@ func TestEvaluateTafAt_OutOfValidityBecmgAndUncoveredOverlay(t *testing.T) {
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(res), redWindKt)
 		assert.Equal(t, weather.RatingPurple, res.Ceiling.Rating)
 		assert.Equal(t, weather.SubTypeIncomplete, res.Ceiling.SubType)
 		assert.Equal(t, weather.RatingPurple, res.Visibility.Rating)
@@ -1181,7 +1003,7 @@ func TestEvaluateTafAt_OutOfValidityBecmgAndUncoveredOverlay(t *testing.T) {
 				Thresholds:     th,
 			})
 			require.NoError(t, err)
-			assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+			assert.Greater(t, peakTafWindKt(res), redWindKt)
 			assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
 			assert.Equal(t, weather.RatingPurple, res.Ceiling.Rating)
 			assert.Equal(t, weather.RatingPurple, res.Visibility.Rating)
@@ -1208,7 +1030,7 @@ func TestEvaluateTafAt_OutOfValidityBecmgAndUncoveredOverlay(t *testing.T) {
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(res), redWindKt)
 		assert.Equal(t, weather.RatingPurple, res.Ceiling.Rating)
 		assert.Equal(t, weather.RatingPurple, res.Visibility.Rating)
 
@@ -1226,8 +1048,6 @@ func TestEvaluateTafAt_OutOfValidityBecmgAndUncoveredOverlay(t *testing.T) {
 			Thresholds:     th,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, weather.RatingPurple, resPartial.SurfaceWind.Rating)
-		assert.Equal(t, weather.SubTypeIncomplete, resPartial.SurfaceWind.SubType)
 		assert.Equal(t, weather.RatingRed, resPartial.Ceiling.Rating)
 		assert.Equal(t, weather.RatingRed, resPartial.Visibility.Rating)
 		assert.Equal(t, weather.RatingRed, resPartial.Thunderstorm.Rating)
@@ -1258,8 +1078,6 @@ func TestEvaluateTafAt_OutOfValidityBecmgAndUncoveredOverlay(t *testing.T) {
 		assert.Equal(t, weather.RatingUnknown, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingUnknown, res.Thunderstorm.Rating)
 		assert.Equal(t, weather.RatingUnknown, res.FreezingPrecip.Rating)
-		assert.Equal(t, weather.RatingUnknown, res.SurfaceWind.Rating)
-		assert.Equal(t, weather.RatingUnknown, res.GustSpread.Rating)
 	})
 
 	t.Run("clean overlay alone without prevailing coverage never turns uncovered window GREEN", func(t *testing.T) {
@@ -1286,8 +1104,6 @@ func TestEvaluateTafAt_OutOfValidityBecmgAndUncoveredOverlay(t *testing.T) {
 		assert.Equal(t, weather.RatingUnknown, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingUnknown, res.Thunderstorm.Rating)
 		assert.Equal(t, weather.RatingUnknown, res.FreezingPrecip.Rating)
-		assert.Equal(t, weather.RatingUnknown, res.SurfaceWind.Rating)
-		assert.Equal(t, weather.RatingUnknown, res.GustSpread.Rating)
 	})
 }
 
@@ -1325,8 +1141,6 @@ func TestEvaluateTafAt_OutsideValidityNeverRatesGreen(t *testing.T) {
 			{"visibility", res.Visibility},
 			{"thunderstorm", res.Thunderstorm},
 			{"freezing_precip", res.FreezingPrecip},
-			{"surface_wind", res.SurfaceWind},
-			{"gust_spread", res.GustSpread},
 		}
 		for _, ch := range checks {
 			assert.Equal(t, weather.RatingPurple, ch.cr.Rating, ch.name)
@@ -1359,7 +1173,7 @@ func TestEvaluateTafAt_OutsideValidityNeverRatesGreen(t *testing.T) {
 				time.Date(2026, time.December, 26, 20, 45, 0, 0, time.UTC),
 			)
 			assert.True(t, res.OutsideValidity)
-			assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+			assert.Greater(t, peakTafWindKt(res), redWindKt)
 			assert.Equal(t, weather.RatingPurple, res.Ceiling.Rating)
 			assert.Equal(t, weather.SubTypeIncomplete, res.Ceiling.SubType)
 			assert.Equal(t, weather.RatingPurple, res.Visibility.Rating)
@@ -1368,8 +1182,6 @@ func TestEvaluateTafAt_OutsideValidityNeverRatesGreen(t *testing.T) {
 			assert.Equal(t, weather.SubTypeIncomplete, res.Thunderstorm.SubType)
 			assert.Equal(t, weather.RatingPurple, res.FreezingPrecip.Rating)
 			assert.Equal(t, weather.SubTypeIncomplete, res.FreezingPrecip.SubType)
-			assert.Equal(t, weather.RatingPurple, res.GustSpread.Rating)
-			assert.Equal(t, weather.SubTypeIncomplete, res.GustSpread.SubType)
 		})
 
 	t.Run("partially past TAF valid_to rates purple incomplete instead of green", func(t *testing.T) {
@@ -1409,8 +1221,6 @@ func TestEvaluateTafAt_OutsideValidityNeverRatesGreen(t *testing.T) {
 		assert.Equal(t, weather.RatingGreen, res.Visibility.Rating)
 		assert.Equal(t, weather.RatingGreen, res.Thunderstorm.Rating)
 		assert.Equal(t, weather.RatingGreen, res.FreezingPrecip.Rating)
-		assert.Equal(t, weather.RatingGreen, res.SurfaceWind.Rating)
-		assert.Equal(t, weather.RatingGreen, res.GustSpread.Rating)
 	})
 }
 
@@ -1440,7 +1250,7 @@ func TestEvaluateTafAt_OutOfValidityFMInsideBecmgTrimsSettledSegment(t *testing.
 			Thresholds:     th,
 		})
 		require.NoError(t, evalErr)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(res), redWindKt)
 		assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
 	})
 
@@ -1461,10 +1271,8 @@ func TestEvaluateTafAt_OutOfValidityFMInsideBecmgTrimsSettledSegment(t *testing.
 				Thresholds:     th,
 			})
 			require.NoError(t, evalErr)
-			assert.NotEqual(t, weather.RatingRed, res.SurfaceWind.Rating)
+			assert.Less(t, peakTafWindKt(res), redWindKt)
 			assert.NotEqual(t, weather.RatingRed, res.Thunderstorm.Rating)
-			assert.Equal(t, weather.RatingPurple, res.SurfaceWind.Rating)
-			assert.Equal(t, weather.SubTypeIncomplete, res.SurfaceWind.SubType)
 			assert.Equal(t, weather.RatingPurple, res.Thunderstorm.Rating)
 			assert.Equal(t, weather.SubTypeIncomplete, res.Thunderstorm.SubType)
 			assert.Equal(t, weather.RatingPurple, res.Ceiling.Rating)
@@ -1482,7 +1290,7 @@ func TestEvaluateTafAt_OutOfValidity24HourPersistenceCutoff(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, taf.HasOutOfValidityGroup)
 
-	t.Run("window 27T17:59-27T19:00 before 24h cutoff rates wind RED", func(t *testing.T) {
+	t.Run("window 27T17:59-27T19:00 before 24h cutoff keeps the hazardous wind", func(t *testing.T) {
 		t.Parallel()
 		winStart := time.Date(2026, time.December, 27, 17, 59, 0, 0, time.UTC)
 		winEnd := time.Date(2026, time.December, 27, 19, 0, 0, 0, time.UTC)
@@ -1498,10 +1306,10 @@ func TestEvaluateTafAt_OutOfValidity24HourPersistenceCutoff(t *testing.T) {
 		})
 		require.NoError(t, evalErr)
 		assert.True(t, res.OutsideValidity)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
+		assert.Greater(t, peakTafWindKt(res), redWindKt)
 	})
 
-	t.Run("window 27T18:00-27T19:15 at exact 24h cutoff rates wind UNKNOWN", func(t *testing.T) {
+	t.Run("window 27T18:00-27T19:15 at exact 24h cutoff has no segment", func(t *testing.T) {
 		t.Parallel()
 		winStart := time.Date(2026, time.December, 27, 18, 0, 0, 0, time.UTC)
 		winEnd := time.Date(2026, time.December, 27, 19, 15, 0, 0, time.UTC)
@@ -1518,7 +1326,6 @@ func TestEvaluateTafAt_OutOfValidity24HourPersistenceCutoff(t *testing.T) {
 		require.NoError(t, evalErr)
 		assert.True(t, res.OutsideValidity)
 		assert.Empty(t, res.PrevailingSegments)
-		assert.Equal(t, weather.RatingUnknown, res.SurfaceWind.Rating)
 	})
 }
 
@@ -1548,7 +1355,7 @@ func TestEvaluateTafAt_BecmgEndingAtValidTo(t *testing.T) {
 		return res
 	}
 
-	t.Run("core straddling valid_to 17:45-19:00 settles BECMG and rates TSRA and wind RED", func(t *testing.T) {
+	t.Run("core straddling valid_to 17:45-19:00 settles BECMG and rates TSRA RED", func(t *testing.T) {
 		t.Parallel()
 		ws := time.Date(2026, time.December, 26, 17, 45, 0, 0, time.UTC)
 		we := time.Date(2026, time.December, 26, 19, 0, 0, 0, time.UTC)
@@ -1556,8 +1363,9 @@ func TestEvaluateTafAt_BecmgEndingAtValidTo(t *testing.T) {
 		assert.True(t, res.OutsideValidity)
 		assert.Equal(t, weather.RatingRed, res.Thunderstorm.Rating)
 		assert.Empty(t, res.Thunderstorm.Callout)
-		assert.Equal(t, weather.RatingRed, res.SurfaceWind.Rating)
-		assert.Empty(t, res.SurfaceWind.Callout)
+		require.Len(t, res.PrevailingSegments, 1)
+		assert.Equal(t, weather.GroupKindBECMGTransition, res.PrevailingSegments[0].Kind)
+		assert.True(t, res.PrevailingSegments[0].SettledOverlapsCore)
 	})
 
 	t.Run("core inside transition 16:30-17:30 stays AMBER BECMG in transition", func(t *testing.T) {
@@ -1568,7 +1376,9 @@ func TestEvaluateTafAt_BecmgEndingAtValidTo(t *testing.T) {
 		assert.False(t, res.OutsideValidity)
 		assert.Equal(t, weather.RatingAmber, res.Thunderstorm.Rating)
 		assert.Equal(t, "BECMG in transition", res.Thunderstorm.Callout)
-		assert.Equal(t, weather.RatingAmber, res.SurfaceWind.Rating)
+		require.Len(t, res.PrevailingSegments, 1)
+		assert.Equal(t, weather.GroupKindBECMGTransition, res.PrevailingSegments[0].Kind)
+		assert.False(t, res.PrevailingSegments[0].SettledOverlapsCore)
 	})
 
 	t.Run("core ending right at valid_to 16:45-18:00 stays AMBER BECMG in transition", func(t *testing.T) {
@@ -1592,7 +1402,6 @@ func TestEvaluateTafAt_BecmgEndingAtValidTo(t *testing.T) {
 			assert.True(t, res.OutsideValidity)
 			assert.Empty(t, res.PrevailingSegments)
 			assert.Equal(t, weather.RatingUnknown, res.Thunderstorm.Rating)
-			assert.Equal(t, weather.RatingUnknown, res.SurfaceWind.Rating)
 		}
 	})
 }
@@ -1719,8 +1528,6 @@ func TestEvaluateTafAt_InsideValidityWithOutOfValidityGroups(t *testing.T) {
 				"visibility":      res.Visibility,
 				"thunderstorm":    res.Thunderstorm,
 				"freezing_precip": res.FreezingPrecip,
-				"surface_wind":    res.SurfaceWind,
-				"gust_spread":     res.GustSpread,
 			} {
 				assert.Equal(t, weather.RatingGreen, chk.Rating, name)
 				assert.False(t, chk.OutsideValidityCapped, name)
@@ -1754,8 +1561,6 @@ func TestEvaluateTafAt_InsideValidityWithOutOfValidityGroups(t *testing.T) {
 			"visibility":      res.Visibility,
 			"thunderstorm":    res.Thunderstorm,
 			"freezing_precip": res.FreezingPrecip,
-			"surface_wind":    res.SurfaceWind,
-			"gust_spread":     res.GustSpread,
 		} {
 			assert.Equal(t, weather.RatingPurple, chk.Rating, name)
 			assert.Equal(t, weather.SubTypeIncomplete, chk.SubType, name)

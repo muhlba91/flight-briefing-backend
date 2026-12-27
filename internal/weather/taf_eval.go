@@ -2,7 +2,6 @@ package weather
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"time"
 )
@@ -242,8 +241,6 @@ func EvaluateTafAt(in TafEvalInput) (TafEvalResult, error) {
 		Visibility:      CheckRating{Rating: RatingUnknown},
 		Thunderstorm:    CheckRating{Rating: RatingUnknown},
 		FreezingPrecip:  CheckRating{Rating: RatingUnknown},
-		SurfaceWind:     CheckRating{Rating: RatingUnknown},
-		GustSpread:      CheckRating{Rating: RatingUnknown},
 	}
 
 	hasOutOfValidity := false
@@ -262,7 +259,7 @@ func EvaluateTafAt(in TafEvalInput) (TafEvalResult, error) {
 			in.CoreEndUTC,
 		)
 		res.PrevailingSegments = append(res.PrevailingSegments, seg)
-		evaluateSegmentInto(&res, seg, seg.SettledOverlapsCore, in, th)
+		evaluateSegmentInto(&res, seg, in, th)
 	}
 
 	for _, g := range in.Taf.Groups[1:] {
@@ -292,8 +289,6 @@ func capOutsideValidityGreen(res *TafEvalResult) {
 	capCheckGreenToIncomplete(&res.Visibility)
 	capCheckGreenToIncomplete(&res.Thunderstorm)
 	capCheckGreenToIncomplete(&res.FreezingPrecip)
-	capCheckGreenToIncomplete(&res.SurfaceWind)
-	capCheckGreenToIncomplete(&res.GustSpread)
 }
 
 func capCheckGreenToIncomplete(c *CheckRating) {
@@ -310,33 +305,15 @@ func validateTafThresholds(th TafThresholds) error {
 	if th.CeilingRedFt <= 0 || th.VisibilityRedM <= 0 {
 		return fmt.Errorf("%w: ceiling and visibility red limits must be positive", ErrInvalidThresholds)
 	}
-	if !isFinitePositive(th.SurfaceWindRedKt) || !isFinitePositive(th.GustSpreadRedKt) {
-		return fmt.Errorf(
-			"%w: surface wind and gust spread red limits must be finite and positive",
-			ErrInvalidThresholds,
-		)
-	}
 	if th.CeilingGreenMinFt < 0 || th.VisibilityGreenMinM < 0 {
 		return fmt.Errorf("%w: personal ceiling and visibility limits must be non-negative", ErrInvalidThresholds)
 	}
-	if !isFiniteNonNegative(th.SurfaceWindGreenMaxKt) || !isFiniteNonNegative(th.GustSpreadGreenMaxKt) {
-		return fmt.Errorf("%w: personal wind limits must be finite and non-negative", ErrInvalidThresholds)
-	}
 	return nil
-}
-
-func isFinitePositive(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
-}
-
-func isFiniteNonNegative(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0
 }
 
 func evaluateSegmentInto(
 	res *TafEvalResult,
 	seg TafSegment,
-	settledOverlapsCore bool,
 	in TafEvalInput,
 	th TafThresholds,
 ) {
@@ -358,45 +335,27 @@ func evaluateSegmentInto(
 				rateFreezingPrecip(*seg.Before, GroupKindBECMGTransition),
 				rateFreezingPrecip(seg.Elements, GroupKindBECMGTransition),
 			))
-			res.SurfaceWind = mergeCheck(res.SurfaceWind, mergeCheck(
-				rateSurfaceWind(*seg.Before, th, GroupKindBECMGTransition, true),
-				rateSurfaceWind(seg.Elements, th, GroupKindBECMGTransition, true),
-			))
-			res.GustSpread = mergeCheck(res.GustSpread, mergeCheck(
-				rateGustSpread(*seg.Before, th, GroupKindBECMGTransition, true),
-				rateGustSpread(seg.Elements, th, GroupKindBECMGTransition, true),
-			))
 			return
 		}
 		res.Ceiling = mergeCheck(res.Ceiling, resolveBecmgCheck(
 			rateCeiling(*seg.Before, in, th, GroupKindBECMGTransition, true),
 			rateCeiling(seg.Elements, in, th, GroupKindBECMGTransition, true),
-			settledOverlapsCore,
+			seg.SettledOverlapsCore,
 		))
 		res.Visibility = mergeCheck(res.Visibility, resolveBecmgCheck(
 			rateVisibility(*seg.Before, th, GroupKindBECMGTransition, true),
 			rateVisibility(seg.Elements, th, GroupKindBECMGTransition, true),
-			settledOverlapsCore,
+			seg.SettledOverlapsCore,
 		))
 		res.Thunderstorm = mergeCheck(res.Thunderstorm, resolveBecmgCheck(
 			rateThunderstorm(*seg.Before, GroupKindBECMGTransition),
 			rateThunderstorm(seg.Elements, GroupKindBECMGTransition),
-			settledOverlapsCore,
+			seg.SettledOverlapsCore,
 		))
 		res.FreezingPrecip = mergeCheck(res.FreezingPrecip, resolveBecmgCheck(
 			rateFreezingPrecip(*seg.Before, GroupKindBECMGTransition),
 			rateFreezingPrecip(seg.Elements, GroupKindBECMGTransition),
-			settledOverlapsCore,
-		))
-		res.SurfaceWind = mergeCheck(res.SurfaceWind, resolveBecmgCheck(
-			rateSurfaceWind(*seg.Before, th, GroupKindBECMGTransition, true),
-			rateSurfaceWind(seg.Elements, th, GroupKindBECMGTransition, true),
-			settledOverlapsCore,
-		))
-		res.GustSpread = mergeCheck(res.GustSpread, resolveBecmgCheck(
-			rateGustSpread(*seg.Before, th, GroupKindBECMGTransition, true),
-			rateGustSpread(seg.Elements, th, GroupKindBECMGTransition, true),
-			settledOverlapsCore,
+			seg.SettledOverlapsCore,
 		))
 		return
 	}
@@ -405,8 +364,6 @@ func evaluateSegmentInto(
 	res.Visibility = mergeCheck(res.Visibility, rateVisibility(seg.Elements, th, seg.Kind, true))
 	res.Thunderstorm = mergeCheck(res.Thunderstorm, rateThunderstorm(seg.Elements, seg.Kind))
 	res.FreezingPrecip = mergeCheck(res.FreezingPrecip, rateFreezingPrecip(seg.Elements, seg.Kind))
-	res.SurfaceWind = mergeCheck(res.SurfaceWind, rateSurfaceWind(seg.Elements, th, seg.Kind, true))
-	res.GustSpread = mergeCheck(res.GustSpread, rateGustSpread(seg.Elements, th, seg.Kind, true))
 }
 
 func evaluateOverlayGroupInto(
@@ -434,12 +391,6 @@ func evaluateOverlayGroupInto(
 		res.Thunderstorm = mergeOverlayCheck(res.Thunderstorm, ts)
 		fz := applyOverlayModifier(rateFreezingPrecip(g.Elements, g.Kind), g.Kind, isProb, inCore)
 		res.FreezingPrecip = mergeOverlayCheck(res.FreezingPrecip, fz)
-	}
-	if g.HasWind {
-		sw := applyOverlayModifier(rateSurfaceWind(g.Elements, th, g.Kind, false), g.Kind, isProb, inCore)
-		res.SurfaceWind = mergeOverlayCheck(res.SurfaceWind, sw)
-		gs := applyOverlayModifier(rateGustSpread(g.Elements, th, g.Kind, false), g.Kind, isProb, inCore)
-		res.GustSpread = mergeOverlayCheck(res.GustSpread, gs)
 	}
 }
 
@@ -549,111 +500,6 @@ func rateFreezingPrecip(el Elements, source string) CheckRating {
 		return CheckRating{Rating: RatingPurple, SubType: SubTypeIncomplete, SourceGroup: source}
 	}
 	return CheckRating{Rating: RatingGreen, Basis: BasisPersonal, SourceGroup: source}
-}
-
-func rateSurfaceWind(el Elements, th TafThresholds, source string, isPrevailing bool) CheckRating {
-	if el.Wind == nil {
-		if isPrevailing {
-			return CheckRating{Rating: RatingPurple, SubType: SubTypeIncomplete, SourceGroup: source}
-		}
-		return CheckRating{Rating: RatingGreen, Basis: BasisPersonal, SourceGroup: source}
-	}
-
-	readings := el.Wind.AllReadings()
-	best := CheckRating{Rating: RatingUnknown}
-	for _, w := range readings {
-		best = mergeCheck(best, rateSingleSurfaceWind(w, th, source))
-	}
-	return best
-}
-
-func rateSingleSurfaceWind(w Wind, th TafThresholds, source string) CheckRating {
-	hasSteady := w.SpeedKt != nil && !math.IsNaN(*w.SpeedKt)
-	hasGust := w.GustKt != nil && !math.IsNaN(*w.GustKt)
-	if !hasSteady && !hasGust {
-		return CheckRating{Rating: RatingPurple, SubType: SubTypeIncomplete, SourceGroup: source}
-	}
-
-	var sw float64
-	if hasSteady {
-		sw = *w.SpeedKt
-	}
-	if hasGust && (!hasSteady || *w.GustKt > sw) {
-		sw = *w.GustKt
-	}
-
-	c := CheckRating{SourceGroup: source, SurfaceWindKt: &sw}
-	switch {
-	case sw > th.SurfaceWindRedKt+floatEps:
-		c.Rating = RatingRed
-		c.Basis = BasisSafety
-	case exceedsSurfaceWindPersonal(sw, th.SurfaceWindGreenMaxKt):
-		c.Rating = RatingAmber
-		c.Basis = BasisPersonal
-	default:
-		c.Rating = RatingGreen
-		c.Basis = BasisPersonal
-	}
-	if (!hasSteady || w.DirectionUnknown || w.SpeedUnknown) && c.Rating == RatingGreen {
-		c.Rating = RatingPurple
-		c.SubType = SubTypeIncomplete
-		c.Basis = ""
-	}
-	return c
-}
-
-func exceedsSurfaceWindPersonal(sw, limit float64) bool {
-	if limit <= floatEps {
-		return sw > floatEps
-	}
-	return sw >= limit-floatEps
-}
-
-func rateGustSpread(el Elements, th TafThresholds, source string, isPrevailing bool) CheckRating {
-	if el.Wind == nil {
-		if isPrevailing {
-			return CheckRating{Rating: RatingPurple, SubType: SubTypeIncomplete, SourceGroup: source}
-		}
-		return CheckRating{Rating: RatingGreen, Basis: BasisPersonal, SourceGroup: source}
-	}
-
-	readings := el.Wind.AllReadings()
-	best := CheckRating{Rating: RatingUnknown}
-	for _, w := range readings {
-		best = mergeCheck(best, rateSingleGustSpread(w, th, source))
-	}
-	return best
-}
-
-func rateSingleGustSpread(w Wind, th TafThresholds, source string) CheckRating {
-	if w.SpeedKt == nil || math.IsNaN(*w.SpeedKt) {
-		return CheckRating{Rating: RatingPurple, SubType: SubTypeIncomplete, SourceGroup: source}
-	}
-	if w.GustKt == nil || math.IsNaN(*w.GustKt) {
-		if w.DirectionUnknown || w.SpeedUnknown {
-			return CheckRating{Rating: RatingPurple, SubType: SubTypeIncomplete, SourceGroup: source}
-		}
-		return CheckRating{Rating: RatingGreen, Basis: BasisPersonal, SourceGroup: source}
-	}
-	gs := math.Max(0, *w.GustKt-*w.SpeedKt)
-	c := CheckRating{SourceGroup: source, GustSpreadKt: &gs}
-	switch {
-	case gs > th.GustSpreadRedKt+floatEps:
-		c.Rating = RatingRed
-		c.Basis = BasisSafety
-	case gs > th.GustSpreadGreenMaxKt+floatEps:
-		c.Rating = RatingAmber
-		c.Basis = BasisPersonal
-	default:
-		c.Rating = RatingGreen
-		c.Basis = BasisPersonal
-	}
-	if (w.DirectionUnknown || w.SpeedUnknown) && c.Rating == RatingGreen {
-		c.Rating = RatingPurple
-		c.SubType = SubTypeIncomplete
-		c.Basis = ""
-	}
-	return c
 }
 
 func mergeBecmgElements(before Elements, g TafGroup) Elements {
@@ -839,10 +685,6 @@ func isNumericallyWorse(cand, curr CheckRating) bool {
 		return curr.AdjustedCeilingFt == nil || *cand.AdjustedCeilingFt < *curr.AdjustedCeilingFt
 	case cand.VisibilityM != nil:
 		return curr.VisibilityM == nil || *cand.VisibilityM < *curr.VisibilityM
-	case cand.SurfaceWindKt != nil:
-		return curr.SurfaceWindKt == nil || *cand.SurfaceWindKt > *curr.SurfaceWindKt
-	case cand.GustSpreadKt != nil:
-		return curr.GustSpreadKt == nil || *cand.GustSpreadKt > *curr.GustSpreadKt
 	default:
 		return false
 	}
