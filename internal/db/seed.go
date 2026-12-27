@@ -388,10 +388,7 @@ func loadValidatedSeed(
 			if updErr := updateSeedVersionValidity(txCtx, tx, existingID, validTo); updErr != nil {
 				return updErr
 			}
-			if manErr := upsertSeedManifest(txCtx, tx, existingID, doc.AiracEdition, contentHash); manErr != nil {
-				return manErr
-			}
-			return backfillDefaultStationPins(txCtx, tx)
+			return upsertSeedManifest(txCtx, tx, existingID, doc.AiracEdition, contentHash)
 		}
 
 		return upsertFullSeedVersion(txCtx, tx, doc, validFrom, validTo, contentHash)
@@ -436,10 +433,7 @@ func upsertFullSeedVersion(
 	if err = upsertSeedDefaultPins(ctx, tx, versionID, doc.StationPins); err != nil {
 		return err
 	}
-	if err = upsertSeedManifest(ctx, tx, versionID, doc.AiracEdition, contentHash); err != nil {
-		return err
-	}
-	return backfillDefaultStationPins(ctx, tx)
+	return upsertSeedManifest(ctx, tx, versionID, doc.AiracEdition, contentHash)
 }
 
 func canonicalSeedContentHash(doc *seedDocument, validFrom time.Time) (string, error) {
@@ -2126,27 +2120,6 @@ func checkSeedEditionOrder(
 			currentEdition,
 			currentDate.Format(time.DateOnly),
 		)
-	}
-	return nil
-}
-
-func backfillDefaultStationPins(ctx context.Context, tx pgx.Tx) error {
-	// once pin editing exists, this would restore defaults for a user who deleted all pins; revisit it then
-	_, err := tx.Exec(
-		ctx,
-		`INSERT INTO app.station_pin (id, user_id, aerodrome_icao, station_icao, role, note)
-		 SELECT uuidv7(), u.id, d.aerodrome_icao, d.station_icao, d.role, d.note
-		 FROM app.app_user u
-		 JOIN reference.source_manifest m ON m.source = $1
-		 JOIN reference.default_station_pin d ON d.version_id = m.current_version_id
-		 WHERE NOT EXISTS (
-			SELECT 1 FROM app.station_pin sp WHERE sp.user_id = u.id
-		 )
-		 ON CONFLICT (user_id, aerodrome_icao, station_icao) DO NOTHING`,
-		seedSource,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to backfill default station pins: %w", err)
 	}
 	return nil
 }

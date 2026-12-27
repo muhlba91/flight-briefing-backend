@@ -24,3 +24,4 @@
   - `adr/0015-the-worst-aerodrome-sets-the-rating.md`: the worst of departure, destination and alternate sets the rating, also without data
   - `adr/0016-a-changed-flight-hides-its-earlier-briefings.md`: a change of departure time, aircraft or alternate hides the earlier briefings by version number
   - `adr/0017-only-named-proxies-set-the-client-address.md`: `X-Forwarded-For` counts only from `TRUSTED_PROXIES`, by default loopback, and one limit covers an IPv6 `/64`
+  - `adr/0019-default-station-pins-are-read-live.md`: default station pins are read from the current seed instead of copied to each user

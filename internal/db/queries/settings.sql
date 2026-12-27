@@ -77,15 +77,7 @@ RETURNING
 
 -- name: ListStationPins :many
 SELECT id, user_id, aerodrome_icao, station_icao, role, note
-FROM app.station_pin
+FROM app.effective_station_pin
 WHERE user_id = $1
   AND (sqlc.narg('aerodrome_icao')::text IS NULL OR aerodrome_icao = sqlc.narg('aerodrome_icao'))
 ORDER BY aerodrome_icao, role, station_icao;
-
--- name: CopyDefaultStationPinsForUser :exec
-INSERT INTO app.station_pin (id, user_id, aerodrome_icao, station_icao, role, note)
-SELECT uuidv7(), $1, d.aerodrome_icao, d.station_icao, d.role, d.note
-FROM reference.default_station_pin d
-JOIN reference.source_manifest m ON m.current_version_id = d.version_id
-WHERE m.source = 'seed'
-ON CONFLICT (user_id, aerodrome_icao, station_icao) DO NOTHING;

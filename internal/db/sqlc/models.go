@@ -77,6 +77,15 @@ type AppBriefingSnapshot struct {
 	OldestInputAt *time.Time `json:"oldest_input_at"`
 }
 
+type AppEffectiveStationPin struct {
+	ID            uuid.UUID `json:"id"`
+	UserID        uuid.UUID `json:"user_id"`
+	AerodromeIcao string    `json:"aerodrome_icao"`
+	StationIcao   string    `json:"station_icao"`
+	Role          string    `json:"role"`
+	Note          *string   `json:"note"`
+}
+
 type AppFinding struct {
 	ID          uuid.UUID   `json:"id"`
 	SnapshotID  uuid.UUID   `json:"snapshot_id"`

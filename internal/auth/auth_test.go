@@ -1226,7 +1226,7 @@ func TestOIDC_DexEndToEnd(t *testing.T) {
 	assert.Equal(t, testPilotEmail, me["email"])
 	require.NotEmpty(t, me["user_id"])
 
-	// step 4: verify DB user sub matches Dex deterministic sub and 6 synthetic default station pins were seeded
+	// step 4: verify DB user sub matches Dex deterministic sub and the user reads the 6 synthetic default station pins
 	userID, err := uuid.Parse(me["user_id"])
 	require.NoError(t, err)
 	q := sqlc.New(appPool)

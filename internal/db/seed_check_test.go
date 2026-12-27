@@ -78,8 +78,8 @@ func TestCheckSeed_EmptyDatabase(t *testing.T) {
 	assert.Nil(t, check.Current)
 	require.Len(t, check.Changes, 21)
 	assert.Nil(t, check.Manifest)
-	assert.True(t, strings.HasSuffix(check.String(), "added manifest: enabled true, mode manual, status ok\n"+
-		"added user pins: 6 (users without pins: 1)\n"), check.String())
+	assert.True(t, strings.HasSuffix(check.String(), "added manifest: enabled true, mode manual, status ok\n"),
+		check.String())
 	for _, change := range check.Changes {
 		assert.Equal(t, db.SeedChangeAdded, change.Kind, change.Record)
 	}
@@ -129,7 +129,7 @@ func TestCheckSeed_UnchangedFileHasNoDifference(t *testing.T) {
 		require.NotNil(t, check.Current)
 		assert.Equal(t, check.File, *check.Current)
 		assert.Equal(t, "edition: 261225-dev\nvalid from: 2026-12-25\nvalid to: 2999-12-31\n"+
-			"no differences in records\nno manifest changes\nno user pins added\n", check.String())
+			"no differences in records\nno manifest changes\n", check.String())
 	}
 }
 
@@ -137,9 +137,6 @@ func TestCheckSeed_ReportsDifferencesAndWritesNothing(t *testing.T) {
 	ctx := context.Background()
 	ownerPool, _, fixture := setupSeedCheckTest(ctx, t)
 	_, err := db.LoadSeedBytes(ctx, ownerPool, []byte(fixture), db.SeedOptions{})
-	require.NoError(t, err)
-	// a load would give this user the default pins again
-	_, err = ownerPool.Exec(ctx, `DELETE FROM app.station_pin`)
 	require.NoError(t, err)
 	before := writtenRows(ctx, t, ownerPool)
 
@@ -181,7 +178,6 @@ removed station pin LZZ3 LZZ9
 added station pin LZZ4 LZZ2
 added station pin LZZ4 LZZ9
 no manifest changes
-added user pins: 6 (users without pins: 1)
 `, check.String())
 	assert.Equal(t, before, writtenRows(ctx, t, ownerPool))
 }
@@ -210,7 +206,7 @@ func TestCheckSeed_ChangedEndDateOfACitedEditionWithoutLocks(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "edition: 261225-dev\nvalid from: 2026-12-25\nvalid to: 2999-11-30 (current: 2999-12-31)\n"+
-		"no differences in records\nno manifest changes\nadded user pins: 6 (users without pins: 1)\n", check.String())
+		"no differences in records\nno manifest changes\n", check.String())
 	require.NoError(t, blocker.Rollback(ctx))
 	assert.Equal(t, before, writtenRows(ctx, t, ownerPool))
 }
@@ -278,17 +274,11 @@ func TestCheckSeed_Errors(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrNilPool)
 }
 
-func TestCheckSeed_ReportsTheManifestAndUserPinsALoadChanges(t *testing.T) {
+func TestCheckSeed_ReportsTheManifestALoadChanges(t *testing.T) {
 	ctx := context.Background()
-	ownerPool, appPool, fixture := setupSeedCheckTest(ctx, t)
+	ownerPool, _, fixture := setupSeedCheckTest(ctx, t)
 	_, err := db.LoadSeedBytes(ctx, ownerPool, []byte(fixture), db.SeedOptions{})
 	require.NoError(t, err)
-	for _, sub := range []string{"sub-second", "sub-third"} {
-		_, err = sqlc.New(appPool).UpsertUser(ctx, sqlc.UpsertUserParams{
-			ID: uuid.Must(uuid.NewV7()), OidcSub: sub, Email: sub + "@example.test",
-		})
-		require.NoError(t, err)
-	}
 	_, err = ownerPool.Exec(ctx, `UPDATE reference.source_manifest
 		SET enabled = false, status = 'failed', mode = 'auto', error = E'broken\nno manifest changes'`)
 	require.NoError(t, err)
@@ -305,7 +295,6 @@ changed manifest enabled: true (current: false)
 changed manifest mode: manual (current: auto)
 changed manifest status: ok (current: failed)
 changed manifest error: none (current: "broken\nno manifest changes")
-added user pins: 12 (users without pins: 2)
 `, check.String())
 	assert.Equal(t, before, writtenRows(ctx, t, ownerPool))
 
@@ -314,10 +303,7 @@ added user pins: 12 (users without pins: 2)
 	require.NoError(t, err)
 	after, err := db.CheckSeedBytes(ctx, ownerPool, []byte(fixture), db.SeedOptions{})
 	require.NoError(t, err)
-	assert.Contains(t, after.String(), "no manifest changes\nno user pins added\n")
-	var pins int
-	require.NoError(t, ownerPool.QueryRow(ctx, `SELECT count(*) FROM app.station_pin`).Scan(&pins))
-	assert.Equal(t, 6+12, pins)
+	assert.Contains(t, after.String(), "no manifest changes\n")
 }
 
 // statementTracer records the statements of a pool.

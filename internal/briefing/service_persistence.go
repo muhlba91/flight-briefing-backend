@@ -1824,7 +1824,7 @@ func mapSeedStations(rows []sqlc.ReferenceStation) []weather.Station {
 	return out
 }
 
-func mapStationPins(rows []sqlc.AppStationPin) []weather.StationPin {
+func mapStationPins(rows []sqlc.AppEffectiveStationPin) []weather.StationPin {
 	out := make([]weather.StationPin, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, weather.StationPin{

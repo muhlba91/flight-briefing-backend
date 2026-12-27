@@ -11,20 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const copyDefaultStationPinsForUser = `-- name: CopyDefaultStationPinsForUser :exec
-INSERT INTO app.station_pin (id, user_id, aerodrome_icao, station_icao, role, note)
-SELECT uuidv7(), $1, d.aerodrome_icao, d.station_icao, d.role, d.note
-FROM reference.default_station_pin d
-JOIN reference.source_manifest m ON m.current_version_id = d.version_id
-WHERE m.source = 'seed'
-ON CONFLICT (user_id, aerodrome_icao, station_icao) DO NOTHING
-`
-
-func (q *Queries) CopyDefaultStationPinsForUser(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, copyDefaultStationPinsForUser, userID)
-	return err
-}
-
 const ensureSettings = `-- name: EnsureSettings :one
 INSERT INTO app.settings (user_id)
 VALUES ($1)
@@ -143,7 +129,7 @@ func (q *Queries) GetSettingsForUpdate(ctx context.Context, userID uuid.UUID) (A
 
 const listStationPins = `-- name: ListStationPins :many
 SELECT id, user_id, aerodrome_icao, station_icao, role, note
-FROM app.station_pin
+FROM app.effective_station_pin
 WHERE user_id = $1
   AND ($2::text IS NULL OR aerodrome_icao = $2)
 ORDER BY aerodrome_icao, role, station_icao
@@ -154,15 +140,15 @@ type ListStationPinsParams struct {
 	AerodromeIcao *string   `json:"aerodrome_icao"`
 }
 
-func (q *Queries) ListStationPins(ctx context.Context, arg ListStationPinsParams) ([]AppStationPin, error) {
+func (q *Queries) ListStationPins(ctx context.Context, arg ListStationPinsParams) ([]AppEffectiveStationPin, error) {
 	rows, err := q.db.Query(ctx, listStationPins, arg.UserID, arg.AerodromeIcao)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AppStationPin{}
+	items := []AppEffectiveStationPin{}
 	for rows.Next() {
-		var i AppStationPin
+		var i AppEffectiveStationPin
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,

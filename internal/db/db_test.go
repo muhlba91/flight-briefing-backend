@@ -78,7 +78,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(8), version)
+	assert.Equal(t, int64(9), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -695,7 +695,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	`)
 	assertPGCode(t, missingRoleErr, "P0001")
 
-	// verify CopyDefaultStationPinsForUser succeeds with 0 rows when no seed is loaded
+	// a user without a loaded seed has no pins
 	queries := sqlc.New(appPool)
 	preSeedUserID := uuid.Must(uuid.NewV7())
 	_, err := queries.UpsertUser(ctx, sqlc.UpsertUserParams{
@@ -704,7 +704,6 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 		Email:   "preseed@example.test",
 	})
 	require.NoError(t, err)
-	require.NoError(t, queries.CopyDefaultStationPinsForUser(ctx, preSeedUserID))
 	preSeedPins, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: preSeedUserID})
 	require.NoError(t, err)
 	assert.Empty(t, preSeedPins)
@@ -729,11 +728,11 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	assert.Equal(t, int64(4), counts.StationCount)
 	assert.Equal(t, int64(6), counts.DefaultPinCount)
 
-	// pre-seed user with 0 pins is backfilled with the 6 default station pins
-	backfilledPins, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: preSeedUserID})
+	// the defaults reach the user without a copy
+	livePins, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: preSeedUserID})
 	require.NoError(t, err)
-	require.Len(t, backfilledPins, 6)
-	assert.Equal(t, uuid.Version(7), backfilledPins[0].ID.Version())
+	require.Len(t, livePins, 6)
+	assert.Equal(t, uuid.Version(7), livePins[0].ID.Version())
 
 	var declaredTrueCount, declaredFalseCount int64
 	require.NoError(t, appPool.QueryRow(
@@ -928,7 +927,7 @@ station_pins:
 	assert.Equal(t, int64(3), prevAD)
 }
 
-func TestLoadSeed_BackfillsDefaultStationPinsOnlyForUsersWithoutPins(t *testing.T) {
+func TestStationPins_DefaultsAreReadLive(t *testing.T) {
 	ownerURL, appURL := requireTestDBURLs(t)
 	ctx := context.Background()
 
@@ -936,69 +935,116 @@ func TestLoadSeed_BackfillsDefaultStationPinsOnlyForUsersWithoutPins(t *testing.
 	appPool := openReachablePool(ctx, t, appURL)
 	resetTestDatabase(ctx, t, ownerPool)
 	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
-
 	queries := sqlc.New(appPool)
 
-	// user A logs in before seed runs and has 0 station pins
-	userAID := uuid.Must(uuid.NewV7())
-	_, err := queries.UpsertUser(ctx, sqlc.UpsertUserParams{
-		ID:      userAID,
-		OidcSub: "sub-backfill-user-a",
-		Email:   "user-a@example.test",
-	})
-	require.NoError(t, err)
-	require.NoError(t, queries.CopyDefaultStationPinsForUser(ctx, userAID))
-
-	pinsABefore, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userAID})
-	require.NoError(t, err)
-	assert.Empty(t, pinsABefore)
-
-	// user B already has a custom station pin before seed runs
-	userBID := uuid.Must(uuid.NewV7())
-	_, err = queries.UpsertUser(ctx, sqlc.UpsertUserParams{
-		ID:      userBID,
-		OidcSub: "sub-backfill-user-b",
-		Email:   "user-b@example.test",
-	})
-	require.NoError(t, err)
-	customPinID := uuid.Must(uuid.NewV7())
-	_, err = appPool.Exec(
-		ctx,
-		`INSERT INTO app.station_pin (id, user_id, aerodrome_icao, station_icao, role, note)
-		 VALUES ($1, $2, 'LZZ3', 'LZZ8', 'reference', 'Custom pilot pin')`,
-		customPinID,
-		userBID,
-	)
-	require.NoError(t, err)
-
-	// run seed: user A gets the 6 default pins, user B keeps only their custom pin
-	_, err = db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
-	require.NoError(t, err)
-
-	pinsAAfter, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userAID})
-	require.NoError(t, err)
-	require.Len(t, pinsAAfter, 6)
-	for _, pin := range pinsAAfter {
-		assert.Equal(t, uuid.Version(7), pin.ID.Version())
+	// both users exist before a seed is loaded
+	users := make([]uuid.UUID, 0, 2)
+	for _, sub := range []string{"sub-defaults", "sub-own-pin"} {
+		id := uuid.Must(uuid.NewV7())
+		_, err := queries.UpsertUser(ctx, sqlc.UpsertUserParams{ID: id, OidcSub: sub, Email: sub + "@example.test"})
+		require.NoError(t, err)
+		users = append(users, id)
 	}
-
-	pinsBAfter, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userBID})
-	require.NoError(t, err)
-	require.Len(t, pinsBAfter, 1)
-	assert.Equal(t, customPinID, pinsBAfter[0].ID)
-	assert.Equal(t, "LZZ3", pinsBAfter[0].AerodromeIcao)
-	assert.Equal(t, "LZZ8", pinsBAfter[0].StationIcao)
-	assert.Equal(t, "reference", pinsBAfter[0].Role)
-	require.NotNil(t, pinsBAfter[0].Note)
-	assert.Equal(t, "Custom pilot pin", *pinsBAfter[0].Note)
-
-	// re-running seed leaves user B's custom pin untouched
-	_, err = db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
+	defaults, own := users[0], users[1]
+	_, err := appPool.Exec(ctx,
+		`INSERT INTO app.station_pin (id, user_id, aerodrome_icao, station_icao, role, note)
+		 VALUES ($1, $2, 'LZZ1', 'LZZ9', 'reference', 'own pin')`,
+		uuid.Must(uuid.NewV7()), own)
 	require.NoError(t, err)
 
-	pinsBReload, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userBID})
+	// pins lists the pins of a user as "aerodrome station role"
+	pins := func(userID uuid.UUID) []string {
+		rows, listErr := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userID})
+		require.NoError(t, listErr)
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, fmt.Sprintf("%s %s %s", r.AerodromeIcao, r.StationIcao, r.Role))
+		}
+		return out
+	}
+	// stations lists the pinned stations of an aerodrome answer
+	stations := func(userID uuid.UUID, aerodrome string) []string {
+		rows, listErr := queries.ListPinnedStationsForAerodrome(ctx, sqlc.ListPinnedStationsForAerodromeParams{
+			UserID: userID, AerodromeIcao: aerodrome,
+		})
+		require.NoError(t, listErr)
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r.StationIcao)
+		}
+		return out
+	}
+	assert.Empty(t, pins(defaults))
+
+	fixtureBytes, err := os.ReadFile(seedFixturePath())
 	require.NoError(t, err)
-	assert.Equal(t, pinsBAfter, pinsBReload)
+	_, err = db.LoadSeedBytes(ctx, ownerPool, fixtureBytes, db.SeedOptions{})
+	require.NoError(t, err)
+
+	fixturePins := []string{
+		"LZZ1 LZZ1 own", "LZZ1 LZZ8 reference", "LZZ1 LZZ2 taf", "LZZ2 LZZ2 own", "LZZ3 LZZ9 reference",
+		"LZZ3 LZZ2 taf",
+	}
+	assert.Equal(t, fixturePins, pins(defaults))
+	// an own pin replaces the defaults of its aerodrome only
+	assert.Equal(t, append([]string{"LZZ1 LZZ9 reference"}, fixturePins[3:]...), pins(own))
+	assert.Equal(t, []string{"LZZ1", "LZZ8", "LZZ2"}, stations(defaults, "LZZ1"))
+	assert.Equal(t, []string{"LZZ9"}, stations(own, "LZZ1"))
+	assert.Equal(t, []string{"LZZ9", "LZZ2"}, stations(own, "LZZ3"))
+
+	// a new edition with another default reaches both users
+	changed := replaceSeed(t, string(fixtureBytes),
+		`airac_edition: "261225-dev"`, `airac_edition: "261225-dev-r2"`,
+		"aerodrome_icao: LZZ3\n    station_icao: LZZ9", "aerodrome_icao: LZZ3\n    station_icao: LZZ8",
+	)
+	_, err = db.LoadSeedBytes(ctx, ownerPool, []byte(changed), db.SeedOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"LZZ8", "LZZ2"}, stations(defaults, "LZZ3"))
+	assert.Contains(t, pins(own), "LZZ3 LZZ8 reference")
+	assert.NotContains(t, pins(own), "LZZ3 LZZ9 reference")
+
+	// a disabled seed gives no defaults, own pins stay
+	_, err = ownerPool.Exec(ctx, `UPDATE reference.source_manifest SET enabled = false`)
+	require.NoError(t, err)
+	assert.Empty(t, pins(defaults))
+	assert.Empty(t, stations(defaults, "LZZ1"))
+	assert.Equal(t, []string{"LZZ1 LZZ9 reference"}, pins(own))
+
+	var stored int
+	require.NoError(t, ownerPool.QueryRow(ctx, `SELECT count(*) FROM app.station_pin`).Scan(&stored))
+	assert.Equal(t, 1, stored, "a load stores no pins for users")
+}
+
+func TestMigrate_DeletesCopiedStationPins(t *testing.T) {
+	const beforePinsMigration = 8
+
+	ownerURL, _ := requireTestDBURLs(t)
+	ctx := context.Background()
+	ownerPool := openReachablePool(ctx, t, ownerURL)
+	resetTestDatabase(ctx, t, ownerPool)
+
+	sqlDB := stdlib.OpenDBFromPool(ownerPool)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.SQLFiles(),
+		goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+	_, err = provider.UpTo(ctx, beforePinsMigration)
+	require.NoError(t, err)
+
+	_, err = ownerPool.Exec(ctx, `
+		WITH u AS (
+			INSERT INTO app.app_user (id, oidc_sub, email) VALUES (uuidv7(), 'sub-copied', 'copied@example.test')
+			RETURNING id
+		)
+		INSERT INTO app.station_pin (id, user_id, aerodrome_icao, station_icao, role)
+		SELECT uuidv7(), u.id, 'LZZ1', 'LZZ1', 'own' FROM u`)
+	require.NoError(t, err)
+
+	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
+
+	var stored int
+	require.NoError(t, ownerPool.QueryRow(ctx, `SELECT count(*) FROM app.station_pin`).Scan(&stored))
+	assert.Zero(t, stored)
 }
 
 func TestLoadSeed_RefusesOlderEditionUnlessAllowed(t *testing.T) {
@@ -1092,11 +1138,9 @@ func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 	_, err = appPool.Exec(ctx, `UPDATE app.settings SET etd_after_min_default = -1 WHERE user_id = $1`, userID)
 	assertPGCode(t, err, "23514")
 
-	require.NoError(t, queries.CopyDefaultStationPinsForUser(ctx, userID))
 	pins, err := queries.ListStationPins(ctx, sqlc.ListStationPinsParams{UserID: userID})
 	require.NoError(t, err)
 	assert.Len(t, pins, 6)
-	assert.Equal(t, uuid.Version(7), pins[0].ID.Version(), "CopyDefaultStationPinsForUser must generate UUIDv7")
 
 	// 3. verify restricted grants on user/session identity columns, append-only tables and aircraft revision tables
 	_, err = appPool.Exec(ctx, `UPDATE app.app_user SET oidc_sub = 'hijacked-sub' WHERE id = $1`, userID)
