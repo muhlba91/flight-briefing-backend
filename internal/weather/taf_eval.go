@@ -254,15 +254,15 @@ func EvaluateTafAt(in TafEvalInput) (TafEvalResult, error) {
 		if seg.OutOfValidity {
 			hasOutOfValidity = true
 		}
-		res.PrevailingSegments = append(res.PrevailingSegments, seg)
-		settledOverlapsCore := nextSettledOverlapsCore(
+		seg.SettledOverlapsCore = nextSettledOverlapsCore(
 			timeline,
 			idx,
 			in.Taf.ValidToUTC,
 			in.CoreStartUTC,
 			in.CoreEndUTC,
 		)
-		evaluateSegmentInto(&res, seg, settledOverlapsCore, in, th)
+		res.PrevailingSegments = append(res.PrevailingSegments, seg)
+		evaluateSegmentInto(&res, seg, seg.SettledOverlapsCore, in, th)
 	}
 
 	for _, g := range in.Taf.Groups[1:] {
