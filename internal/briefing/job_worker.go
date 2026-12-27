@@ -15,12 +15,21 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 )
 
-const cleanupBatchSize = 100
+const (
+	cleanupBatchSize = 100
+	// schemaWarnInterval is the least time between two warnings about other errors while the schema is awaited.
+	schemaWarnInterval = 30 * time.Second
+)
 
-// Run claims and runs jobs, sweeps stale ones and deletes old ones and expired sessions until ctx ends. It then
-// releases the leases of this worker and returns once none of its goroutines uses the pool anymore.
+// Run waits for the database schema, then claims and runs jobs, sweeps stale ones and deletes old ones and expired
+// sessions until ctx ends. It then releases the leases of this worker and returns once none of its goroutines uses
+// the pool anymore.
 // ctx: Context whose end stops the worker.
 func (w *JobWorker) Run(ctx context.Context) {
+	// without the schema nothing was claimed, so there is nothing to release
+	if !w.waitForSchema(ctx) {
+		return
+	}
 	var group sync.WaitGroup
 	for range w.cfg.Workers {
 		group.Go(func() { w.claimLoop(ctx) })
@@ -34,6 +43,35 @@ func (w *JobWorker) Run(ctx context.Context) {
 		w.service.logger.ErrorContext(releaseCtx, "failed to release briefing jobs",
 			slog.Any(logging.KeyError, err))
 	}
+}
+
+// waitForSchema tries until the schema is ready and reports false if ctx ends first. A database error never ends
+// the wait, as a return of Run stops the servers.
+func (w *JobWorker) waitForSchema(ctx context.Context) bool {
+	var logged string
+	var warned time.Time
+	for ctx.Err() == nil {
+		err := db.CheckSchemaReady(ctx, w.service.pool)
+		if err == nil {
+			if logged != "" {
+				w.service.logger.InfoContext(ctx, "database schema ready")
+			}
+			return true
+		}
+		// a text which varies with every attempt must not warn every time, an outdated schema changes only with
+		// a migration
+		now := w.service.nowUTC()
+		due := logged == "" || errors.Is(err, db.ErrSchemaNotReady) || now.Sub(warned) >= schemaWarnInterval
+		if ctx.Err() == nil && err.Error() != logged && due {
+			logged, warned = err.Error(), now
+			w.service.logger.WarnContext(ctx, "waiting for the database schema", slog.Any(logging.KeyError, err))
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(w.cfg.PollInterval):
+		}
+	}
+	return false
 }
 
 func (w *JobWorker) claimLoop(ctx context.Context) {
