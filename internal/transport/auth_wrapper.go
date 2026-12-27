@@ -58,18 +58,13 @@ func defaultDenyAuthMiddleware(svc *auth.Service) echo.MiddlewareFunc {
 	}
 }
 
-func isSensitiveNoStorePath(path string) bool {
-	return path == "/api/me" || strings.HasPrefix(path, "/api/auth/")
-}
-
+// noStoreMiddleware is the default for every answer below /api; a handler may set its own Cache-Control.
 func noStoreMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			path := c.Path()
-			if path == "" {
-				path = c.Request().URL.Path
-			}
-			if isSensitiveNoStorePath(path) {
+			// the path of the request, as an unknown path has no route
+			path := c.Request().URL.Path
+			if path == "/api" || strings.HasPrefix(path, "/api/") {
 				c.Response().Header().Set("Cache-Control", "no-store")
 			}
 			return next(c)

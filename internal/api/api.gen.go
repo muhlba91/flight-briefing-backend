@@ -2386,7 +2386,7 @@ type AuthCallbackParams struct {
 
 // AuthLoginParams defines parameters for AuthLogin.
 type AuthLoginParams struct {
-	// Next Optional relative path to redirect to after login
+	// Next Optional relative path to redirect to after login; `/api`, `/login`, a path below them, a path with `%2F` or a value longer than 1024 bytes leads to `/`
 	Next *string `form:"next,omitempty" json:"next,omitempty"`
 }
 

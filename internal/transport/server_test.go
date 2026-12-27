@@ -831,7 +831,6 @@ func TestNew_StrictJSONValidationAndImportBodyLimit(t *testing.T) {
 		for _, path := range []string{"/api/imports", "/api/routes/preview", "/api/flights"} {
 			r := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, path,
 				strings.NewReader(strings.Repeat(" ", bodyLimit+1)))
-			r.ContentLength = -1
 			r.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 			w := httptest.NewRecorder()
 			servers.API.ServeHTTP(w, r)
@@ -972,6 +971,78 @@ func TestNew_WithTrustedProxies(t *testing.T) {
 				transport.WithTrustedProxies([]*net.IPNet{private}))
 
 			assert.Equal(t, tc.want, clientIP(servers, tc.peer, forwarded))
+		})
+	}
+}
+
+func TestNew_CacheControlDefault(t *testing.T) {
+	t.Parallel()
+
+	servers := transport.New(logging.New(io.Discard), api.Handler{})
+
+	for _, tc := range []struct{ method, path string }{
+		{method: http.MethodGet, path: "/api/health"},
+		{method: http.MethodGet, path: "/api/flights/unknown/path"},
+		{method: http.MethodPost, path: "/api/health"},
+		{method: http.MethodGet, path: "/api"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			t.Parallel()
+
+			w := request(servers.API, tc.method, tc.path, nil)
+
+			assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		})
+	}
+}
+
+type countingReader struct{ reads *int }
+
+func (r countingReader) Read([]byte) (int, error) {
+	*r.reads++
+	return 0, io.EOF
+}
+
+func TestNew_UnroutedRequestsSkipBodyChecks(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		status int
+	}{
+		{name: "unknown path", method: http.MethodPost, path: "/api/nope", status: http.StatusNotFound},
+		{name: "wrong method", method: http.MethodPost, path: "/api/health", status: http.StatusMethodNotAllowed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			servers := transport.New(logging.New(io.Discard), api.Handler{})
+			for _, contentType := range []string{"", echo.MIMEApplicationJSON} {
+				reads := 0
+				r := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, countingReader{&reads})
+				r.ContentLength = -1
+				if contentType != "" {
+					r.Header.Set(echo.HeaderContentType, contentType)
+				}
+				w := httptest.NewRecorder()
+
+				servers.API.ServeHTTP(w, r)
+
+				assert.Equal(t, tc.status, w.Code, contentType)
+				assert.Zero(t, reads, contentType)
+			}
+
+			// the checks of the URL and of the declared size stay
+			w := request(servers.API, tc.method, tc.path+"?q=%00", nil)
+			assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
+			large := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, nil)
+			large.ContentLength = bodyLimit + 1
+			w = httptest.NewRecorder()
+			servers.API.ServeHTTP(w, large)
+			assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 		})
 	}
 }

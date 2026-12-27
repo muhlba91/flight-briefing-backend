@@ -12,11 +12,15 @@ const (
 
 	authCookiePath   = "/api/auth"
 	rootCookiePath   = "/"
-	loginErrorPrefix = "/login?error="
+	apiPath          = "/api"
+	loginPagePath    = "/login"
+	loginErrorPrefix = loginPagePath + "?error="
 	loginPath        = "/api/auth/login"
 	callbackPath     = "/api/auth/callback"
 	txCookieMaxAge   = 300 // seconds
 	tokenByteLength  = 32
+	maxNextBytes     = 1024
+	clientPrefixBits = 64 // the part of an IPv6 address which names the network of a user
 	oidcHTTPTimeout  = 10 * time.Second
 
 	defaultSlidingTTL    = 720 * time.Hour
@@ -44,5 +48,4 @@ const (
 	eventDiscoveryFailed = "discovery_failed"
 	eventSubForbidden    = "sub_forbidden"
 	eventLogoutOK        = "logout_ok"
-	clientPrefixBits     = 64 // the part of an IPv6 address which names the network of a user
 )
