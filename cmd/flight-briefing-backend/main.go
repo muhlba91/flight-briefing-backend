@@ -40,6 +40,13 @@ var (
 	Gitsha  = "unknown"
 )
 
+// The pool needs two connections per job worker (run and lease renewal), one for the sweeper and five for requests
+// and the readiness probe.
+const (
+	connsPerWorker     = 2
+	connsBesideWorkers = 6
+)
+
 var errUnknownCommand = errors.New("unknown command")
 
 // main is the entry point of the application.
@@ -157,6 +164,13 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 		return fmt.Errorf("failed to open database pool: %w", err)
 	}
 	defer pool.Close()
+	// written as a quotient, so that huge values cannot overflow
+	size := int(pool.Config().MaxConns)
+	if size < connsBesideWorkers || cfg.JobWorkers > (size-connsBesideWorkers)/connsPerWorker {
+		logger.WarnContext(ctx, "database pool is smaller than the job workers need",
+			slog.Int(logging.KeyPoolSize, size), slog.Int(logging.KeyWorkers, cfg.JobWorkers))
+	}
+
 	proxies, err := cfg.ProxyNetworks()
 	if err != nil {
 		return fmt.Errorf("failed to read the trusted proxies: %w", err)
