@@ -262,18 +262,21 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		Job:                     job,
 		Refreshing:              isRefreshing(r.LatestSnapshotID, job),
 		RefreshFailed:           r.LatestSnapshotID != nil && r.LastRunFailed,
-		ChangedProfiles:         changedProfiles(r.MinimaChanged, r.AircraftChanged),
+		ChangedProfiles:         changedProfiles(r.MinimaChanged, r.AircraftChanged, r.ReferenceDataChanged),
 	}
 }
 
 // changedProfiles is never nil, so that the answer carries an empty list.
-func changedProfiles(minima, aircraft bool) []string {
+func changedProfiles(minima, aircraft, referenceData bool) []string {
 	changed := []string{}
 	if minima {
 		changed = append(changed, ChangedProfilePersonalMinima)
 	}
 	if aircraft {
 		changed = append(changed, ChangedProfileAircraft)
+	}
+	if referenceData {
+		changed = append(changed, ChangedProfileReferenceData)
 	}
 	return changed
 }
@@ -1153,7 +1156,8 @@ func loadFlightDetailInTx(
 	if len(rows) != 1 {
 		return FlightDetail{}, ErrFlightNotFound
 	}
-	summary.ChangedProfiles = changedProfiles(rows[0].MinimaChanged, rows[0].AircraftChanged)
+	summary.ChangedProfiles = changedProfiles(
+		rows[0].MinimaChanged, rows[0].AircraftChanged, rows[0].ReferenceDataChanged)
 	summary.Departure, summary.Destination = listedRouteEnds(rows[0])
 
 	var route *RoutePreview

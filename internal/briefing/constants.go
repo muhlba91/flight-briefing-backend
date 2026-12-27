@@ -164,6 +164,8 @@ const (
 	ChangedProfilePersonalMinima = "personal_minima"
 	// ChangedProfileAircraft marks aircraft data which differs from that of the latest snapshot.
 	ChangedProfileAircraft = "aircraft"
+	// ChangedProfileReferenceData marks reference data other than that of the latest snapshot.
+	ChangedProfileReferenceData = "reference_data"
 
 	// ResolutionSourcePreferred indicates the user's preferred aircraft was selected.
 	ResolutionSourcePreferred = "preferred"

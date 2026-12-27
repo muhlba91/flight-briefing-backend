@@ -505,7 +505,8 @@ type FlightSummary struct {
 	Refreshing bool
 	// RefreshFailed is true while a flight with a snapshot waits for a success after a failed or expired job.
 	RefreshFailed bool
-	// ChangedProfiles names the profiles changed since the latest snapshot, empty without a change or snapshot.
+	// ChangedProfiles names the profiles and reference data changed since the latest snapshot, empty without a
+	// change or snapshot.
 	ChangedProfiles []string
 }
 

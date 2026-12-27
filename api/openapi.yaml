@@ -4004,9 +4004,10 @@ components:
     ChangedProfiles:
       type: array
       description: >-
-        Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty
-        without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not
-        empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+        Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`,
+        `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of
+        the flight while the list is not empty, also while a refresh runs. The list can change without a new
+        `briefing_sequence`.
       items:
         $ref: "#/components/schemas/ChangedProfile"
 
@@ -4015,10 +4016,13 @@ components:
       description: >-
         `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default
         values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for
-        a flight without a registration.
+        a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled
+        seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts
+        too. An extended end date is not reported.
       enum:
         - personal_minima
         - aircraft
+        - reference_data
 
     FlightSummary:
       type: object

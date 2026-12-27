@@ -214,6 +214,7 @@ func (e CeilingState) Valid() bool {
 const (
 	ChangedProfileAircraft       ChangedProfile = "aircraft"
 	ChangedProfilePersonalMinima ChangedProfile = "personal_minima"
+	ChangedProfileReferenceData  ChangedProfile = "reference_data"
 )
 
 // Valid indicates whether the value is a known member of the ChangedProfile enum.
@@ -222,6 +223,8 @@ func (e ChangedProfile) Valid() bool {
 	case ChangedProfileAircraft:
 		return true
 	case ChangedProfilePersonalMinima:
+		return true
+	case ChangedProfileReferenceData:
 		return true
 	default:
 		return false
@@ -1413,10 +1416,10 @@ type BriefingStatus struct {
 // CeilingState Resolution state for a ceiling check finding: `measured` when a numeric cloud ceiling or vertical visibility resolved without being degraded by an unreadable ceiling group; `no_ceiling` when clear sky or no BKN/OVC/VV ceiling layer was reported; `unreadable` when a cloud or vertical visibility group was unreadable or degraded a clear measured ceiling to `purple` (`incomplete`); `unavailable` when no usable ceiling data covered the evaluation window.
 type CeilingState string
 
-// ChangedProfile `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration.
+// ChangedProfile `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts too. An extended end date is not reported.
 type ChangedProfile string
 
-// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+// ChangedProfiles Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 type ChangedProfiles = []ChangedProfile
 
 // CreateFlightRequest defines model for CreateFlightRequest.
@@ -1536,7 +1539,7 @@ type FlightDetail struct {
 	BriefingSequence int64                `json:"briefing_sequence"`
 	ChangeSinceMark  []SnapshotChangeItem `json:"change_since_mark"`
 
-	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+	// ChangedProfiles Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
 	CreatedAt       time.Time       `json:"created_at"`
 
@@ -1622,7 +1625,7 @@ type FlightSummary struct {
 	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
 	BriefingSequence int64 `json:"briefing_sequence"`
 
-	// ChangedProfiles Profiles which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+	// ChangedProfiles Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
 	CreatedAt       time.Time       `json:"created_at"`
 
