@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -77,7 +78,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(7), version)
+	assert.Equal(t, int64(8), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -2585,5 +2586,77 @@ func TestUnratedHazardsMigration_DownAndUpOnExistingData(t *testing.T) {
 		assertPGCode(t, insert("not_rated"), "23514")
 		_, err = provider.Up(ctx)
 		require.NoError(t, err)
+	}
+}
+
+func TestFindingValuesMigration_RefusesUnusableNewFindings(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+	flightID, snapshotID := env.createFlight(ctx, t), uuid.Must(uuid.NewV7())
+	_, err := env.ownerPool.Exec(ctx, `
+		INSERT INTO app.briefing_snapshot (
+			id, flight_id, version_no, trigger, app_version, overall, auto_direction
+		) VALUES ($1, $2, 1, 'create', 'test', '{}', '{}')`, snapshotID, flightID)
+	require.NoError(t, err)
+
+	insert := func(kind string, rating, subType *string, excess bool) error {
+		_, insertErr := env.appPool.Exec(ctx, `
+			INSERT INTO app.finding
+				(id, snapshot_id, kind, check_code, note_id, subject, rating, sub_type, exceeds_red, reason)
+			VALUES (uuidv7(), $1, $2, 'ceiling', 'note', 'LZZ1', $3, $4, $5, 'reason')`,
+			snapshotID, kind, rating, subType, excess)
+		return insertErr
+	}
+
+	sqlDB := stdlib.OpenDBFromPool(env.ownerPool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.SQLFiles(),
+		goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+	_, err = provider.DownTo(ctx, 7)
+	require.NoError(t, err)
+	require.NoError(t, insert("check", new("green"), new("judgement"), true))
+	_, err = provider.Up(ctx)
+	require.NoError(t, err, "stored findings stay unchecked")
+
+	subTypes := []*string{nil, new("incomplete"), new("judgement")}
+	allowed := map[string]bool{
+		"note// false": true,
+	}
+	for _, rating := range []string{"green", "red", "unknown"} {
+		allowed["check/"+rating+"/ false"] = true
+	}
+	for _, combination := range []string{
+		"check/amber/ false", "check/amber/ true", "check/amber/incomplete false", "check/amber/incomplete true",
+		"check/purple/incomplete false", "check/purple/judgement false", "check/purple/judgement true",
+	} {
+		allowed[combination] = true
+	}
+	text := func(value *string) string {
+		if value == nil {
+			return ""
+		}
+		return *value
+	}
+	ratings := []*string{nil, new("green"), new("amber"), new("red"), new("purple"), new("unknown")}
+	for _, rating := range ratings {
+		kind := "check"
+		if rating == nil {
+			kind = "note"
+		}
+		for _, subType := range subTypes {
+			for _, excess := range []bool{false, true} {
+				name := fmt.Sprintf("%s/%s/%s %t", kind, text(rating), text(subType), excess)
+				insertErr := insert(kind, rating, subType, excess)
+				if allowed[name] {
+					require.NoError(t, insertErr, name)
+					continue
+				}
+				var pgErr *pgconn.PgError
+				if assert.ErrorAs(t, insertErr, &pgErr, name) {
+					assert.Equal(t, "23514", pgErr.Code, name)
+				}
+			}
+		}
 	}
 }

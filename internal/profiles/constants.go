@@ -54,6 +54,10 @@ const (
 	// OldWeighingYears is the age in years beyond which a weighing report triggers a plausibility warning.
 	OldWeighingYears = 10
 
+	// minPressureAltFt and maxPressureAltFt bound the pressure altitude of a cruise point.
+	minPressureAltFt = -2000
+	maxPressureAltFt = 60000
+
 	defaultHeadwindEnrouteGreenMaxKt = 15
 	defaultCloudClearanceMarginFt    = 500
 	defaultExtraMarginMin            = 0

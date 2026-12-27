@@ -86,7 +86,10 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 	}
 
 	SortFindings(allFindings)
-	overall, aerodromes, deciding := rateFlight(in.Aerodromes, allFindings, pastWindow)
+	overall, aerodromes, deciding, err := rateFlight(in.Aerodromes, allFindings, pastWindow)
+	if err != nil {
+		return EvalResult{}, err
+	}
 
 	notChecked := buildNotCheckedList(runtimeNotChecked, in.Rules)
 	result := EvalResult{
@@ -109,12 +112,25 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 }
 
 // rateFlight is the one place which decides the overall rating from the aerodromes. The first one in flight order
-// with the worst rating decides.
+// with the worst rating decides. A finding which no rated part of the flight takes is an error, as it would not count.
 func rateFlight(
 	aerodromes []AerodromeEvalInput,
 	findings []Finding,
 	pastWindow bool,
-) (Direction, []AerodromeRating, *DecidingAerodrome) {
+) (Direction, []AerodromeRating, *DecidingAerodrome, error) {
+	rated := make(map[string]bool, len(aerodromes))
+	for _, ad := range aerodromes {
+		if !ad.SameAsDestination && !ad.OutOfSeed && !ad.NoArrivalTime {
+			rated[ad.Role] = true
+		}
+	}
+	for _, f := range findings {
+		if f.SubjectRole == nil || !rated[*f.SubjectRole] {
+			return Direction{}, nil, nil, fmt.Errorf("%w: subject %q, role %q",
+				errUnratedFinding, f.Subject, deref(f.SubjectRole))
+		}
+	}
+
 	overall, worst := AggregateDirection(nil), -1
 	ratings := make([]AerodromeRating, 0, len(aerodromes))
 	var deciding *DecidingAerodrome
@@ -133,7 +149,7 @@ func rateFlight(
 			deciding = &DecidingAerodrome{Role: ad.Role, Subject: ad.Aerodrome.ICAO}
 		}
 	}
-	return overall, ratings, deciding
+	return overall, ratings, deciding, nil
 }
 
 // rateAerodrome returns the direction of an aerodrome and its rank in the order of AggregateDirection.

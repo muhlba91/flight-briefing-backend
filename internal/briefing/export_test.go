@@ -114,3 +114,11 @@ func TafReportForTest(rep *StationReportInput, raw string, nowUTC time.Time) {
 	res := weather.FetchResult{Status: weather.FetchStatusOK, RawText: raw, FetchedAt: nowUTC}
 	s.applyTafFetchResult(context.Background(), rep, res, nil, nowUTC)
 }
+
+// RateFlightForTest exposes rateFlight to external tests.
+// aerodromes: Aerodromes of the flight.
+// findings: Findings to rate them by.
+func RateFlightForTest(aerodromes []AerodromeEvalInput, findings []Finding) error {
+	_, _, _, err := rateFlight(aerodromes, findings, false)
+	return err
+}

@@ -441,6 +441,15 @@ func TestLoadSeedBytes_HardenedValidation(t *testing.T) {
 				validPin,
 		},
 		{
+			name: "station icao starting with a digit rejected",
+			doc: validHeader + validAD + "runways:\n" +
+				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
+				"heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, " +
+				"has_declared_distances: false}\n" + validStation +
+				"  - {icao: 1ZZ1, name: Bravo, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800, reports: [metar]}\n" +
+				validPin,
+		},
+		{
 			name: "station empty reports rejected",
 			doc: validHeader + validAD + "runways:\n" +
 				"  - {aerodrome_icao: LZZ1, designator: \"09\", status: open, usage: normal, true_heading: 94.0, " +
