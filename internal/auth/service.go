@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -69,7 +70,7 @@ type Config struct {
 	SessionSlidingTTL time.Duration
 	// SessionMaxTTL is the hard maximum session lifetime, defaults to 2160h.
 	SessionMaxTTL time.Duration
-	// AuthRateLimit is the maximum /api/auth requests per minute per IP, defaults to 20.
+	// AuthRateLimit is the maximum /api/auth requests per minute per client (IPv4 address or IPv6 /64), defaults to 20.
 	AuthRateLimit int
 	// HTTPClient is an optional client for OIDC discovery and token exchange; defaults to a 10s timeout.
 	HTTPClient *http.Client
@@ -149,7 +150,7 @@ func (s *Service) buildRateLimitMiddleware() echo.MiddlewareFunc {
 	return middleware.RateLimiterWithConfig(middleware.RateLimiterConfig{
 		Store: store,
 		IdentifierExtractor: func(c *echo.Context) (string, error) {
-			return c.RealIP(), nil
+			return rateLimitKey(c.RealIP()), nil
 		},
 		ErrorHandler: func(c *echo.Context, _ error) error {
 			return writeRateLimited(c)
@@ -162,7 +163,25 @@ func (s *Service) buildRateLimitMiddleware() echo.MiddlewareFunc {
 	})
 }
 
-// RateLimitMiddleware returns the Echo middleware applying per-IP rate limiting to /api/auth/* routes.
+// rateLimitKey counts an IPv6 /64 network as one client, as one user has many addresses of it.
+func rateLimitKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if !addr.Is6() {
+		return addr.String()
+	}
+	network, err := addr.Prefix(clientPrefixBits)
+	if err != nil {
+		return ip
+	}
+	return network.String()
+}
+
+// RateLimitMiddleware returns the Echo middleware applying rate limiting per client (IPv4 address or IPv6 /64) to
+// /api/auth/* routes.
 func (s *Service) RateLimitMiddleware() echo.MiddlewareFunc {
 	return s.rateLimitMW
 }

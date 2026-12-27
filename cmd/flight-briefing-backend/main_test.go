@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
@@ -274,4 +276,60 @@ func TestRun_SeedCheckFlagErrorsGoToStderr(t *testing.T) {
 	logOutput, err := mainpkg.Run(context.Background(), []string{"seed", "--nope"}, &stdout, &stderr)
 	require.Error(t, err)
 	assert.Same(t, &stdout, logOutput)
+}
+
+// freeAddress returns a loopback address which nothing listens on.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, listener.Close())
+	return listener.Addr().String()
+}
+
+func TestRun_ServeTrustsTheNamedProxies(t *testing.T) {
+	t.Parallel()
+
+	address := freeAddress(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := mainpkg.Run(ctx, []string{
+			"serve",
+			"--api-address=" + address,
+			"--internal-address=127.0.0.1:0",
+			"--database-app-url=postgres://app@127.0.0.1:1/flight_briefing_test?sslmode=disable",
+			"--auth-rate-limit=1",
+			// replaces loopback, so that the forwarded addresses of this test do not count
+			"--trusted-proxies=192.0.2.0/24",
+		}, io.Discard, io.Discard)
+		done <- err
+	}()
+	defer func() {
+		cancel()
+		require.NoError(t, <-done)
+	}()
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	login := func(forwarded string) string {
+		var location string
+		require.Eventually(t, func() bool {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/api/auth/login", nil)
+			if err != nil {
+				return false
+			}
+			req.Header.Set("X-Forwarded-For", forwarded)
+			resp, err := client.Do(req)
+			if err != nil {
+				return false
+			}
+			location = resp.Header.Get("Location")
+			return resp.Body.Close() == nil
+		}, 5*time.Second, 10*time.Millisecond)
+		return location
+	}
+
+	assert.NotEqual(t, "/login?error=rate_limited", login("203.0.113.7"))
+	assert.Equal(t, "/login?error=rate_limited", login("203.0.113.8"))
 }

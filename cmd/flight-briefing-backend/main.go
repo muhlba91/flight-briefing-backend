@@ -157,6 +157,10 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 		return fmt.Errorf("failed to open database pool: %w", err)
 	}
 	defer pool.Close()
+	proxies, err := cfg.ProxyNetworks()
+	if err != nil {
+		return fmt.Errorf("failed to read the trusted proxies: %w", err)
+	}
 
 	listenConfig := net.ListenConfig{}
 	apiListener, err := listenConfig.Listen(ctx, "tcp", cfg.APIAddress)
@@ -218,6 +222,7 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 		apiHandler,
 		transport.WithAuth(authService),
 		transport.WithRegistry(registry),
+		transport.WithTrustedProxies(proxies),
 		transport.WithStatusFunc(func(reqCtx context.Context) (api.SystemStatusResponse, error) {
 			return api.SeedStatus(reqCtx, pool, time.Now().UTC())
 		}),

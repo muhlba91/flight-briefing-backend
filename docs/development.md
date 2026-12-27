@@ -57,7 +57,8 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `serve` | `--cookie-secure` | `COOKIE_SECURE` | `true` |
 | `serve` | `--session-sliding-ttl` | `SESSION_SLIDING_TTL` | `720h` |
 | `serve` | `--session-max-ttl` | `SESSION_MAX_TTL` | `2160h` |
-| `serve` | `--auth-rate-limit` | `AUTH_RATE_LIMIT` | `20` (requests/min per IP) |
+| `serve` | `--auth-rate-limit` | `AUTH_RATE_LIMIT` | `20` (requests/min per IPv4 address or IPv6 `/64`) |
+| `serve` | `--trusted-proxies` | `TRUSTED_PROXIES` | loopback |
 | `serve` | `--awc-base-url` | `AWC_BASE_URL` | `https://aviationweather.gov` |
 | `serve` | `--awc-timeout` | `AWC_TIMEOUT` | `10s` (max `19875ms`) |
 | `serve` | `--awc-metar-cache-margin` | `AWC_METAR_CACHE_MARGIN` | `1m` |

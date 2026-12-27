@@ -908,33 +908,72 @@ func TestNew_UnsupportedMediaType(t *testing.T) {
 	})
 }
 
-func TestNew_IPExtractorTrustsPrivateProxyOnly(t *testing.T) {
-	t.Parallel()
-
-	servers := transport.New(logging.New(io.Discard), api.Handler{})
-	var gotIP string
+// clientIP returns the client address the server takes for a request of the peer with the forwarded address.
+func clientIP(servers *transport.Servers, peer string, forwarded string) string {
+	var got string
 	servers.API.GET("/ip", func(c *echo.Context) error {
-		gotIP = c.RealIP()
+		got = c.RealIP()
 		return c.NoContent(http.StatusOK)
 	})
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ip", nil)
+	r.RemoteAddr = net.JoinHostPort(peer, "54321")
+	r.Header.Set("X-Forwarded-For", forwarded)
+	servers.API.ServeHTTP(httptest.NewRecorder(), r)
+	return got
+}
 
-	// untrusted public peer IP: X-Forwarded-For is ignored
-	rPublic := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ip", nil)
-	rPublic.RemoteAddr = "198.51.100.20:54321"
-	rPublic.Header.Set("X-Forwarded-For", "203.0.113.7")
-	wPublic := httptest.NewRecorder()
-	servers.API.ServeHTTP(wPublic, rPublic)
-	assert.Equal(t, http.StatusOK, wPublic.Code)
-	assert.Equal(t, "198.51.100.20", gotIP)
+func TestNew_TrustsOnlyLoopbackProxiesByDefault(t *testing.T) {
+	t.Parallel()
 
-	// private-network proxy peer: X-Forwarded-For client IP is honored
-	rPrivate := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/ip", nil)
-	rPrivate.RemoteAddr = "10.42.0.5:54321"
-	rPrivate.Header.Set("X-Forwarded-For", "203.0.113.7")
-	wPrivate := httptest.NewRecorder()
-	servers.API.ServeHTTP(wPrivate, rPrivate)
-	assert.Equal(t, http.StatusOK, wPrivate.Code)
-	assert.Equal(t, "203.0.113.7", gotIP)
+	const forwarded = "203.0.113.7"
+	tests := []struct {
+		peer string
+		want string
+	}{
+		{peer: "127.0.0.1", want: forwarded},
+		{peer: "::1", want: forwarded},
+		{peer: "198.51.100.20", want: "198.51.100.20"},
+		{peer: "10.42.0.5", want: "10.42.0.5"},
+		{peer: "169.254.0.5", want: "169.254.0.5"},
+		{peer: "fd00::5", want: "fd00::5"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.peer, func(t *testing.T) {
+			t.Parallel()
+
+			servers := transport.New(logging.New(io.Discard), api.Handler{})
+
+			assert.Equal(t, tc.want, clientIP(servers, tc.peer, forwarded))
+		})
+	}
+}
+
+func TestNew_WithTrustedProxies(t *testing.T) {
+	t.Parallel()
+
+	_, private, err := net.ParseCIDR("10.42.0.0/16")
+	require.NoError(t, err)
+	const forwarded = "203.0.113.7"
+	tests := []struct {
+		peer string
+		want string
+	}{
+		{peer: "10.42.0.5", want: forwarded},
+		{peer: "::ffff:10.42.0.5", want: forwarded},
+		{peer: "10.43.0.5", want: "10.43.0.5"},
+		// the list replaces the default
+		{peer: "127.0.0.1", want: "127.0.0.1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.peer, func(t *testing.T) {
+			t.Parallel()
+
+			servers := transport.New(logging.New(io.Discard), api.Handler{},
+				transport.WithTrustedProxies([]*net.IPNet{private}))
+
+			assert.Equal(t, tc.want, clientIP(servers, tc.peer, forwarded))
+		})
+	}
 }
 
 func TestNew_RejectsNULBytes(t *testing.T) {

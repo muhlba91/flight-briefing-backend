@@ -28,7 +28,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 		}),
 		rateLimitRejections: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "auth_rate_limit_rejections_total",
-			Help: "Number of /api/auth requests rejected by the per-IP rate limiter.",
+			Help: "Number of /api/auth requests rejected by the rate limiter.",
 		}),
 	}
 	if registerer != nil {

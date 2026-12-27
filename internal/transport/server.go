@@ -41,9 +41,10 @@ type StatusFunc func(ctx context.Context) (api.SystemStatusResponse, error)
 type Option func(*options)
 
 type options struct {
-	authService *auth.Service
-	registry    *prometheus.Registry
-	statusFunc  StatusFunc
+	authService    *auth.Service
+	registry       *prometheus.Registry
+	statusFunc     StatusFunc
+	trustedProxies []*net.IPNet
 }
 
 // Servers holds the handlers of the public API and of the internal port.
@@ -80,6 +81,14 @@ func WithStatusFunc(fn StatusFunc) Option {
 	}
 }
 
+// WithTrustedProxies replaces the trusted proxies, by default loopback, whose X-Forwarded-For names the client.
+// networks: The networks of the proxies, where none keeps the default.
+func WithTrustedProxies(networks []*net.IPNet) Option {
+	return func(o *options) {
+		o.trustedProxies = networks
+	}
+}
+
 // New builds both handlers.
 // logger: The logger of requests and server events.
 // handler: The implementation of the API contract.
@@ -97,6 +106,7 @@ func New(logger *slog.Logger, handler api.StrictServerInterface, opts ...Option)
 	}
 
 	public := newEcho(logger)
+	public.IPExtractor = clientIPExtractor(cfg.trustedProxies)
 	public.Use(
 		requestID(),
 		newMetrics(registry).middleware(),
@@ -217,10 +227,18 @@ func newEcho(logger *slog.Logger) *echo.Echo {
 		HTTPErrorHandler: errorHandler(logger),
 		JSONSerializer:   strictJSONSerializer{},
 		Binder:           jsonBinder{},
-		IPExtractor: echo.ExtractIPFromXFFHeader(
-			echo.TrustLoopback(true),
-			echo.TrustLinkLocal(true),
-			echo.TrustPrivateNet(true),
-		),
 	})
+}
+
+// clientIPExtractor reads X-Forwarded-For from the given proxies only, or from loopback without any.
+func clientIPExtractor(proxies []*net.IPNet) echo.IPExtractor {
+	trust := []echo.TrustOption{
+		echo.TrustLoopback(len(proxies) == 0),
+		echo.TrustLinkLocal(false),
+		echo.TrustPrivateNet(false),
+	}
+	for _, network := range proxies {
+		trust = append(trust, echo.TrustIPRange(network))
+	}
+	return echo.ExtractIPFromXFFHeader(trust...)
 }

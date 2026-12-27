@@ -55,7 +55,8 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `BRIEFING_MAX_STATIONS` | `serve` | no | `20` | Weather stations a briefing uses at most, each counted once; at least 3. With a low value, a station added for a missing METAR or TAF is the first one left out |
 | `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime; positive and at most `SESSION_MAX_TTL` |
 | `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime; positive |
-| `AUTH_RATE_LIMIT` | `serve` | no | `20` | Requests per minute per client IP on `/api/auth/*`; positive |
+| `AUTH_RATE_LIMIT` | `serve` | no | `20` | Requests per minute per client on `/api/auth/*`, a client being one IPv4 address or one IPv6 `/64` network; positive |
+| `TRUSTED_PROXIES` | `serve` | behind a proxy | loopback | Comma-separated CIDRs of the proxies whose `X-Forwarded-For` names the client, see [Gateway Contract](#gateway-contract) |
 | `JOB_WORKERS` | `serve` | no | `2` | Briefing jobs run at the same time per instance |
 | `JOB_POLL_INTERVAL` | `serve` | no | `1s` | Wait before an idle worker looks for a queued job again |
 | `JOB_LEASE_TTL` | `serve` | no | `90s` | Lease of a claimed job; must exceed `JOB_RENEW_INTERVAL` + `10s` (final transaction timeout) |
@@ -137,7 +138,7 @@ The frontend and backend share one public HTTPS origin behind the ingress or gat
 
 - **Path routing:** route `/api` (including `/api/auth/*`) to backend `:8080`; route all other paths to the frontend.
 - **TLS termination:** terminate TLS at the gateway and keep `COOKIE_SECURE=true` on `serve`.
-- **Forwarded client IP:** forward `X-Forwarded-For` from trusted private, link-local or loopback proxy addresses only. Echo ignores `X-Forwarded-For` from untrusted peers when enforcing per-IP `/api/auth/*` rate limits.
+- **Forwarded client IP:** set `TRUSTED_PROXIES` to the own addresses of the proxies only, as narrow as possible; the list replaces the default, which is loopback only, and a malformed entry stops the start. `X-Forwarded-For` of other peers is ignored, so behind a proxy which is not named all users share one limit on `/api/auth/*`.
 - **Upstream timeouts:** configure upstream read and write timeouts to at least 65 s so 60 s backend responses are not truncated by the gateway.
 - **Request body size:** allow request bodies of at least 5 MiB on `POST /api/routes/preview` and on `POST /api/flights`, and of at least 2 MiB on `POST /api/imports`.
 
@@ -152,6 +153,10 @@ Every rollout executes the three subcommands from the same container image in or
 > [!WARNING]
 > Upgrade to route flights or to changes of flights: an older instance can delete a route flight without its route and files, and still returns a briefing which a change has hidden.
 > Stop all instances of the older version before the new version starts serving.
+
+> [!WARNING]
+> Upgrade to named trusted proxies: all users of a gateway which is not on loopback share one limit on `/api/auth/*`.
+> Name it in `TRUSTED_PROXIES` before the new version starts.
 
 ## Reference Seed Rollback
 
