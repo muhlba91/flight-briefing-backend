@@ -1092,6 +1092,53 @@ func TestLoadSeed_RefusesOlderEditionUnlessAllowed(t *testing.T) {
 	assert.Equal(t, "261225-dev", *manifestAfter.Edition)
 }
 
+func TestLoadSeed_RefusesReplacedEditionUnlessAllowed(t *testing.T) {
+	ctx := context.Background()
+	ownerPool, _, fixture := setupSeedCheckTest(ctx, t)
+
+	edition := func(name string) []byte {
+		return []byte(replaceSeed(t, fixture, `airac_edition: "261225-dev"`, `airac_edition: "`+name+`"`))
+	}
+	steps := []struct {
+		edition string
+		refused bool
+	}{
+		{edition: "261225"},
+		{edition: "261225"},
+		{edition: "261225-r2"},
+		{edition: "261225", refused: true},
+		{edition: "261225-r2"},
+		// revisions are compared as numbers
+		{edition: "261225-r10"},
+		{edition: "261225-r9", refused: true},
+		{edition: "261225-r2", refused: true},
+		// another name with the same start date is a new edition
+		{edition: "261225-fix"},
+		// loaded before and not the current one, whatever its revision
+		{edition: "261225-r10", refused: true},
+	}
+	for i, step := range steps {
+		document := edition(step.edition)
+		_, checkErr := db.CheckSeedBytes(ctx, ownerPool, document, db.SeedOptions{})
+		_, loadErr := db.LoadSeedBytes(ctx, ownerPool, document, db.SeedOptions{})
+		if !step.refused {
+			require.NoError(t, checkErr, "check of step %d, %s", i, step.edition)
+			require.NoError(t, loadErr, "load of step %d, %s", i, step.edition)
+			continue
+		}
+		require.ErrorIs(t, checkErr, db.ErrOlderSeedEdition, "check of step %d, %s", i, step.edition)
+		require.ErrorIs(t, loadErr, db.ErrOlderSeedEdition, "load of step %d, %s", i, step.edition)
+		assert.Contains(t, loadErr.Error(), "--allow-older")
+	}
+	// after a rollback the way forward is refused as loaded before, which is no rollback
+	_, rollbackErr := db.LoadSeedBytes(ctx, ownerPool, edition("261225"), db.SeedOptions{AllowOlder: true})
+	require.NoError(t, rollbackErr)
+	_, forwardErr := db.LoadSeedBytes(ctx, ownerPool, edition("261225-r10"), db.SeedOptions{})
+	require.ErrorIs(t, forwardErr, db.ErrOlderSeedEdition)
+	assert.Contains(t, forwardErr.Error(), "was loaded before")
+	assert.NotContains(t, forwardErr.Error(), "roll back")
+}
+
 func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 	ownerURL, appURL := requireTestDBURLs(t)
 	ctx := context.Background()

@@ -21,8 +21,9 @@ var (
 	ErrSeedYAMLAliasForbidden = errors.New("yaml aliases are forbidden in reference seed")
 	// ErrInvalidSeedData is returned when a reference seed document fails schema or domain validation.
 	ErrInvalidSeedData = errors.New("invalid reference seed data")
-	// ErrOlderSeedEdition is returned when an incoming seed edition is older than the currently active edition.
-	ErrOlderSeedEdition = errors.New("seed edition is older than current edition")
+	// ErrOlderSeedEdition is returned when an incoming seed edition is older than or replaced by the current edition,
+	// by its start date, its revision or because it was loaded before.
+	ErrOlderSeedEdition = errors.New("seed edition is older than or replaced by the current edition")
 	// ErrSeedEditionImmutable is returned when a seed reload attempts to modify an edition cited by briefings.
 	ErrSeedEditionImmutable = errors.New("seed edition is cited by briefings and cannot be modified")
 

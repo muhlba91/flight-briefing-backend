@@ -84,7 +84,7 @@ const (
 
 // SeedOptions configures optional behavior when loading a reference seed.
 type SeedOptions struct {
-	// AllowOlder permits loading a seed whose valid-from date is earlier than the current edition.
+	// AllowOlder permits loading a seed which is older than the current edition or which it replaced.
 	AllowOlder bool
 }
 
@@ -2075,6 +2075,9 @@ func upsertSeedDefaultPins(ctx context.Context, tx pgx.Tx, versionID uuid.UUID, 
 	return nil
 }
 
+// checkSeedEditionOrder refuses an edition which is older than the current one: by its start date, or for the same
+// start date as a lower revision or an edition which was loaded before. The current edition passes, so that only the
+// immutability of cited editions decides about changes to it.
 func checkSeedEditionOrder(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -2121,5 +2124,45 @@ func checkSeedEditionOrder(
 			currentDate.Format(time.DateOnly),
 		)
 	}
+	if !validFrom.Equal(currentDate) || doc.AiracEdition == currentEdition {
+		return nil
+	}
+
+	base, revision := seedRevision(doc.AiracEdition)
+	if currentBase, currentRevision := seedRevision(currentEdition); base == currentBase && revision < currentRevision {
+		return fmt.Errorf(
+			"%w: incoming %q is a lower revision than current %q; pass --allow-older to roll back",
+			ErrOlderSeedEdition,
+			doc.AiracEdition,
+			currentEdition,
+		)
+	}
+	var loaded bool
+	if err = tx.QueryRow(
+		ctx,
+		`SELECT EXISTS (SELECT 1 FROM reference.reference_version WHERE source = $1 AND edition = $2)`,
+		doc.Source,
+		doc.AiracEdition,
+	).Scan(&loaded); err != nil {
+		return fmt.Errorf("failed to query loaded seed edition: %w", err)
+	}
+	if loaded {
+		return fmt.Errorf(
+			"%w: incoming %q was loaded before and is not the current %q; pass --allow-older to load it anyway",
+			ErrOlderSeedEdition,
+			doc.AiracEdition,
+			currentEdition,
+		)
+	}
 	return nil
+}
+
+// seedRevision splits an edition into its base name and the number after a final "-r", 1 without one.
+func seedRevision(edition string) (string, int) {
+	if i := strings.LastIndex(edition, "-r"); i >= 0 {
+		if revision, err := strconv.ParseUint(edition[i+len("-r"):], 10, 31); err == nil {
+			return edition[:i], int(revision)
+		}
+	}
+	return edition, 1
 }
