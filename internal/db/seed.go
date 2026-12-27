@@ -35,6 +35,7 @@ const (
 	SeedAdvisoryLockKey int64 = 0x6662736565640001
 
 	seedSource                = "seed"
+	seedStatusVerified        = "verified"
 	maxSeedYAMLDepth          = 32
 	maxSeedYAMLNodes          = 100000
 	defaultMagVarDeg          = 5.0
@@ -103,7 +104,7 @@ type SeedSummary struct {
 type seedDocument struct {
 	Source           string           `yaml:"source"`
 	Origin           string           `yaml:"origin"`
-	Status           any              `yaml:"status"`
+	Status           string           `yaml:"status"`
 	VerifiedByOwner  any              `yaml:"verified_by_owner"`
 	AiracEdition     string           `yaml:"airac_edition"`
 	EditionValidFrom string           `yaml:"edition_valid_from"`
@@ -865,6 +866,14 @@ func validateSeedHeader(doc *seedDocument) (time.Time, time.Time, error) {
 	}
 	if doc.Origin != seedSource {
 		return time.Time{}, time.Time{}, fmt.Errorf("%w: unexpected origin %q", ErrInvalidSeedData, doc.Origin)
+	}
+	if doc.Status != seedStatusVerified {
+		return time.Time{}, time.Time{}, fmt.Errorf(
+			"%w: status is %q, only %q loads",
+			ErrInvalidSeedData,
+			doc.Status,
+			seedStatusVerified,
+		)
 	}
 	doc.AiracEdition = strings.TrimSpace(doc.AiracEdition)
 	if doc.AiracEdition == "" {
