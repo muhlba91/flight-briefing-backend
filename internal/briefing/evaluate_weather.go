@@ -171,14 +171,10 @@ func prepareAerodromeWeather(
 	}
 
 	tafThresholds := weather.TafThresholds{
-		CeilingRedFt:          in.Rules.CeilingLegalRedFt(),
-		VisibilityRedM:        in.Rules.VisibilityLegalRedM(),
-		SurfaceWindRedKt:      in.Rules.SurfaceWindSafetyRedKt(),
-		GustSpreadRedKt:       in.Rules.GustSpreadSafetyRedKt(),
-		CeilingGreenMinFt:     in.Minima.Data.CeilingAALGreenMinFt,
-		VisibilityGreenMinM:   int(math.Round(in.Minima.Data.VisibilityGreenMinKm * metersPerKilometer)),
-		SurfaceWindGreenMaxKt: float64(in.Minima.Data.SurfaceWindGreenMaxKt),
-		GustSpreadGreenMaxKt:  float64(in.Minima.Data.GustSpreadGreenMaxKt),
+		CeilingRedFt:        in.Rules.CeilingLegalRedFt(),
+		VisibilityRedM:      in.Rules.VisibilityLegalRedM(),
+		CeilingGreenMinFt:   in.Minima.Data.CeilingAALGreenMinFt,
+		VisibilityGreenMinM: int(math.Round(in.Minima.Data.VisibilityGreenMinKm * metersPerKilometer)),
 	}
 
 	for _, sr := range ad.Stations {

@@ -75,8 +75,6 @@ func EvaluateMetarWithTrendsAt(in MetarEvalInput) (MetarEvalResult, error) {
 		Visibility:     rateVisibility(baseEl, th, ReportKindMetar, true),
 		Thunderstorm:   rateThunderstorm(baseEl, ReportKindMetar),
 		FreezingPrecip: rateFreezingPrecip(baseEl, ReportKindMetar),
-		SurfaceWind:    rateSurfaceWind(baseEl, th, ReportKindMetar, true),
-		GustSpread:     rateGustSpread(baseEl, th, ReportKindMetar, true),
 	}
 
 	obs := in.Metar.IssuedAtUTC.UTC()
@@ -306,16 +304,6 @@ func applyMetarTrendChecks(
 			rateFreezingPrecip(trend.Elements, source), trend.Kind, inCore, inTransition,
 		)
 		res.FreezingPrecip = mergeCheck(res.FreezingPrecip, fz)
-	}
-	if trend.HasWind {
-		sw := applyMetarTrendModifier(
-			rateSurfaceWind(trend.Elements, th, source, false), trend.Kind, inCore, inTransition,
-		)
-		res.SurfaceWind = mergeCheck(res.SurfaceWind, sw)
-		gs := applyMetarTrendModifier(
-			rateGustSpread(trend.Elements, th, source, false), trend.Kind, inCore, inTransition,
-		)
-		res.GustSpread = mergeCheck(res.GustSpread, gs)
 	}
 }
 

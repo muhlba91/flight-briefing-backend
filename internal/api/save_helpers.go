@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -1032,10 +1031,8 @@ func toProfileRegistrationData(in RegistrationData) profiles.RegistrationData {
 	return out
 }
 
-func validateImportedDisplaySettings(disp *profiles.DisplayPreferences) []profiles.Message {
-	if disp == nil {
-		return nil
-	}
+// importedSettingsPatch returns the settings which the display preferences of an import change.
+func importedSettingsPatch(disp *profiles.DisplayPreferences) SettingsPatch {
 	patch := SettingsPatch{
 		DisplayName:    TextPatch{Value: disp.DisplayName},
 		EtdDefaultRule: TextPatch{Value: disp.ETDDefaultRule},
@@ -1059,7 +1056,14 @@ func validateImportedDisplaySettings(disp *profiles.DisplayPreferences) []profil
 		}
 		patch.Units = &u
 	}
-	msgs := validateSettingsPatchFields(patch)
+	return patch
+}
+
+func validateImportedDisplaySettings(disp *profiles.DisplayPreferences) []profiles.Message {
+	if disp == nil {
+		return nil
+	}
+	msgs := validateSettingsPatchFields(importedSettingsPatch(disp))
 	for i := range msgs {
 		if msgs[i].Field != nil {
 			prefixed := "display." + *msgs[i].Field
@@ -1075,55 +1079,8 @@ func applyImportedDisplaySettings(
 	userID uuid.UUID,
 	disp *profiles.DisplayPreferences,
 ) error {
-	if err := q.EnsureSettingsIfMissing(ctx, userID); err != nil {
-		return fmt.Errorf("failed to ensure settings for import: %w", err)
-	}
-	row, err := q.GetSettingsForUpdate(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("failed to lock settings for import: %w", err)
-	}
-	current, err := mapSettings(row)
-	if err != nil {
-		return err
-	}
-	if disp.DisplayName != nil {
-		current.DisplayName = trimOptionalString(*disp.DisplayName)
-	}
-	if disp.TimeDisplay != nil {
-		current.TimeDisplay = TimeDisplay(*disp.TimeDisplay)
-	}
-	if disp.Theme != nil {
-		current.Theme = Theme(*disp.Theme)
-	}
-	if disp.ETDDefaultRule != nil {
-		current.EtdDefaultRule = new(EtdDefaultRule(*disp.ETDDefaultRule))
-	}
-	if disp.Units != nil {
-		current.Units = Units{
-			Distance:    DistanceUnit(disp.Units.Distance),
-			Altitude:    AltitudeUnit(disp.Units.Altitude),
-			Wind:        WindUnit(disp.Units.Wind),
-			Mass:        MassUnit(disp.Units.Mass),
-			Fuel:        FuelUnit(disp.Units.Fuel),
-			Temperature: TemperatureUnit(disp.Units.Temperature),
-		}
-	}
-	unitsBytes, err := json.Marshal(current.Units)
-	if err != nil {
-		return fmt.Errorf("failed to marshal display settings units: %w", err)
-	}
-	if _, err = q.UpdateSettings(ctx, sqlc.UpdateSettingsParams{
-		UserID:                  userID,
-		DisplayName:             current.DisplayName,
-		Units:                   unitsBytes,
-		TimeDisplay:             string(current.TimeDisplay),
-		Theme:                   string(current.Theme),
-		EtdDefaultRule:          (*string)(current.EtdDefaultRule),
-		PreferredRegistrationID: current.PreferredRegistrationId,
-		EtdBeforeMinDefault:     db.ToInt32Ptr(current.EtdBeforeMinDefault),
-		EtdAfterMinDefault:      db.ToInt32Ptr(current.EtdAfterMinDefault),
-	}); err != nil {
-		return fmt.Errorf("failed to update display settings from import: %w", err)
+	if _, err := updateSettingsInTx(ctx, q, userID, importedSettingsPatch(disp), nil); err != nil {
+		return fmt.Errorf("failed to apply imported display settings: %w", err)
 	}
 	return nil
 }

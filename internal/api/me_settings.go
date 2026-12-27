@@ -172,16 +172,32 @@ func (h Handler) patchSettingsTx(
 		return Settings{}, prefResp, errSettingsPatchAborted
 	}
 
+	updated, err := updateSettingsInTx(ctx, q, userID, patch, prefID)
+	if err != nil {
+		return Settings{}, nil, err
+	}
+	return updated, nil, nil
+}
+
+// updateSettingsInTx applies patch to the locked settings of the user, the one path for a patch and an import.
+// prefID is the checked preferred registration, which counts when the patch sets one.
+func updateSettingsInTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID uuid.UUID,
+	patch SettingsPatch,
+	prefID *uuid.UUID,
+) (Settings, error) {
 	if err := q.EnsureSettingsIfMissing(ctx, userID); err != nil {
-		return Settings{}, nil, fmt.Errorf("failed to ensure settings row: %w", err)
+		return Settings{}, fmt.Errorf("failed to ensure settings row: %w", err)
 	}
 	currentRow, err := q.GetSettingsForUpdate(ctx, userID)
 	if err != nil {
-		return Settings{}, nil, fmt.Errorf("failed to lock current settings: %w", err)
+		return Settings{}, fmt.Errorf("failed to lock current settings: %w", err)
 	}
 	current, err := mapSettings(currentRow)
 	if err != nil {
-		return Settings{}, nil, fmt.Errorf("failed to decode current settings: %w", err)
+		return Settings{}, fmt.Errorf("failed to decode current settings: %w", err)
 	}
 
 	merged := applyScalarSettingsPatch(current, patch)
@@ -191,7 +207,7 @@ func (h Handler) patchSettingsTx(
 
 	unitsBytes, err := json.Marshal(merged.Units)
 	if err != nil {
-		return Settings{}, nil, fmt.Errorf("failed to marshal units: %w", err)
+		return Settings{}, fmt.Errorf("failed to marshal units: %w", err)
 	}
 	updatedRow, err := q.UpdateSettings(ctx, sqlc.UpdateSettingsParams{
 		UserID:                  userID,
@@ -205,13 +221,13 @@ func (h Handler) patchSettingsTx(
 		EtdAfterMinDefault:      db.ToInt32Ptr(merged.EtdAfterMinDefault),
 	})
 	if err != nil {
-		return Settings{}, nil, fmt.Errorf("failed to update settings: %w", err)
+		return Settings{}, fmt.Errorf("failed to update settings: %w", err)
 	}
 	decoded, err := mapSettings(updatedRow)
 	if err != nil {
-		return Settings{}, nil, fmt.Errorf("failed to decode updated settings: %w", err)
+		return Settings{}, fmt.Errorf("failed to decode updated settings: %w", err)
 	}
-	return decoded, nil, nil
+	return decoded, nil
 }
 
 func (h Handler) lockPreferredRegistrationForPatch(

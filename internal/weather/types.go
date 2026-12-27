@@ -311,18 +311,10 @@ type TafThresholds struct {
 	CeilingRedFt int
 	// VisibilityRedM is the fixed legal VFR red visibility threshold in meters (must be > 0).
 	VisibilityRedM int
-	// SurfaceWindRedKt is the fixed safety red surface wind threshold in knots (must be > 0).
-	SurfaceWindRedKt float64
-	// GustSpreadRedKt is the fixed safety red gust spread threshold in knots (must be > 0).
-	GustSpreadRedKt float64
 	// CeilingGreenMinFt is the personal green ceiling threshold in feet AAL (must be >= 0).
 	CeilingGreenMinFt int
 	// VisibilityGreenMinM is the personal green visibility threshold in meters (must be >= 0).
 	VisibilityGreenMinM int
-	// SurfaceWindGreenMaxKt is the personal green surface wind threshold in knots (must be >= 0).
-	SurfaceWindGreenMaxKt float64
-	// GustSpreadGreenMaxKt is the personal green gust spread threshold in knots (must be >= 0).
-	GustSpreadGreenMaxKt float64
 }
 
 // TafEvalInput holds deterministic parameters for evaluating a TAF over a target window.
@@ -372,10 +364,6 @@ type CheckRating struct {
 	OutsideValidityCapped bool
 	// VisibilityM stores the governing visibility in meters for visibility checks.
 	VisibilityM *int
-	// SurfaceWindKt stores the governing surface wind speed in knots.
-	SurfaceWindKt *float64
-	// GustSpreadKt stores the governing gust spread in knots.
-	GustSpreadKt *float64
 }
 
 // TafEvalResult holds the matched TAF segments, change groups, coverage flag, and check ratings.
@@ -394,10 +382,6 @@ type TafEvalResult struct {
 	Thunderstorm CheckRating
 	// FreezingPrecip holds the evaluated freezing precipitation check rating.
 	FreezingPrecip CheckRating
-	// SurfaceWind holds the evaluated surface wind check rating.
-	SurfaceWind CheckRating
-	// GustSpread holds the evaluated gust spread check rating.
-	GustSpread CheckRating
 }
 
 // MetarTrendWind represents one wind reading contributed by an overlapping METAR trend.
@@ -448,10 +432,6 @@ type MetarEvalResult struct {
 	Thunderstorm CheckRating
 	// FreezingPrecip holds the worst evaluated freezing precipitation rating across base METAR and overlapping trends.
 	FreezingPrecip CheckRating
-	// SurfaceWind holds the worst evaluated surface wind rating across base METAR and overlapping trends.
-	SurfaceWind CheckRating
-	// GustSpread holds the worst evaluated gust spread rating across base METAR and overlapping trends.
-	GustSpread CheckRating
 }
 
 // AerodromeRef supplies target aerodrome coordinates and metadata for station selection.
