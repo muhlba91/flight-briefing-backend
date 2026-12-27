@@ -44,7 +44,7 @@ type CreateSessionInput struct {
 
 // Store defines the persistence operations required by the authentication service.
 type Store interface {
-	// UpsertUserAndBootstrap upserts the user and seeds default settings, pins and profiles on first login.
+	// UpsertUserAndBootstrap upserts the user and seeds default settings and profiles on first login.
 	UpsertUserAndBootstrap(ctx context.Context, oidcSub string, email string) (User, error)
 	// CreateSession stores a new server-side session row.
 	CreateSession(ctx context.Context, input CreateSessionInput) (Session, error)
@@ -132,9 +132,6 @@ func bootstrapNewUser(ctx context.Context, q *sqlc.Queries, userID uuid.UUID, lo
 	}
 	if _, err := q.EnsureSettings(ctx, userID); err != nil {
 		return fmt.Errorf("failed to initialize user settings: %w", err)
-	}
-	if err := q.CopyDefaultStationPinsForUser(ctx, userID); err != nil {
-		return fmt.Errorf("failed to copy default station pins: %w", err)
 	}
 
 	pilotBytes, pilotHash, err := profiles.CanonicalJSON(profiles.DefaultPilotData())

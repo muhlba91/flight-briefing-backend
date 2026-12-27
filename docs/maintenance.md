@@ -118,6 +118,8 @@ Operators supply the production reference seed YAML file out of band and load it
 | `role` | yes | `own`, `reference` or `taf` |
 | `note` | no | Optional pin note |
 
+The default pins are read live from the current version of an enabled seed, so a changed pin reaches every user with the next load. A user's own pins for an aerodrome replace the defaults of that aerodrome. A disabled seed gives no defaults.
+
 ### Sourcing and Verifying Seed Values
 
 Operators compile the external seed file from the national eAIP for their tracked aerodromes only and verify each edition before loading it:
@@ -141,7 +143,7 @@ Every briefing snapshot pins the active reference seed in `app.snapshot_referenc
 
 `flight-briefing-backend seed --check --file <path>` shows what a load of the file would change and writes nothing. It runs in a PostgreSQL `READ ONLY` transaction without the seed advisory lock and refuses what a load refuses, `--allow-older` included.
 
-The report on stdout names the edition and validity dates of the file, with those in use where they differ, and every added, removed and changed aerodrome, runway, station and default station pin of the current version, changed ones with their field names. It also reports what a load changes besides these records: the source manifest, which a load sets to `enabled`, mode `manual`, status `ok` and no error, and the number of default station pins added for users who have none. The order of `reports` and `fuel_grades` is not compared. Records are matched by ICAO code, for runways also by designator and usage and for pins by aerodrome and station, so a new key shows as removed and added. Logs and refusals go to stderr.
+The report on stdout names the edition and validity dates of the file, with those in use where they differ, and every added, removed and changed aerodrome, runway, station and default station pin of the current version, changed ones with their field names. It also reports what a load changes in the source manifest, which a load sets to `enabled`, mode `manual`, status `ok` and no error. The order of `reports` and `fuel_grades` is not compared. Records are matched by ICAO code, for runways also by designator and usage and for pins by aerodrome and station, so a new key shows as removed and added. Logs and refusals go to stderr.
 
 ```bash
 DB_OWNER_URL=<url> flight-briefing-backend seed --check --file <path>

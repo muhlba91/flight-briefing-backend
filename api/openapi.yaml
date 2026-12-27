@@ -176,6 +176,9 @@ paths:
     get:
       operationId: listStationPins
       summary: List the user's weather station pins
+      description: >-
+        Per aerodrome, the user's own pins or otherwise the current seed defaults. The `id` of a default pin is
+        the same for all users and changes with each seed edition.
       parameters:
         - name: aerodrome_icao
           in: query

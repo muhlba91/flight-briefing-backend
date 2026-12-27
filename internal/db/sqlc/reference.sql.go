@@ -415,7 +415,7 @@ SELECT
     s.reports,
     s.hours,
     s.taf_validity_h
-FROM app.station_pin p
+FROM app.effective_station_pin p
 JOIN reference.source_manifest m ON m.source = 'seed'
 JOIN reference.station s ON s.version_id = m.current_version_id AND s.icao = p.station_icao
 WHERE p.user_id = $1 AND p.aerodrome_icao = $2

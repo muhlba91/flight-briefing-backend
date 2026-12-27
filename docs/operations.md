@@ -12,7 +12,7 @@ Production uses two dedicated non-superuser PostgreSQL 19 roles, matching the st
 The initial schema migration fails if `flight_briefing_app` does not already exist. The migrations grant it:
 
 - `USAGE` on `public` and `SELECT` on `public.goose_db_version` (for `/readyz`)
-- Read-only `SELECT` on `reference.*`
+- Read-only `SELECT` on `reference.*` and `app.effective_station_pin`
 - Scoped DML on `app.*` with column-level `UPDATE` on `app.app_user`, `app.session`, `app.aircraft_type_revision`, `app.registration_revision`, `app.briefing_job` and `app.flight_briefing_sequence`, and `DELETE` on `app.session` for the cleanup of expired sessions
 - No DDL privileges and no `UPDATE` privilege on the five immutable snapshot tables
 
@@ -146,7 +146,7 @@ The frontend and backend share one public HTTPS origin behind the ingress or gat
 
 Every rollout executes the three subcommands from the same container image in order:
 
-1. **`migrate` (init container):** run `flight-briefing-backend migrate` with `DB_OWNER_URL`. `goose`'s PostgreSQL session locker serializes concurrent init containers safely. Migrations stay expand-and-contract compatible with the previous pod version.
+1. **`migrate` (init container):** run `flight-briefing-backend migrate` with `DB_OWNER_URL`. `goose`'s PostgreSQL session locker serializes concurrent init containers safely. Migrations stay expand-and-contract compatible with the previous pod version, except 0009 (see the warning on live default station pins).
 2. **`seed` (job or post-migrate step):** mount the operator-supplied reference seed YAML file (no seed file is baked into the image) and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL`. Only a file with `status: verified` loads; `seed --check` with the same arguments shows the changes first and writes nothing, see [`maintenance.md`](maintenance.md#checking-a-seed-file).
 3. **`serve` (application container):** run `flight-briefing-backend serve` with `DB_APP_URL`. The server starts at once, and the briefing job worker waits for the schema of the binary's version. `/readyz` returns 503 while the database schema version is older than the binary's embedded migrations and 200 once current (a newer schema version is accepted). Before the first seed loads, `/readyz` returns 200 while `/status` reports `missing`.
 
@@ -157,6 +157,17 @@ Every rollout executes the three subcommands from the same container image in or
 > [!WARNING]
 > Upgrade to named trusted proxies: all users of a gateway which is not on loopback share one limit on `/api/auth/*`.
 > Name it in `TRUSTED_PROXIES` before the new version starts.
+
+> [!WARNING]
+> Upgrade to live default station pins: after `migrate`, an older instance rates without pins, and its logins and `seed` runs copy pins back, which then replace newer defaults.
+> Stop all older instances before `migrate`. After a rollback, run the older version's `seed` to give existing users pins.
+> Once no older instance runs again, delete copied pins if an older instance ran after `migrate` or after a rollback: `migrate` does not delete them a second time.
+> This statement, run as the owner, removes all stored pins, so that the live defaults apply.
+> Then tell the affected users to refresh flights which were briefed with copied pins or between the migration and this repair, as nothing marks them:
+>
+> ```sql
+> DELETE FROM app.station_pin;
+> ```
 
 ## Reference Seed Rollback
 

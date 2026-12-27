@@ -71,10 +71,6 @@ type SeedCheck struct {
 	Changes []SeedChange
 	// Manifest is the source manifest entry in use, nil if there is none.
 	Manifest *SeedManifest
-	// UsersWithoutPins is the number of users who have no station pins.
-	UsersWithoutPins int
-	// UserPins is the number of station pins a load adds for these users.
-	UserPins int
 }
 
 // String returns the check as plain text lines.
@@ -108,11 +104,6 @@ func (c SeedCheck) String() string {
 		out.WriteString("\n")
 	}
 	c.writeManifest(&out)
-	if c.UserPins == 0 {
-		out.WriteString("no user pins added\n")
-	} else {
-		fmt.Fprintf(&out, "added user pins: %d (users without pins: %d)\n", c.UserPins, c.UsersWithoutPins)
-	}
 	return out.String()
 }
 
@@ -233,11 +224,6 @@ func checkValidatedSeed(
 		if check.Manifest, readErr = readSeedManifest(txCtx, tx); readErr != nil {
 			return readErr
 		}
-		if check.UsersWithoutPins, readErr = countUsersWithoutPins(txCtx, tx); readErr != nil {
-			return readErr
-		}
-		// the backfill of a load gives each of them the pins of the file
-		check.UserPins = check.UsersWithoutPins * len(doc.StationPins)
 
 		var diffErr error
 		check.Changes, diffErr = diffSeed(loaded, canonicalSeedPayload{
@@ -268,21 +254,6 @@ func readSeedManifest(ctx context.Context, tx pgx.Tx) (*SeedManifest, error) {
 		return nil, fmt.Errorf("failed to query seed source manifest: %w", err)
 	}
 	return &m, nil
-}
-
-// countUsersWithoutPins counts the users of backfillDefaultStationPins.
-func countUsersWithoutPins(ctx context.Context, tx pgx.Tx) (int, error) {
-	var users int
-	err := tx.QueryRow(
-		ctx,
-		`SELECT count(*)
-		 FROM app.app_user u
-		 WHERE NOT EXISTS (SELECT 1 FROM app.station_pin sp WHERE sp.user_id = u.id)`,
-	).Scan(&users)
-	if err != nil {
-		return 0, fmt.Errorf("failed to count users without station pins: %w", err)
-	}
-	return users, nil
 }
 
 // readCurrentSeed returns the seed in use in the canonical form of the loader, nil and empty if none is loaded.
