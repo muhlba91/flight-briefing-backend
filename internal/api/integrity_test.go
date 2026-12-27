@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,9 +20,11 @@ import (
 
 	"github.com/muhlba91/flight-briefing-backend/internal/api"
 	"github.com/muhlba91/flight-briefing-backend/internal/auth"
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 )
 
 const (
@@ -407,4 +411,59 @@ func TestAPI_TransactionLimitAnswers503(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, got.StatusCode)
 	assert.Equal(t, api.Error{Message: http.StatusText(http.StatusServiceUnavailable)}, got.Body)
 	assert.Contains(t, logs.String(), db.ErrTxLimit.Error())
+}
+
+// deleteTracer runs remove once, before the first statement which holds query.
+type deleteTracer struct {
+	once   sync.Once
+	query  string
+	remove func()
+}
+
+func (d *deleteTracer) TraceQueryStart(
+	ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData,
+) context.Context {
+	if strings.Contains(data.SQL, d.query) {
+		d.once.Do(d.remove)
+	}
+	return ctx
+}
+
+func (d *deleteTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestAPI_AircraftDeletedWhileAFlightIsCreated(t *testing.T) {
+	for name, query := range map[string]string{
+		"before its type revision is read":         "GetLatestAircraftTypeRevisionIncludingDeleted",
+		"before its registration revision is read": "GetLatestRegistrationRevisionIncludingDeleted",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newIntegrityEnv(t)
+			typeID, regID := e.aircraft(t)
+			config := e.app.Config()
+			config.ConnConfig.Tracer = &deleteTracer{query: query, remove: func() {
+				deleted, err := e.h.DeleteRegistration(e.ctx, api.DeleteRegistrationRequestObject{Id: regID})
+				require.NoError(t, err)
+				assert.IsType(t, api.DeleteRegistration204Response{}, deleted)
+				deletedType, err := e.h.DeleteAircraftType(e.ctx, api.DeleteAircraftTypeRequestObject{Id: typeID})
+				require.NoError(t, err)
+				assert.IsType(t, api.DeleteAircraftType204Response{}, deletedType)
+			}}
+			traced, err := pgxpool.NewWithConfig(context.Background(), config)
+			require.NoError(t, err)
+			t.Cleanup(traced.Close)
+			loadedRules, err := rules.Load()
+			require.NoError(t, err)
+			svc := briefing.NewService(traced, loadedRules, nil, nil, "test", logging.New(io.Discard))
+			h := withJobs(t, api.NewHandler(traced, logging.New(io.Discard)), svc)
+			response, err := h.CreateFlight(e.ctx, api.CreateFlightRequestObject{Body: &api.CreateFlightRequest{
+				TargetAerodrome: "LZZ1", EtdUtc: time.Now().Add(2 * time.Hour), RegistrationId: &regID,
+			}})
+
+			require.NoError(t, err)
+			notFound, ok := response.(api.CreateFlight404JSONResponse)
+			require.True(t, ok, "%T", response)
+			require.NotNil(t, notFound.Code)
+			assert.Equal(t, api.ErrorCodeRegistrationNotFound, *notFound.Code)
+		})
+	}
 }
