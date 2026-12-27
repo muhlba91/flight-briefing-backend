@@ -281,7 +281,7 @@ func TestAPI_EndToEnd(t *testing.T) {
 		CSRFToken: "csrf-token-b",
 	})
 
-	// fix handler clock inside seed validity window (2026-12-25..2027-01-20)
+	// fix handler clock inside seed validity window (2026-12-25..2999-12-31)
 	h := api.NewHandler(appPool, logging.New(io.Discard)).WithClock(func() time.Time {
 		return time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	})

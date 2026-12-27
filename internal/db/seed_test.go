@@ -43,7 +43,7 @@ origin: seed
 status: verified
 airac_edition: "261225-null-hours"
 edition_valid_from: "2026-12-25"
-edition_valid_to: "2027-01-20"
+edition_valid_to: "2999-12-31"
 aerodromes:
   - icao: LZZ1
     name: Alpha
@@ -107,7 +107,7 @@ origin: seed
 status: verified
 airac_edition: "261225-null-hours"
 edition_valid_from: "2026-12-25"
-edition_valid_to: "2027-01-20"
+edition_valid_to: "2999-12-31"
 aerodromes:
   - icao: LZZ1
     name: Alpha
@@ -162,7 +162,7 @@ origin: seed
 status: verified
 airac_edition: "261225-empty-note"
 edition_valid_from: "2026-12-25"
-edition_valid_to: "2027-01-20"
+edition_valid_to: "2999-12-31"
 aerodromes:
   - icao: LZZ1
     name: Alpha
@@ -216,7 +216,7 @@ func TestLoadSeedBytes_HardenedValidation(t *testing.T) {
 
 	const (
 		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
-			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n"
+			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2999-12-31\"\n"
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
 			"lat: 46.5, lon: 10.5, elevation_ft: 800, mag_var_deg: 4.0, own_metar: true, own_taf: true}\n"
@@ -677,8 +677,8 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 
 	// 2. re-running same edition with reordered fuel_grades/reports and extended valid_to succeeds
 	extendedYAML := strings.NewReplacer(
-		`edition_valid_to: "2027-01-20"`,
-		"edition_valid_to: \"2027-03-31\"\nedition_note: Extended validity window",
+		`edition_valid_to: "2999-12-31"`,
+		"edition_valid_to: \"3000-03-31\"\nedition_note: Extended validity window",
 		"    fuel_grades:\n      - AVGAS 100LL\n      - JET A1",
 		"    fuel_grades:\n      - JET A1\n      - AVGAS 100LL",
 		"    reports:\n      - metar\n      - taf",
@@ -686,7 +686,7 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 	).Replace(fixtureYAML)
 	extSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(extendedYAML), db.SeedOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, "2027-03-31", extSummary.ValidTo)
+	assert.Equal(t, "3000-03-31", extSummary.ValidTo)
 
 	afterExtend, err := queries.GetSourceManifestWithVersion(ctx, "seed")
 	require.NoError(t, err)
@@ -699,7 +699,7 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 	assert.Equal(t, initialHash, *afterExtend.VersionHash)
 	assert.Equal(t, initialHash, *afterExtend.Sha256)
 	assert.Equal(t, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC), afterExtend.ValidFrom.UTC())
-	assert.Equal(t, time.Date(2027, 3, 31, 0, 0, 0, 0, time.UTC), afterExtend.ValidTo.UTC())
+	assert.Equal(t, time.Date(3000, 3, 31, 0, 0, 0, 0, time.UTC), afterExtend.ValidTo.UTC())
 
 	// aerodrome and runway UUIDs are preserved untouched
 	assert.Equal(t, initialAerodromeIDs, querySeedAerodromeIDs(ctx, t, ownerPool, initialVersionID))

@@ -147,7 +147,7 @@ Every briefing snapshot pins the active reference seed in `app.snapshot_referenc
 
 ## Synthetic Development Fixture (`deploy/dev/seed-fixture.yaml`)
 
-`deploy/dev/seed-fixture.yaml` provides an invented dataset of three aerodromes (`LZZ1` to `LZZ3`) and four weather stations using the exact seed schema above. It is used by local `make run` development, `podman compose --profile container` smoke tests and PostgreSQL integration tests. Its validity window starts on `2026-12-25` and ends on `2027-01-20`, so local runs with flight dates before `2026-12-25` show the seed as not yet effective and runs after `2027-01-20` show it as expired.
+`deploy/dev/seed-fixture.yaml` provides an invented dataset of three aerodromes (`LZZ1` to `LZZ3`) and four weather stations using the exact seed schema above. It is used by local `make run` development, `podman compose --profile container` smoke tests and PostgreSQL integration tests. Its validity window starts on `2026-12-25` and ends on `2999-12-31` (until `23:59:59` UTC), so local runs with flight dates before `2026-12-25` show the seed as not yet effective. A test which needs an expired seed sets its own dates.
 
 ### Upkeep and Safeguards
 
