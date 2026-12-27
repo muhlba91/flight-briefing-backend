@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -449,4 +451,94 @@ func TestFlights_ChangedProfilesWithoutSnapshot(t *testing.T) {
 	e.saveMinima(t, p, minima.RevNo, minima.Data)
 	e.saveType(t, p, a, secondXwind)
 	e.requireChanged(t, p, queued.Id)
+}
+
+func TestFlights_ChangedProfilesReferenceData(t *testing.T) {
+	e := newProfilesEnv(t).withWorker(t)
+	p := e.pilot(t, "reference")
+	flightID := e.flight(t, p, nil)
+	e.requireChanged(t, p, flightID)
+
+	exec := func(sql string) {
+		_, err := e.ownerPool.Exec(p.ctx, sql)
+		require.NoError(t, err)
+	}
+	load := func(oldNew ...string) { loadFixture(t, e.ownerPool, oldNew...) }
+
+	// the hash leaves out the end date: only an earlier end than the one the snapshot used counts
+	const end = `edition_valid_to: "2999-12-31"`
+	load(end, `edition_valid_to: "3000-01-31"`)
+	e.requireChanged(t, p, flightID)
+	load(end, `edition_valid_to: "2999-11-30"`)
+	e.requireChanged(t, p, flightID, api.ChangedProfileReferenceData)
+	load(end, end)
+	e.requireChanged(t, p, flightID)
+
+	exec(`ALTER TABLE app.briefing_snapshot DISABLE TRIGGER USER;
+		UPDATE app.briefing_snapshot SET computed = computed - 'seed_valid_to';
+		ALTER TABLE app.briefing_snapshot ENABLE TRIGGER USER`)
+	e.requireChanged(t, p, flightID, api.ChangedProfileReferenceData)
+	refreshFlight(p.ctx, t, e.h, flightID)
+	e.requireChanged(t, p, flightID)
+
+	exec(`UPDATE reference.source_manifest SET enabled = false`)
+	e.requireChanged(t, p, flightID, api.ChangedProfileReferenceData)
+	exec(`UPDATE reference.source_manifest SET enabled = true`)
+	e.requireChanged(t, p, flightID)
+
+	// a missing citation counts as changed
+	exec(`SET LOCAL app.delete_reason = 'retention'; DELETE FROM app.snapshot_reference WHERE kind = 'reference'`)
+	e.requireChanged(t, p, flightID, api.ChangedProfileReferenceData)
+	refreshFlight(p.ctx, t, e.h, flightID)
+	e.requireChanged(t, p, flightID)
+
+	exec(`UPDATE reference.reference_version SET hash = 'other'`)
+	e.requireChanged(t, p, flightID, api.ChangedProfileReferenceData)
+	refreshFlight(p.ctx, t, e.h, flightID)
+	e.requireChanged(t, p, flightID)
+
+	load(`airac_edition: "261225-dev"`, `airac_edition: "261225-dev-r2"`)
+	e.requireChanged(t, p, flightID, api.ChangedProfileReferenceData)
+
+	minima := e.minima(t, p)
+	minima.Data.PersonalMinima.VisibilityGreenMinKm++
+	e.saveMinima(t, p, minima.RevNo, minima.Data)
+	e.requireChanged(t, p, flightID, api.ChangedProfilePersonalMinima, api.ChangedProfileReferenceData)
+	refreshFlight(p.ctx, t, e.h, flightID)
+	e.requireChanged(t, p, flightID)
+}
+
+func TestFlights_ChangedProfilesReferenceDataOfARoute(t *testing.T) {
+	e := newJobsEnv(t, nil)
+	ownerPool, err := db.OpenPool(e.ctx, os.Getenv("DB_OWNER_URL"))
+	require.NoError(t, err)
+	t.Cleanup(ownerPool.Close)
+	send := e.signIn(e.ctx, t, "route-reference")
+	regID := e.routeAircraft(t, "ZZR", "ZZ-REF1", true, true)
+	e.run(t)
+
+	flightID := createRoute(t, send, routeRequest(regID, nil)).Id
+	require.Equal(t, api.BriefingJobStateSucceeded, awaitRun(e.ctx, t, e.h, flightID).State)
+	assert.Empty(t, sentFlight(t, send, flightID).ChangedProfiles)
+
+	loadFixture(t, ownerPool, `airac_edition: "261225-dev"`, `airac_edition: "261225-dev-r2"`)
+	assert.Equal(
+		t,
+		[]api.ChangedProfile{api.ChangedProfileReferenceData},
+		sentFlight(t, send, flightID).ChangedProfiles,
+	)
+}
+
+// loadFixture loads the seed fixture with the given replacements, each of which must match.
+func loadFixture(t *testing.T, ownerPool *pgxpool.Pool, oldNew ...string) {
+	t.Helper()
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "seed-fixture.yaml"))
+	require.NoError(t, err)
+	for i := 0; i < len(oldNew); i += 2 {
+		require.Contains(t, string(raw), oldNew[i])
+	}
+	_, err = db.LoadSeedBytes(context.Background(), ownerPool,
+		[]byte(strings.NewReplacer(oldNew...).Replace(string(raw))), db.SeedOptions{})
+	require.NoError(t, err)
 }

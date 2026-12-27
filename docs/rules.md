@@ -35,7 +35,7 @@ The app shows a stored `green` as `purple` `stale` in these cases:
 - A read of the briefing or a refresh failed. A refresh request changes no rating by itself: it stays when the request is refused for a cooldown (`refresh_cooldown`), a full queue (`briefing_queue_full`) or missing reference data (`reference_data_missing`), or is not sent because the app is offline. A refused session makes it `stale`, and in every other case what the next read of the flight reports counts.
 - A run has not been confirmed by the server for 2 minutes, or should have ended: 30 s after its `expires_at`, or at `expires_at` while offline.
 - Another briefing than the reported one is shown.
-- The profiles changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again.
+- The profiles or reference data changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again.
 - A change of the departure time, aircraft or alternate got no answer and the flight has not been read since.
 - The device clock is skewed, or the session has expired.
 
@@ -175,10 +175,11 @@ When a departure window has already ended (`etd_utc + etd_after_min < now_utc`),
 
 ## Changed Profiles
 
-A snapshot is rated with the personal minima and aircraft data of its time. Flight list and detail name in `changed_profiles` what differs from the latest snapshot ([`adr/0014-flight-answers-report-changed-profiles.md`](adr/0014-flight-answers-report-changed-profiles.md)), and clients do not show a `green` while the list is not empty.
+A snapshot is rated with the personal minima, aircraft data and reference data of its time. Flight list and detail name in `changed_profiles` what differs from the latest snapshot ([`adr/0014-flight-answers-report-changed-profiles.md`](adr/0014-flight-answers-report-changed-profiles.md), [`adr/0018-changed-reference-data-counts-as-a-change.md`](adr/0018-changed-reference-data-counts-as-a-change.md)), and clients do not show a `green` while the list is not empty.
 
 - `personal_minima`: the hash of the current minima differs from the one in the snapshot, or minima exist now and the snapshot used the default values.
 - `aircraft`: the hash or the `unverified` state of the current aircraft type or registration revision differs from the snapshot. It is never set without a registration. Deleted registrations and types are resolved as in a refresh.
+- `reference_data`: the snapshot does not cite the current version of an enabled seed with its hash, or that version now ends before the date the snapshot used. A missing citation or date counts too. An extended end date is not reported.
 
 Without a snapshot the list is empty.
 

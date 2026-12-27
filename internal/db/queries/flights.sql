@@ -30,7 +30,7 @@ WHERE id = $1 AND user_id = $2
 FOR UPDATE;
 
 -- name: ListFlightsByUser :many
--- the detail of a flight reads minima_changed and aircraft_changed here too, so that list and detail cannot differ
+-- the detail of a flight reads the three changed flags here too, so that list and detail cannot differ
 SELECT
     f.id,
     f.user_id,
@@ -140,7 +140,19 @@ SELECT
                AND sr.unverified = (reg_rev.status = 'unverified')
             WHERE r.id = f.registration_id AND r.user_id = f.user_id
         )
-    ))::boolean AS aircraft_changed
+    ))::boolean AS aircraft_changed,
+    -- unchanged only when the snapshot cites the current version of an enabled seed with its hash, so that a missing
+    -- citation counts as a change. the hash leaves out the end date, so that the version must also not end before the
+    -- date which the snapshot used. without that date the comparison is null and counts as a change
+    (latest.id IS NOT NULL AND NOT EXISTS (
+        SELECT 1
+        FROM app.snapshot_reference sr
+        JOIN reference.source_manifest sm
+            ON sm.source = 'seed' AND sm.enabled AND sm.current_version_id = sr.ref_id
+        JOIN reference.reference_version rv ON rv.id = sm.current_version_id AND rv.hash = sr.hash
+            AND rv.valid_to >= (latest.computed ->> 'seed_valid_to')::date
+        WHERE sr.snapshot_id = latest.id AND sr.kind = 'reference'
+    ))::boolean AS reference_data_changed
 FROM app.flight f
 LEFT JOIN app.briefing_snapshot latest
     ON latest.flight_id = f.id
