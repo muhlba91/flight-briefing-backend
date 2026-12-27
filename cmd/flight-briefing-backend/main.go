@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -41,37 +44,55 @@ var errUnknownCommand = errors.New("unknown command")
 
 // main is the entry point of the application.
 func main() {
-	logger := logging.New(os.Stdout)
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// the first signal restores the default handling, so that a second one ends the process
 	context.AfterFunc(ctx, stop)
-	err := run(ctx, os.Args[1:])
+	logOutput, err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 
 	if err != nil {
-		logger.Error("failed to run", slog.Any(logging.KeyError, err))
+		logging.New(logOutput).Error("failed to run", slog.Any(logging.KeyError, err))
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string) error {
+// run executes the command and returns the writer of the log lines, which is stderr where stdout carries the
+// result of the command.
+func run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer) (io.Writer, error) {
 	cli, err := configuration.Parse(args)
 	if err != nil {
-		return fmt.Errorf("failed to parse configuration: %w", err)
+		logOutput := stdout
+		if namesSeedCheck(args) {
+			logOutput = stderr
+		}
+		return logOutput, fmt.Errorf("failed to parse configuration: %w", err)
 	}
-	logger := logging.NewWithLevel(os.Stdout, cli.LogLevel)
+	logOutput := stdout
+	if cli.Command == configuration.CommandSeed && cli.Seed.Check {
+		logOutput = stderr
+	}
+	logger := logging.NewWithLevel(logOutput, cli.LogLevel)
 
 	switch cli.Command {
 	case configuration.CommandMigrate:
-		return runMigrate(ctx, logger, cli.Migrate)
+		return logOutput, runMigrate(ctx, logger, cli.Migrate)
 	case configuration.CommandSeed:
-		return runSeed(ctx, logger, cli.Seed)
+		if cli.Seed.Check {
+			return logOutput, runSeedCheck(ctx, logger, cli.Seed, stdout)
+		}
+		return logOutput, runSeed(ctx, logger, cli.Seed)
 	case configuration.CommandServe:
-		return runServe(ctx, logger, cli.Serve)
+		return logOutput, runServe(ctx, logger, cli.Serve)
 	default:
-		return fmt.Errorf("%w: %q", errUnknownCommand, cli.Command)
+		return logOutput, fmt.Errorf("%w: %q", errUnknownCommand, cli.Command)
 	}
+}
+
+// namesSeedCheck reports whether the arguments ask for a seed check, for a failed parse which names no command.
+func namesSeedCheck(args []string) bool {
+	return slices.Contains(args, "seed") && slices.ContainsFunc(args, func(arg string) bool {
+		return arg == "--check" || strings.HasPrefix(arg, "--check=")
+	})
 }
 
 func runMigrate(ctx context.Context, logger *slog.Logger, cfg configuration.MigrateConfig) error {
@@ -102,6 +123,26 @@ func runSeed(ctx context.Context, logger *slog.Logger, cfg configuration.SeedCon
 		slog.Int(logging.KeyStations, summary.Stations),
 		slog.Int(logging.KeyDefaultPins, summary.DefaultPins),
 	)
+	return nil
+}
+
+func runSeedCheck(
+	ctx context.Context,
+	logger *slog.Logger,
+	cfg configuration.SeedConfig,
+	output io.Writer,
+) error {
+	logger.InfoContext(ctx, "checking reference seed",
+		slog.String(logging.KeyVersion, Version), slog.String(logging.KeyGitsha, Gitsha))
+	check, err := db.CheckSeedFile(ctx, cfg.DatabaseOwnerURL, cfg.File, db.SeedOptions{
+		AllowOlder: cfg.AllowOlder,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to check reference seed: %w", err)
+	}
+	if _, err = io.WriteString(output, check.String()); err != nil {
+		return fmt.Errorf("failed to write the reference seed check: %w", err)
+	}
 	return nil
 }
 

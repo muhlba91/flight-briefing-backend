@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -34,9 +35,13 @@ const (
 	// acquired exclusively by seed loads and shared by briefing snapshot persistence.
 	SeedAdvisoryLockKey int64 = 0x6662736565640001
 
-	seedSource                = "seed"
-	seedStatusVerified        = "verified"
-	maxSeedYAMLDepth          = 32
+	seedSource         = "seed"
+	seedStatusVerified = "verified"
+	seedManifestMode   = "manual"
+	seedManifestStatus = "ok"
+	maxSeedYAMLDepth   = 32
+	// the edition and the runway designator are part of a unique index, which refuses long values only on insert.
+	maxSeedKeyBytes           = 64
 	maxSeedYAMLNodes          = 100000
 	defaultMagVarDeg          = 5.0
 	designatorHeadingScale    = 10.0
@@ -308,12 +313,7 @@ type canonicalSeedStationPin struct {
 // filePath: The filesystem path to the reference seed YAML file.
 // opts: Optional seed loading behavior.
 func LoadSeedFile(ctx context.Context, databaseURL string, filePath string, opts SeedOptions) (SeedSummary, error) {
-	cleaned := strings.TrimSpace(filePath)
-	if cleaned == "" {
-		return SeedSummary{}, ErrEmptySeedFile
-	}
-
-	raw, err := readSeedFileBounded(filepath.Clean(cleaned))
+	raw, err := readSeedFile(filePath)
 	if err != nil {
 		return SeedSummary{}, err
 	}
@@ -323,15 +323,12 @@ func LoadSeedFile(ctx context.Context, databaseURL string, filePath string, opts
 		return SeedSummary{}, err
 	}
 
-	pool, err := OpenPool(ctx, databaseURL)
+	pool, err := openSeedPool(ctx, databaseURL)
 	if err != nil {
 		return SeedSummary{}, err
 	}
 	defer pool.Close()
 
-	if err = Ping(ctx, pool); err != nil {
-		return SeedSummary{}, err
-	}
 	return loadValidatedSeed(ctx, pool, doc, validFrom, validTo, opts)
 }
 
@@ -383,7 +380,7 @@ func loadValidatedSeed(
 			return orderErr
 		}
 
-		existingID, citedSameHash, checkErr := checkExistingSeedVersion(txCtx, tx, doc, contentHash)
+		existingID, citedSameHash, checkErr := checkExistingSeedVersion(txCtx, tx, doc, contentHash, " FOR UPDATE")
 		if checkErr != nil {
 			return checkErr
 		}
@@ -446,7 +443,16 @@ func upsertFullSeedVersion(
 }
 
 func canonicalSeedContentHash(doc *seedDocument, validFrom time.Time) (string, error) {
-	payload := canonicalSeedPayload{
+	encoded, err := json.Marshal(canonicalSeed(doc, validFrom))
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal canonical seed payload: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func canonicalSeed(doc *seedDocument, validFrom time.Time) canonicalSeedPayload {
+	return canonicalSeedPayload{
 		Source:           doc.Source,
 		Origin:           doc.Origin,
 		AiracEdition:     doc.AiracEdition,
@@ -456,12 +462,6 @@ func canonicalSeedContentHash(doc *seedDocument, validFrom time.Time) (string, e
 		Stations:         canonicalSeedStations(doc.Stations),
 		StationPins:      canonicalSeedStationPins(doc.StationPins),
 	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal canonical seed payload: %w", err)
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 func canonicalSeedAerodromes(src []seedAerodrome) []canonicalSeedAerodrome {
@@ -709,6 +709,26 @@ func normalizeZeroPtr(v *float64) *float64 {
 	return &n
 }
 
+func readSeedFile(filePath string) ([]byte, error) {
+	cleaned := strings.TrimSpace(filePath)
+	if cleaned == "" {
+		return nil, ErrEmptySeedFile
+	}
+	return readSeedFileBounded(filepath.Clean(cleaned))
+}
+
+func openSeedPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	pool, err := OpenPool(ctx, databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	if err = Ping(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return pool, nil
+}
+
 func readSeedFileBounded(path string) ([]byte, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -761,6 +781,9 @@ func parseAndValidateSeed(rawYAML []byte) (*seedDocument, time.Time, time.Time, 
 	if err != nil {
 		return nil, time.Time{}, time.Time{}, err
 	}
+	if err = validateSeedStorable(&doc, validFrom); err != nil {
+		return nil, time.Time{}, time.Time{}, err
+	}
 	return &doc, validFrom, validTo, nil
 }
 
@@ -810,6 +833,10 @@ func inspectSeedYAMLNode(node *yaml.Node, depth int, count *int) error {
 	if node.Kind == yaml.AliasNode {
 		return ErrSeedYAMLAliasForbidden
 	}
+	// binary values may decode to bytes which the database refuses only on insert
+	if node.ShortTag() == "!!binary" {
+		return fmt.Errorf("%w: !!binary values are not allowed", ErrInvalidSeedData)
+	}
 	nextDepth := depth
 	if node.Kind != yaml.DocumentNode {
 		nextDepth = depth + 1
@@ -857,6 +884,59 @@ func validateSeedDocument(doc *seedDocument) (time.Time, time.Time, error) {
 	return validFrom, validTo, nil
 }
 
+// validateSeedStorable refuses the values which PostgreSQL would only refuse on insert: integers outside the
+// columns and NUL in texts.
+func validateSeedStorable(doc *seedDocument, validFrom time.Time) error {
+	for _, ad := range doc.Aerodromes {
+		if !fitsInt32(ad.ElevationFt, ad.MagVarYear) {
+			return fmt.Errorf("%w: integer outside the 32-bit range on aerodrome %q", ErrInvalidSeedData, ad.ICAO)
+		}
+	}
+	for _, rwy := range doc.Runways {
+		if !fitsInt32(rwy.LengthM, rwy.WidthM, rwy.DisplacedThresholdM, rwy.ThresholdElevationFt) {
+			return fmt.Errorf(
+				"%w: integer outside the 32-bit range on runway %q %q",
+				ErrInvalidSeedData,
+				rwy.AerodromeICAO,
+				rwy.Designator,
+			)
+		}
+	}
+	for _, st := range doc.Stations {
+		if !fitsInt32(st.ElevationFt, st.TAFValidityH) {
+			return fmt.Errorf("%w: integer outside the 32-bit range on station %q", ErrInvalidSeedData, st.ICAO)
+		}
+	}
+
+	// the canonical content holds every text which a load stores
+	encoded, err := json.Marshal(canonicalSeed(doc, validFrom))
+	if err != nil {
+		return fmt.Errorf("failed to marshal canonical seed payload: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	for {
+		token, tokenErr := decoder.Token()
+		if errors.Is(tokenErr, io.EOF) {
+			return nil
+		}
+		if tokenErr != nil {
+			return fmt.Errorf("failed to read canonical seed payload: %w", tokenErr)
+		}
+		if text, ok := token.(string); ok && strings.ContainsRune(text, 0) {
+			return fmt.Errorf("%w: NUL character in %q", ErrInvalidSeedData, text)
+		}
+	}
+}
+
+func fitsInt32(values ...*int) bool {
+	for _, v := range values {
+		if v != nil && (*v < math.MinInt32 || *v > math.MaxInt32) {
+			return false
+		}
+	}
+	return true
+}
+
 func validateSeedHeader(doc *seedDocument) (time.Time, time.Time, error) {
 	if doc.Source != seedSource {
 		return time.Time{}, time.Time{}, fmt.Errorf("%w: unexpected source %q", ErrInvalidSeedData, doc.Source)
@@ -878,6 +958,10 @@ func validateSeedHeader(doc *seedDocument) (time.Time, time.Time, error) {
 	doc.AiracEdition = strings.TrimSpace(doc.AiracEdition)
 	if doc.AiracEdition == "" {
 		return time.Time{}, time.Time{}, fmt.Errorf("%w: airac_edition must not be empty", ErrInvalidSeedData)
+	}
+	if len(doc.AiracEdition) > maxSeedKeyBytes {
+		return time.Time{}, time.Time{}, fmt.Errorf(
+			"%w: airac_edition is longer than %d bytes", ErrInvalidSeedData, maxSeedKeyBytes)
 	}
 
 	validFrom, err := time.Parse(time.DateOnly, doc.EditionValidFrom)
@@ -1322,6 +1406,10 @@ func validateSeedRunway(rwy seedRunway, magVars map[string]float64) error {
 	if strings.TrimSpace(rwy.Designator) == "" {
 		return fmt.Errorf("%w: empty designator on runway for %q", ErrInvalidSeedData, rwy.AerodromeICAO)
 	}
+	if len(rwy.Designator) > maxSeedKeyBytes {
+		return fmt.Errorf("%w: designator longer than %d bytes on runway for %q",
+			ErrInvalidSeedData, maxSeedKeyBytes, rwy.AerodromeICAO)
+	}
 	if strings.TrimSpace(rwy.Surface) == "" {
 		return fmt.Errorf("%w: empty surface on runway %q %q", ErrInvalidSeedData, rwy.AerodromeICAO, rwy.Designator)
 	}
@@ -1605,6 +1693,7 @@ func checkExistingSeedVersion(
 	tx pgx.Tx,
 	doc *seedDocument,
 	contentHash string,
+	rowLock string,
 ) (uuid.UUID, bool, error) {
 	var existingID uuid.UUID
 	var existingHash string
@@ -1612,8 +1701,7 @@ func checkExistingSeedVersion(
 		ctx,
 		`SELECT id, hash
 		 FROM reference.reference_version
-		 WHERE source = $1 AND edition = $2
-		 FOR UPDATE`,
+		 WHERE source = $1 AND edition = $2`+rowLock,
 		doc.Source,
 		doc.AiracEdition,
 	).Scan(&existingID, &existingHash)
@@ -1715,7 +1803,7 @@ func upsertSeedManifest(ctx context.Context, tx pgx.Tx, versionID uuid.UUID, edi
 		ctx,
 		`INSERT INTO reference.source_manifest (
 			source, enabled, mode, status, current_version_id, edition, last_checked_at, last_ok_at, sha256, error
-		 ) VALUES ($1, true, 'manual', 'ok', $2, $3, now(), now(), $4, NULL)
+		 ) VALUES ($1, true, $5, $6, $2, $3, now(), now(), $4, NULL)
 		 ON CONFLICT (source) DO UPDATE
 		 SET enabled = EXCLUDED.enabled,
 		     mode = EXCLUDED.mode,
@@ -1730,6 +1818,8 @@ func upsertSeedManifest(ctx context.Context, tx pgx.Tx, versionID uuid.UUID, edi
 		versionID,
 		edition,
 		hash,
+		seedManifestMode,
+		seedManifestStatus,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to upsert seed source manifest: %w", err)

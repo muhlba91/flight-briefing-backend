@@ -146,7 +146,7 @@ The frontend and backend share one public HTTPS origin behind the ingress or gat
 Every rollout executes the three subcommands from the same container image in order:
 
 1. **`migrate` (init container):** run `flight-briefing-backend migrate` with `DB_OWNER_URL`. `goose`'s PostgreSQL session locker serializes concurrent init containers safely. Migrations stay expand-and-contract compatible with the previous pod version.
-2. **`seed` (job or post-migrate step):** mount the operator-supplied reference seed YAML file (no seed file is baked into the image) and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL`.
+2. **`seed` (job or post-migrate step):** mount the operator-supplied reference seed YAML file (no seed file is baked into the image) and run `flight-briefing-backend seed --file <path>` with `DB_OWNER_URL`. Only a file with `status: verified` loads; `seed --check` with the same arguments [shows the changes](maintenance.md#checking-a-seed-file) first and writes nothing.
 3. **`serve` (application container):** run `flight-briefing-backend serve` with `DB_APP_URL`. `/readyz` returns 503 while the database schema version is older than the binary's embedded migrations and 200 once current (a newer schema version is accepted). Before the first seed loads, `/readyz` returns 200 while `/status` reports `missing`.
 
 > [!WARNING]

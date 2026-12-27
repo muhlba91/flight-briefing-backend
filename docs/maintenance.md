@@ -137,13 +137,23 @@ Every briefing snapshot pins the active reference seed in `app.snapshot_referenc
 - **Fixing a cited edition (`-r2`):** to publish a data correction for an edition already cited by snapshots, bump `airac_edition` to a new identifier such as `<edition>-r2` and re-run `flight-briefing-backend seed --file <path>`.
 - **Rolling back (`--allow-older`):** loading a seed with an earlier `edition_valid_from` than the currently active edition fails by default. Pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) only for an intentional rollback to an earlier edition.
 
+### Checking a Seed File
+
+`flight-briefing-backend seed --check --file <path>` shows what a load of the file would change and writes nothing. It runs in a PostgreSQL `READ ONLY` transaction without the seed advisory lock and refuses what a load refuses, `--allow-older` included.
+
+The report on stdout names the edition and validity dates of the file, with those in use where they differ, and every added, removed and changed aerodrome, runway, station and default station pin of the current version, changed ones with their field names. It also reports what a load changes besides these records: the source manifest, which a load sets to `enabled`, mode `manual`, status `ok` and no error, and the number of default station pins added for users who have none. The order of `reports` and `fuel_grades` is not compared. Records are matched by ICAO code, for runways also by designator and usage and for pins by aerodrome and station, so a new key shows as removed and added. Logs and refusals go to stderr.
+
+```bash
+DB_OWNER_URL=<url> flight-briefing-backend seed --check --file <path>
+```
+
 ### Upkeep and Safeguards
 
 - **Who updates it and when:** the operator updates and loads a new seed file on every 28-day AIRAC cycle or whenever an aerodrome, runway or station changes. Expiry is judged per flight by comparing the UTC days of the checked windows against `[edition_valid_from, edition_valid_to]`; a day outside that range degrades `crosswind`, `tailwind`, `daylight` and non-own `ceiling` to `purple` `incomplete` without blocking briefings.
 - **What to watch out for:**
   - Never commit real national AIP data into the public repository.
   - Follow [Seed Immutability and Rollback](#seed-immutability-and-rollback) before editing a cited edition or rolling back to an older `edition_valid_from` date.
-- **What catches a mistake:** `flight-briefing-backend seed --file <path>` validates the YAML before writing anything inside an exclusive transaction advisory lock. It rejects a `status` other than `verified`, unknown keys at every level (including `hours`), YAML aliases, files over 4 MiB, invalid country codes, missing `own_metar` or `own_taf` flags, malformed or out-of-band VHF frequencies, unclean ATS callsigns, invalid or empty `reports`, malformed `hours` schedules or intervals, non-finite or out-of-range coordinates, invalid runway designators, headings outside the 7-degree designator or 0.15-degree reciprocal tolerances, inconsistent declared distances, duplicate aerodromes, stations, runways or pins, missing cross-references, cited edition content mutations and unintended rollbacks.
+- **What catches a mistake:** `flight-briefing-backend seed --file <path>` validates the YAML before writing anything inside an exclusive transaction advisory lock. It rejects a `status` other than `verified`, `!!binary` values, NUL characters in texts, integers outside the 32-bit range, an edition or runway designator longer than 64 bytes, unknown keys at every level (including `hours`), YAML aliases, files over 4 MiB, invalid country codes, missing `own_metar` or `own_taf` flags, malformed or out-of-band VHF frequencies, unclean ATS callsigns, invalid or empty `reports`, malformed `hours` schedules or intervals, non-finite or out-of-range coordinates, invalid runway designators, headings outside the 7-degree designator or 0.15-degree reciprocal tolerances, inconsistent declared distances, duplicate aerodromes, stations, runways or pins, missing cross-references, cited edition content mutations and unintended rollbacks.
 
 ## Synthetic Development Fixture (`deploy/dev/seed-fixture.yaml`)
 
@@ -151,7 +161,7 @@ Every briefing snapshot pins the active reference seed in `app.snapshot_referenc
 
 ### Upkeep and Safeguards
 
-- **Who updates it and when:** a maintainer refreshes `edition_valid_from` and `edition_valid_to` before `2027-01-20` and updates fixture fields whenever the seed schema adds required columns or validation rules.
+- **Who updates it and when:** a maintainer updates fixture fields whenever the seed schema adds required columns or validation rules.
 - **What to watch out for:** keep every ICAO code (`LZZ*`), aerodrome name, coordinate, frequency and station synthetic. Do not copy real aerodrome entries into the fixture. When shifting `edition_valid_from` or `edition_valid_to`, check date-pinned integration tests in `internal/db` and `internal/api`.
 - **What catches a mistake:** `internal/db` seed tests, `internal/api` flight integration tests and the CI `Container Build` job all load `deploy/dev/seed-fixture.yaml` through the real `seed` loader and fail on any schema or invariant violation. `TestCanonicalSeedHash_MatchesPinnedFixtureDigest` in `internal/db/seed_test.go` pins the canonical SHA-256 digest of `deploy/dev/seed-fixture.yaml` so accidental serialization changes fail CI.
 

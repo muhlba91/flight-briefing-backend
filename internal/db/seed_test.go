@@ -606,47 +606,7 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 	require.Len(t, initialAerodromeIDs, 3)
 	require.Len(t, initialRunwayIDs, 8)
 
-	// insert a flight + briefing snapshot + snapshot_reference citing this reference_version
-	userID := uuid.Must(uuid.NewV7())
-	_, err = queries.UpsertUser(ctx, sqlc.UpsertUserParams{
-		ID: userID, OidcSub: "sub-immutability-test", Email: "immutability@example.test",
-	})
-	require.NoError(t, err)
-
-	target := "LZZ1"
-	flightID := uuid.Must(uuid.NewV7())
-	_, err = queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
-		ID:              flightID,
-		UserID:          userID,
-		TargetAerodrome: &target,
-		EtdUtc:          time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC),
-	})
-	require.NoError(t, err)
-
-	snapID := uuid.Must(uuid.NewV7())
-	_, err = queries.CreateBriefingSnapshot(ctx, sqlc.CreateBriefingSnapshotParams{
-		ID:            snapID,
-		FlightID:      flightID,
-		VersionNo:     1,
-		Trigger:       "create",
-		Overall:       []byte(`{"rating":"green"}`),
-		AutoDirection: []byte(`{"rating":"green"}`),
-		InputsStatus:  []byte(`{}`),
-		FlightParams:  []byte(`{}`),
-		Computed:      []byte(`{}`),
-		AppVersion:    "test",
-	})
-	require.NoError(t, err)
-
-	_, err = queries.CreateSnapshotReference(ctx, sqlc.CreateSnapshotReferenceParams{
-		ID:         uuid.Must(uuid.NewV7()),
-		SnapshotID: snapID,
-		Kind:       "reference",
-		RefID:      &initialVersionID,
-		Label:      "seed 261225-dev",
-		Hash:       initialHash,
-	})
-	require.NoError(t, err)
+	citeCurrentSeed(ctx, t, appPool)
 
 	// 1. re-running same edition with changed aeronautical data fails with ErrSeedEditionImmutable
 	mutatedYAML := strings.Replace(fixtureYAML, "name: Alpha Airfield", "name: Alpha Modified", 1)
@@ -738,6 +698,57 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 	).Scan(&oldHash, &oldADName))
 	assert.Equal(t, initialHash, oldHash)
 	assert.Equal(t, "Alpha Airfield", oldADName)
+}
+
+// citeCurrentSeed adds a flight with a briefing snapshot which cites the seed in use.
+func citeCurrentSeed(ctx context.Context, t *testing.T, appPool *pgxpool.Pool) {
+	t.Helper()
+
+	queries := sqlc.New(appPool)
+	version, err := queries.GetCurrentSeedVersion(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, version.Hash)
+
+	userID := uuid.Must(uuid.NewV7())
+	_, err = queries.UpsertUser(ctx, sqlc.UpsertUserParams{
+		ID: userID, OidcSub: "sub-immutability-test", Email: "immutability@example.test",
+	})
+	require.NoError(t, err)
+
+	target := "LZZ1"
+	flightID := uuid.Must(uuid.NewV7())
+	_, err = queries.CreateQuickCheckFlight(ctx, sqlc.CreateQuickCheckFlightParams{
+		ID:              flightID,
+		UserID:          userID,
+		TargetAerodrome: &target,
+		EtdUtc:          time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+
+	snapID := uuid.Must(uuid.NewV7())
+	_, err = queries.CreateBriefingSnapshot(ctx, sqlc.CreateBriefingSnapshotParams{
+		ID:            snapID,
+		FlightID:      flightID,
+		VersionNo:     1,
+		Trigger:       "create",
+		Overall:       []byte(`{"rating":"green"}`),
+		AutoDirection: []byte(`{"rating":"green"}`),
+		InputsStatus:  []byte(`{}`),
+		FlightParams:  []byte(`{}`),
+		Computed:      []byte(`{}`),
+		AppVersion:    "test",
+	})
+	require.NoError(t, err)
+
+	_, err = queries.CreateSnapshotReference(ctx, sqlc.CreateSnapshotReferenceParams{
+		ID:         uuid.Must(uuid.NewV7()),
+		SnapshotID: snapID,
+		Kind:       "reference",
+		RefID:      version.CurrentVersionID,
+		Label:      "seed 261225-dev",
+		Hash:       *version.Hash,
+	})
+	require.NoError(t, err)
 }
 
 func querySeedAerodromeIDs(ctx context.Context, t *testing.T, pool *pgxpool.Pool, versionID uuid.UUID) []uuid.UUID {
