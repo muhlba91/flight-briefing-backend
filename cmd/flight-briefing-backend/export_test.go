@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,4 +29,13 @@ func ReadyzHandler(logger *slog.Logger, pool *pgxpool.Pool) echo.HandlerFunc {
 // check: The readiness check callback.
 func ReadyzCheckHandler(logger *slog.Logger, check func(context.Context) error) echo.HandlerFunc {
 	return readyzCheckHandler(logger, check)
+}
+
+// Run exposes run to tests.
+// ctx: The context of the command.
+// args: The arguments of the program, starting with the command.
+// stdout: The writer of the standard output.
+// stderr: The writer of the standard error.
+func Run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer) (io.Writer, error) {
+	return run(ctx, args, stdout, stderr)
 }

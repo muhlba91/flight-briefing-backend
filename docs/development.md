@@ -45,6 +45,7 @@ List all flags for each subcommand with `go run ./cmd/flight-briefing-backend se
 | `seed` | `--database-owner-url` | `DB_OWNER_URL` | none |
 | `seed` | `--file` | `SEED_FILE` | none |
 | `seed` | `--allow-older` | `SEED_ALLOW_OLDER` | `false` |
+| `seed` | `--check` | none | `false` |
 | `serve` | `--api-address` | `API_ADDRESS` | `:8080` |
 | `serve` | `--internal-address` | `INTERNAL_ADDRESS` | `:9090` |
 | `serve` | `--database-app-url` | `DB_APP_URL` | none |

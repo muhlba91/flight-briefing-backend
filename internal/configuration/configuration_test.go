@@ -547,6 +547,22 @@ func TestParse_Seed(t *testing.T) {
 			},
 		},
 		{
+			name: "check flag",
+			args: []string{"seed", "--check"},
+			expected: configuration.SeedConfig{
+				Check: true,
+			},
+		},
+		{
+			name: "check has no environment variable",
+			args: []string{"seed"},
+			env: map[string]string{
+				"CHECK":      "true",
+				"SEED_CHECK": "true",
+			},
+			expected: configuration.SeedConfig{},
+		},
+		{
 			name: "allow older environment variable",
 			args: []string{"seed"},
 			env: map[string]string{

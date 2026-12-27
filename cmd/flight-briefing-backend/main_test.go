@@ -1,14 +1,18 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,14 +69,17 @@ func TestReadyzCheckHandler(t *testing.T) {
 	})
 }
 
-func TestReadyzHandler_SchemaReadiness(t *testing.T) {
+// openTestPools returns the URL and the pool of the owner and the pool of the app of the test database.
+func openTestPools(t *testing.T) (string, *pgxpool.Pool, *pgxpool.Pool) {
+	t.Helper()
+
 	ownerURL := os.Getenv("DB_OWNER_URL")
 	appURL := os.Getenv("DB_APP_URL")
 	if ownerURL == "" || appURL == "" {
 		if os.Getenv("CI") == "true" {
 			require.FailNow(t, "DB_OWNER_URL and DB_APP_URL must be set in CI")
 		}
-		t.Skip("DB_OWNER_URL and DB_APP_URL not set; skipping PostgreSQL readiness test")
+		t.Skip("DB_OWNER_URL and DB_APP_URL not set; skipping PostgreSQL test")
 	}
 	require.NoError(t, db.ValidateTestDatabaseURL(ownerURL))
 	require.NoError(t, db.ValidateTestDatabaseURL(appURL))
@@ -85,20 +92,33 @@ func TestReadyzHandler_SchemaReadiness(t *testing.T) {
 		if os.Getenv("CI") == "true" {
 			require.NoError(t, pingErr)
 		}
-		t.Skipf("PostgreSQL not reachable locally (%v); skipping readiness test", pingErr)
+		t.Skipf("PostgreSQL not reachable locally (%v); skipping test", pingErr)
 	}
 
 	appPool, err := db.OpenPool(ctx, appURL)
 	require.NoError(t, err)
 	t.Cleanup(appPool.Close)
 	require.NoError(t, db.Ping(ctx, appPool))
+	return ownerURL, ownerPool, appPool
+}
 
-	_, err = ownerPool.Exec(ctx, `
+// resetTestSchemas drops everything the migrations create.
+func resetTestSchemas(ctx context.Context, t *testing.T, ownerPool *pgxpool.Pool) {
+	t.Helper()
+
+	_, err := ownerPool.Exec(ctx, `
 		DROP SCHEMA IF EXISTS app CASCADE;
 		DROP SCHEMA IF EXISTS reference CASCADE;
 		DROP TABLE IF EXISTS public.goose_db_version;
 	`)
 	require.NoError(t, err)
+}
+
+func TestReadyzHandler_SchemaReadiness(t *testing.T) {
+	ownerURL, ownerPool, appPool := openTestPools(t)
+	ctx := context.Background()
+
+	resetTestSchemas(ctx, t, ownerPool)
 
 	logger := logging.New(io.Discard)
 	handler := mainpkg.ReadyzHandler(logger, appPool)
@@ -196,4 +216,62 @@ func TestServeWithWorker(t *testing.T) {
 		require.ErrorIs(t, err, failure)
 		assert.True(t, stopped)
 	})
+}
+
+func TestRun_SeedCheckRefusalLeavesStdoutEmpty(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "seed.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("source: seed\nstatus: draft\n"), 0o600))
+	var stdout, stderr bytes.Buffer
+
+	logOutput, err := mainpkg.Run(context.Background(), []string{"seed", "--check", "--file", file}, &stdout, &stderr)
+
+	require.ErrorIs(t, err, db.ErrInvalidSeedData)
+	assert.Same(t, &stderr, logOutput)
+	assert.Empty(t, stdout.String())
+}
+
+func TestRun_SeedCheckWritesTheReportToStdout(t *testing.T) {
+	t.Setenv("LOG_LEVEL", "info")
+	ownerURL, ownerPool, _ := openTestPools(t)
+	ctx := context.Background()
+	resetTestSchemas(ctx, t, ownerPool)
+	require.NoError(t, db.Migrate(ctx, ownerURL, logging.New(io.Discard)))
+	var stdout, stderr bytes.Buffer
+
+	_, err := mainpkg.Run(ctx, []string{
+		"seed", "--check", "--database-owner-url", ownerURL,
+		"--file", filepath.Join("..", "..", "deploy", "dev", "seed-fixture.yaml"),
+	}, &stdout, &stderr)
+
+	require.NoError(t, err)
+	assert.Contains(t, stdout.String(), "no seed is loaded\nedition: 261225-dev\n")
+	assert.NotContains(t, stdout.String(), "{")
+	assert.Contains(t, stderr.String(), `"msg":"checking reference seed"`)
+}
+
+func TestRun_SeedCheckFlagErrorsGoToStderr(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"seed", "--check", "--nope"},
+		{"seed", "--nope", "--check=true"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			t.Parallel()
+			var stdout, stderr bytes.Buffer
+
+			logOutput, err := mainpkg.Run(context.Background(), args, &stdout, &stderr)
+
+			require.Error(t, err)
+			assert.Same(t, &stderr, logOutput)
+			assert.Empty(t, stdout.String())
+		})
+	}
+
+	var stdout, stderr bytes.Buffer
+	logOutput, err := mainpkg.Run(context.Background(), []string{"seed", "--nope"}, &stdout, &stderr)
+	require.Error(t, err)
+	assert.Same(t, &stdout, logOutput)
 }
