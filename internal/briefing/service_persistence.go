@@ -1345,7 +1345,7 @@ func loadAircraftInput(
 		},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load aircraft type revision: %w", err)
+		return nil, aircraftRevisionError("aircraft type", err)
 	}
 
 	regRev, err := q.GetLatestRegistrationRevisionIncludingDeleted(
@@ -1356,7 +1356,7 @@ func loadAircraftInput(
 		},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load registration revision: %w", err)
+		return nil, aircraftRevisionError("registration", err)
 	}
 
 	var typeData profiles.AircraftTypeData
@@ -1428,6 +1428,15 @@ func loadRegistrationRow(
 		typCode: row.TypeCode,
 		typName: row.TypeName,
 	}, nil
+}
+
+// aircraftRevisionError returns the error of a revision which could not be read. An aircraft is saved together with
+// its first revision, so one without a revision was deleted after its registration was read.
+func aircraftRevisionError(kind string, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrRegistrationNotFound
+	}
+	return fmt.Errorf("failed to load %s revision: %w", kind, err)
 }
 
 func loadMinimaInput(ctx context.Context, q *sqlc.Queries, userID uuid.UUID, r *rules.Rules) (MinimaInput, error) {
