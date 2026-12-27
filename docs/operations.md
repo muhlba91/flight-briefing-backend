@@ -171,4 +171,4 @@ Every rollout executes the three subcommands from the same container image in or
 
 ## Reference Seed Rollback
 
-To roll back to a reference seed edition with an earlier `edition_valid_from` date, pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) to `flight-briefing-backend seed --file <path>`. See [`maintenance.md`](maintenance.md#seed-immutability-and-rollback) for cited-edition immutability, canonical hashing, `edition_valid_to` updates, `-r2` fixes and rollback rules.
+To roll back to an older reference seed edition, one with an earlier `edition_valid_from` date, a lower revision of the same name or one which the current edition replaced, pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) to `flight-briefing-backend seed --file <path>`. See [`maintenance.md`](maintenance.md#seed-immutability-and-rollback) for cited-edition immutability, canonical hashing, `edition_valid_to` updates, `-r2` fixes and rollback rules.
