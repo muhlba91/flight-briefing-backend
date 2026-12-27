@@ -57,6 +57,7 @@ Operators supply the production reference seed YAML file out of band and load it
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `source` | yes | Must be `"seed"` |
+| `status` | yes | Must be exactly `verified`; any other value, a YAML boolean or a missing field refuses the file |
 | `origin` | no | Defaults to `"seed"`; must be `"seed"` when provided |
 | `airac_edition` | yes | Edition identifier stored on `reference.reference_version` and cited by snapshots (for example `"261225"` or `"261225-r2"`) |
 | `edition_valid_from` | yes | Inclusive UTC start date (`YYYY-MM-DD`) of the edition |
@@ -142,7 +143,7 @@ Every briefing snapshot pins the active reference seed in `app.snapshot_referenc
 - **What to watch out for:**
   - Never commit real national AIP data into the public repository.
   - Follow [Seed Immutability and Rollback](#seed-immutability-and-rollback) before editing a cited edition or rolling back to an older `edition_valid_from` date.
-- **What catches a mistake:** `flight-briefing-backend seed --file <path>` validates the YAML before writing anything inside an exclusive transaction advisory lock. It rejects unknown keys at every level (including `hours`), YAML aliases, files over 4 MiB, invalid country codes, missing `own_metar` or `own_taf` flags, malformed or out-of-band VHF frequencies, unclean ATS callsigns, invalid or empty `reports`, malformed `hours` schedules or intervals, non-finite or out-of-range coordinates, invalid runway designators, headings outside the 7-degree designator or 0.15-degree reciprocal tolerances, inconsistent declared distances, duplicate aerodromes, stations, runways or pins, missing cross-references, cited edition content mutations and unintended rollbacks.
+- **What catches a mistake:** `flight-briefing-backend seed --file <path>` validates the YAML before writing anything inside an exclusive transaction advisory lock. It rejects a `status` other than `verified`, unknown keys at every level (including `hours`), YAML aliases, files over 4 MiB, invalid country codes, missing `own_metar` or `own_taf` flags, malformed or out-of-band VHF frequencies, unclean ATS callsigns, invalid or empty `reports`, malformed `hours` schedules or intervals, non-finite or out-of-range coordinates, invalid runway designators, headings outside the 7-degree designator or 0.15-degree reciprocal tolerances, inconsistent declared distances, duplicate aerodromes, stations, runways or pins, missing cross-references, cited edition content mutations and unintended rollbacks.
 
 ## Synthetic Development Fixture (`deploy/dev/seed-fixture.yaml`)
 

@@ -157,6 +157,7 @@ func TestLoadSeedBytes_Validation(t *testing.T) {
 		withAlias := `
 source: seed
 origin: seed
+status: verified
 airac_edition: "261225-dev"
 edition_valid_from: "2026-12-25"
 edition_valid_to: "2027-01-20"
@@ -176,7 +177,7 @@ aerodromes:
 	})
 
 	const (
-		validHeader = "source: seed\norigin: seed\nairac_edition: \"261225-dev\"\n" +
+		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
 			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n"
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
@@ -285,19 +286,19 @@ station_pins:
 	}{
 		{
 			name: "wrong source",
-			doc: "source: ingest\norigin: seed\nairac_edition: \"261225-dev\"\n" +
+			doc: "source: ingest\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
 				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n" +
 				validAD + validRunway + validStation + validPin,
 		},
 		{
 			name: "empty edition",
-			doc: "source: seed\norigin: seed\nairac_edition: \"  \"\n" +
+			doc: "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"  \"\n" +
 				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n" +
 				validAD + validRunway + validStation + validPin,
 		},
 		{
 			name: "valid_from after valid_to",
-			doc: "source: seed\norigin: seed\nairac_edition: \"261225-dev\"\n" +
+			doc: "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
 				"edition_valid_from: \"2027-02-01\"\nedition_valid_to: \"2027-01-20\"\n" +
 				validAD + validRunway + validStation + validPin,
 		},
@@ -823,6 +824,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	updatedYAML := `
 source: seed
 origin: seed
+status: verified
 airac_edition: "270121-dev"
 edition_valid_from: "2027-01-21"
 edition_valid_to: "2027-02-17"

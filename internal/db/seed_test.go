@@ -40,6 +40,7 @@ func TestCanonicalSeedHash_PreservesExplicitYAMLNullsInHours(t *testing.T) {
 
 	withNulls := []byte(`source: seed
 origin: seed
+status: verified
 airac_edition: "261225-null-hours"
 edition_valid_from: "2026-12-25"
 edition_valid_to: "2027-01-20"
@@ -103,6 +104,7 @@ station_pins:
 
 	unknownNullKey := []byte(`source: seed
 origin: seed
+status: verified
 airac_edition: "261225-null-hours"
 edition_valid_from: "2026-12-25"
 edition_valid_to: "2027-01-20"
@@ -157,6 +159,7 @@ func TestCanonicalSeedHash_AllowsEmptyHoursNote(t *testing.T) {
 
 	withEmptyNotes := []byte(`source: seed
 origin: seed
+status: verified
 airac_edition: "261225-empty-note"
 edition_valid_from: "2026-12-25"
 edition_valid_to: "2027-01-20"
@@ -212,7 +215,7 @@ func TestLoadSeedBytes_HardenedValidation(t *testing.T) {
 	t.Parallel()
 
 	const (
-		validHeader = "source: seed\norigin: seed\nairac_edition: \"261225-dev\"\n" +
+		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
 			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n"
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
@@ -777,4 +780,50 @@ func querySeedRunwayIDs(ctx context.Context, t *testing.T, pool *pgxpool.Pool, v
 	}
 	require.NoError(t, rows.Err())
 	return ids
+}
+
+func TestLoadSeedBytes_OnlyVerifiedStatusLoads(t *testing.T) {
+	t.Parallel()
+
+	const body = `source: seed
+airac_edition: "261225-status"
+edition_valid_from: "2026-12-25"
+edition_valid_to: "2999-12-31"
+aerodromes:
+  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, lat: 46.5, lon: 10.5, elevation_ft: 800,
+     mag_var_deg: 4.0, own_metar: true, own_taf: false}
+runways:
+  - {aerodrome_icao: LZZ1, designator: "09", status: open, usage: normal, true_heading: 94.0,
+     heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, has_declared_distances: false}
+stations:
+  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800, reports: [metar]}
+station_pins:
+  - {aerodrome_icao: LZZ1, station_icao: LZZ1, role: own}
+`
+
+	for _, line := range []string{"status: verified\n", "status: \"verified\"\n"} {
+		_, err := db.LoadSeedBytes(context.Background(), nil, []byte(line+body), db.SeedOptions{})
+		require.ErrorIs(t, err, db.ErrNilPool, "%q must pass validation", line)
+	}
+
+	refused := map[string]string{
+		"missing":       "",
+		"empty":         "status:\n",
+		"other text":    "status: draft\n",
+		"other case":    "status: Verified\n",
+		"padded":        "status: \"verified \"\n",
+		"boolean true":  "status: true\n",
+		"boolean false": "status: false\n",
+		"number":        "status: 1\n",
+		"sequence":      "status: [verified]\n",
+		"mapping":       "status: {verified: true}\n",
+	}
+	for name, line := range refused {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := db.LoadSeedBytes(context.Background(), nil, []byte(line+body), db.SeedOptions{})
+			require.ErrorIs(t, err, db.ErrInvalidSeedData)
+		})
+	}
 }
