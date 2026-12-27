@@ -1125,14 +1125,16 @@ type AerodromeSummary struct {
 
 // AircraftCruiseProfile defines model for AircraftCruiseProfile.
 type AircraftCruiseProfile struct {
-	FuelFlowGph        *float64          `json:"fuel_flow_gph"`
-	FuelFlowLH         *float64          `json:"fuel_flow_l_h"`
-	FuelFlowSkydemonLH *float64          `json:"fuel_flow_skydemon_l_h"`
-	Label              *string           `json:"label"`
-	Mixture            *string           `json:"mixture"`
-	Note               *string           `json:"note"`
-	Points             *[]map[string]any `json:"points,omitempty"`
-	PowerPct           any               `json:"power_pct"`
+	FuelFlowGph        *float64 `json:"fuel_flow_gph"`
+	FuelFlowLH         *float64 `json:"fuel_flow_l_h"`
+	FuelFlowSkydemonLH *float64 `json:"fuel_flow_skydemon_l_h"`
+	Label              *string  `json:"label"`
+	Mixture            *string  `json:"mixture"`
+	Note               *string  `json:"note"`
+
+	// Points A point with tas_kt needs pressure_alt_ft from -2000 to 60000.
+	Points   *[]map[string]any `json:"points,omitempty"`
+	PowerPct any               `json:"power_pct"`
 }
 
 // AircraftResolutionSource defines model for AircraftResolutionSource.

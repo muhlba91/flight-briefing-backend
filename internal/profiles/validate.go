@@ -529,22 +529,9 @@ func validateCruiseProfile(key string, prof AircraftCruiseProfile) []Message {
 	}
 	validPoints := 0
 	for _, pt := range prof.Points {
-		if hasNonFiniteAny(pt) {
-			msgs = append(msgs, errMsg(codeInvalidAircraftBounds, pointsField,
-				"cruise point contains a non-finite number"))
-			continue
-		}
-		tas, hasTas, tasValid := inspectPointPositiveFloat(pt, "tas_kt")
-		if hasTas && !tasValid {
-			msgs = append(msgs, errMsg(codeInvalidAircraftBounds, pointsField,
-				"cruise point tas_kt must be greater than 0"))
-		}
-		ff, hasFF, ffValid := inspectPointPositiveFloat(pt, "fuel_flow_l_h")
-		if hasFF && !ffValid {
-			msgs = append(msgs, errMsg(codeInvalidAircraftBounds, pointsField,
-				"cruise point fuel_flow_l_h must be greater than 0"))
-		}
-		if hasTas && tasValid && tas > 0 && hasFF && ffValid && ff > 0 {
+		pointMsgs, usable := validateCruisePoint(pointsField, pt)
+		msgs = append(msgs, pointMsgs...)
+		if usable {
 			validPoints++
 		}
 	}
@@ -553,6 +540,30 @@ func validateCruiseProfile(key string, prof AircraftCruiseProfile) []Message {
 			"cruise profile must have at least one point with positive tas_kt and fuel_flow_l_h"))
 	}
 	return msgs
+}
+
+// validateCruisePoint checks one altitude point of a cruise profile and reports whether it gives a speed and a fuel flow.
+func validateCruisePoint(field string, pt map[string]any) ([]Message, bool) {
+	if hasNonFiniteAny(pt) {
+		return []Message{errMsg(codeInvalidAircraftBounds, field, "cruise point contains a non-finite number")}, false
+	}
+	var msgs []Message
+	tas, hasTas, tasValid := inspectPointPositiveFloat(pt, "tas_kt")
+	if hasTas && !tasValid {
+		msgs = append(msgs, errMsg(codeInvalidAircraftBounds, field, "cruise point tas_kt must be greater than 0"))
+	}
+	ff, hasFF, ffValid := inspectPointPositiveFloat(pt, "fuel_flow_l_h")
+	if hasFF && !ffValid {
+		msgs = append(msgs, errMsg(codeInvalidAircraftBounds, field,
+			"cruise point fuel_flow_l_h must be greater than 0"))
+	}
+	// a speed without an altitude would be left out of the arrival times without a message
+	if altitude, ok := extractFloatValue(pt["pressure_alt_ft"]); hasTas &&
+		(!ok || altitude < minPressureAltFt || altitude > maxPressureAltFt) {
+		msgs = append(msgs, errMsg(codeInvalidAircraftBounds, field, fmt.Sprintf(
+			"cruise point with tas_kt needs pressure_alt_ft from %d to %d", minPressureAltFt, maxPressureAltFt)))
+	}
+	return msgs, hasTas && tasValid && tas > 0 && hasFF && ffValid && ff > 0
 }
 
 func inspectPointPositiveFloat(pt map[string]any, key string) (float64, bool, bool) {

@@ -35,6 +35,8 @@ var (
 	// ErrNilPool indicates the briefing service was called without a database pool.
 	ErrNilPool = errors.New("database pool must not be nil")
 
+	errUnratedFinding = errors.New("finding belongs to no rated part of the flight")
+
 	errFenceLost     = errors.New("briefing job is no longer held by this run")
 	errInputsChanged = errors.New("briefing inputs changed during the run")
 	errRunPanicked   = errors.New("briefing job run panicked")

@@ -1148,7 +1148,8 @@ func indexSeedStations(stations []seedStation) (map[string]struct{}, error) {
 }
 
 func validateSeedStation(st seedStation) error {
-	if !profiles.IsValidICAO(st.ICAO) {
+	// the weather client fetches only codes which start with a letter
+	if !profiles.IsValidICAO(st.ICAO) || st.ICAO[0] < 'A' {
 		return fmt.Errorf("%w: invalid station icao %q", ErrInvalidSeedData, st.ICAO)
 	}
 	if strings.TrimSpace(st.Name) == "" {

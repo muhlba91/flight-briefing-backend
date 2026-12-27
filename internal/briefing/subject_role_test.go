@@ -34,3 +34,33 @@ func TestEvaluate_FindingsCarryTheRoleOfTheirAerodrome(t *testing.T) {
 		})
 	}
 }
+
+func TestRateFlight_FindingOutsideEveryAerodrome(t *testing.T) {
+	t.Parallel()
+
+	aerodromes := []briefing.AerodromeEvalInput{
+		{Role: briefing.RoleDeparture},
+		{Role: briefing.RoleDestination},
+		{Role: briefing.RoleAlternate, SameAsDestination: true},
+		{Role: "out_of_seed", OutOfSeed: true},
+		{Role: "no_arrival_time", NoArrivalTime: true},
+	}
+	rating := briefing.RatingRed
+	for name, role := range map[string]*string{
+		"no role":            nil,
+		"role of no part":    new(briefing.RoleQuickCheck),
+		"role which skipped": new(briefing.RoleAlternate),
+		"out of seed":        new("out_of_seed"),
+		"no arrival time":    new("no_arrival_time"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := briefing.RateFlightForTest(aerodromes, []briefing.Finding{
+				{Kind: briefing.KindCheck, Subject: "LZZ1", SubjectRole: role, Rating: &rating},
+			})
+
+			require.ErrorContains(t, err, "belongs to no rated part")
+		})
+	}
+}

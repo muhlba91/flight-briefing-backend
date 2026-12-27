@@ -102,7 +102,7 @@ Operators supply the production reference seed YAML file out of band and load it
 
 | Field | Required | Format and constraints |
 | --- | --- | --- |
-| `icao` | yes | Unique 4-character uppercase alphanumeric identifier |
+| `icao` | yes | Unique 4-character uppercase alphanumeric identifier which starts with a letter |
 | `name`, `country` | yes | Non-empty station name and 2-letter uppercase ISO country code (`^[A-Z]{2}$`) |
 | `lat`, `lon`, `elevation_ft` | yes | Finite coordinates and station elevation |
 | `reports[]` | yes | Non-empty deduplicated subset of `metar`, `taf` and `speci` |

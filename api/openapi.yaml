@@ -2709,6 +2709,7 @@ components:
           nullable: true
         points:
           type: array
+          description: A point with tas_kt needs pressure_alt_ft from -2000 to 60000.
           items:
             type: object
             additionalProperties: true

@@ -219,7 +219,7 @@ func TestValidateAircraftType(t *testing.T) {
 				"p75": {
 					Label:    strPtr("75%"),
 					PowerPct: math.NaN(),
-					Points:   []map[string]any{{"tas_kt": 110, "fuel_flow_l_h": 34}},
+					Points:   []map[string]any{{"pressure_alt_ft": 2000, "tas_kt": 110, "fuel_flow_l_h": 34}},
 				},
 			},
 		}
@@ -227,6 +227,48 @@ func TestValidateAircraftType(t *testing.T) {
 		msgs := profiles.ValidateAircraftType("TST-180", "Test 180", data)
 		assert.True(t, profiles.HasErrors(msgs))
 		assert.Len(t, msgs, 7)
+	})
+
+	t.Run("cruise point with a speed requires a usable altitude", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name  string
+			point map[string]any
+			valid bool
+		}{
+			{name: "lowest", point: map[string]any{"pressure_alt_ft": -2000, "tas_kt": 110}, valid: true},
+			{name: "highest", point: map[string]any{"pressure_alt_ft": 60000.0, "tas_kt": 110}, valid: true},
+			{name: "no speed", point: map[string]any{"fuel_flow_l_h": 34}, valid: true},
+			{name: "empty speed", point: map[string]any{"tas_kt": nil}, valid: true},
+			{name: "missing", point: map[string]any{"tas_kt": 110}},
+			{name: "empty", point: map[string]any{"pressure_alt_ft": nil, "tas_kt": 110}},
+			{name: "text", point: map[string]any{"pressure_alt_ft": "4000", "tas_kt": 110}},
+			{name: "not finite", point: map[string]any{"pressure_alt_ft": math.Inf(1), "tas_kt": 110}},
+			{name: "too low", point: map[string]any{"pressure_alt_ft": -2001, "tas_kt": 110}},
+			{name: "too high", point: map[string]any{"pressure_alt_ft": 60001, "tas_kt": 110}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				data := validAircraftTypeData()
+				data.CruiseProfiles = &profiles.AircraftTypeCruiseProfiles{
+					Profiles: map[string]profiles.AircraftCruiseProfile{
+						"p65": {
+							Label: strPtr("65%"),
+							Points: []map[string]any{
+								{"pressure_alt_ft": 2000, "tas_kt": 110, "fuel_flow_l_h": 34},
+								tc.point,
+							},
+						},
+					},
+				}
+
+				msgs := profiles.ValidateAircraftType("TST-180", "Test 180", data)
+
+				assert.Equal(t, !tc.valid, profiles.HasErrors(msgs), "%v", msgs)
+			})
+		}
 	})
 
 	t.Run("cruise profile requires non-blank label", func(t *testing.T) {
@@ -247,7 +289,7 @@ func TestValidateAircraftType(t *testing.T) {
 					Profiles: map[string]profiles.AircraftCruiseProfile{
 						"p65": {
 							Label:  tc.label,
-							Points: []map[string]any{{"tas_kt": 110, "fuel_flow_l_h": 34}},
+							Points: []map[string]any{{"pressure_alt_ft": 2000, "tas_kt": 110, "fuel_flow_l_h": 34}},
 						},
 					},
 				}
