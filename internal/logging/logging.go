@@ -42,6 +42,8 @@ const (
 	KeyState       = "state"
 	KeyStack       = "stack"
 	KeyPause       = "pause"
+	KeyPoolSize    = "pool_max_conns"
+	KeyWorkers     = "job_workers"
 )
 
 type requestIDKey struct{}

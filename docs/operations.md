@@ -75,7 +75,7 @@ Every `JOB_*` value must be positive.
 
 HTTP requests, briefing jobs and `/readyz` of an instance share one pool. Without `pool_max_conns` in `DB_APP_URL` it holds 4 connections, or one per CPU if there are more, so busy workers can delay requests and the readiness probe on a small pod.
 
-Set `pool_max_conns` to at least `2 * JOB_WORKERS + 1` for the jobs (a run and its lease renewal per worker, and the sweeper) plus 5 for HTTP requests and the probe: `pool_max_conns=10` with the default of 2 workers. Raise it together with `JOB_WORKERS`, and keep the sum of all instances below `max_connections` of PostgreSQL.
+Set `pool_max_conns` to at least `2 * JOB_WORKERS + 1` for the jobs (a run and its lease renewal per worker, and the sweeper) plus 5 for HTTP requests and the probe: `pool_max_conns=10` with the default of 2 workers. `serve` logs `database pool is smaller than the job workers need` at start below that size. Raise it together with `JOB_WORKERS`, and keep the sum of all instances below `max_connections` of PostgreSQL.
 
 ## Timeouts and Graceful Shutdown
 

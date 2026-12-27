@@ -278,6 +278,34 @@ func TestRun_SeedCheckFlagErrorsGoToStderr(t *testing.T) {
 	assert.Same(t, &stdout, logOutput)
 }
 
+// serveLog serves for a moment with an unreachable database and returns what was logged.
+func serveLog(t *testing.T, poolSize string, args ...string) string {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	var stdout bytes.Buffer
+	_, err := mainpkg.Run(ctx, append([]string{
+		"serve",
+		"--api-address=127.0.0.1:0",
+		"--internal-address=127.0.0.1:0",
+		"--database-app-url=postgres://app@127.0.0.1:1/flight_briefing_test?sslmode=disable&pool_max_conns=" + poolSize,
+	}, args...), &stdout, io.Discard)
+	require.NoError(t, err)
+	return stdout.String()
+}
+
+func TestRun_ServeWarnsOfASmallPool(t *testing.T) {
+	t.Parallel()
+
+	const warning = "database pool is smaller than the job workers need"
+
+	assert.Contains(t, serveLog(t, "9", "--job-workers=2"), warning)
+	assert.NotContains(t, serveLog(t, "10", "--job-workers=2"), warning)
+	assert.Contains(t, serveLog(t, "11", "--job-workers=3"), warning)
+	assert.NotContains(t, serveLog(t, "12", "--job-workers=3"), warning)
+}
+
 // freeAddress returns a loopback address which nothing listens on.
 func freeAddress(t *testing.T) string {
 	t.Helper()
