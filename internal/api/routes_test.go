@@ -572,6 +572,17 @@ func TestPreviewRoute_DepartureTime(t *testing.T) {
 	past := previewRoute(t, send, map[string]any{"flightplan_xml": routePlan(routePastTime)})
 	assert.Equal(t, time.Date(2026, time.December, 20, 10, 0, 0, 0, time.UTC), past.FileEtdUtc.UTC())
 
+	// a seed with its own end of validity, before the departure
+	ownerPool, err := db.OpenPool(e.ctx, os.Getenv("DB_OWNER_URL"))
+	require.NoError(t, err)
+	t.Cleanup(ownerPool.Close)
+	fixture, err := os.ReadFile("../../deploy/dev/seed-fixture.yaml")
+	require.NoError(t, err)
+	ending := strings.Replace(string(fixture), `edition_valid_to: "2999-12-31"`, `edition_valid_to: "2027-02-28"`, 1)
+	require.NotEqual(t, string(fixture), ending)
+	_, err = db.LoadSeedBytes(e.ctx, ownerPool, []byte(ending), db.SeedOptions{})
+	require.NoError(t, err)
+
 	outside := previewRoute(t, send, map[string]any{
 		"flightplan_xml": routePlan(""), "etd_utc": "2027-03-01T10:00:00Z",
 	})

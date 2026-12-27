@@ -160,7 +160,7 @@ origin: seed
 status: verified
 airac_edition: "261225-dev"
 edition_valid_from: "2026-12-25"
-edition_valid_to: "2027-01-20"
+edition_valid_to: "2999-12-31"
 aerodromes:
   - &ad
     icao: LZZ1
@@ -178,7 +178,7 @@ aerodromes:
 
 	const (
 		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
-			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n"
+			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2999-12-31\"\n"
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
 			"lat: 46.5, lon: 10.5, elevation_ft: 800, mag_var_deg: 4.0, own_metar: true, own_taf: false}\n"
@@ -217,7 +217,7 @@ status: verified
 verified_by_owner: "2026-12-19"
 airac_edition: "261225-dev"
 edition_valid_from: "2026-12-25"
-edition_valid_to: "2027-01-20"
+edition_valid_to: "2999-12-31"
 edition_note: Synthetic provenance note
 generated_at: "2026-12-19"
 sources:
@@ -287,19 +287,19 @@ station_pins:
 		{
 			name: "wrong source",
 			doc: "source: ingest\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
-				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n" +
+				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2999-12-31\"\n" +
 				validAD + validRunway + validStation + validPin,
 		},
 		{
 			name: "empty edition",
 			doc: "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"  \"\n" +
-				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2027-01-20\"\n" +
+				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2999-12-31\"\n" +
 				validAD + validRunway + validStation + validPin,
 		},
 		{
 			name: "valid_from after valid_to",
 			doc: "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
-				"edition_valid_from: \"2027-02-01\"\nedition_valid_to: \"2027-01-20\"\n" +
+				"edition_valid_from: \"3000-02-01\"\nedition_valid_to: \"2999-12-31\"\n" +
 				validAD + validRunway + validStation + validPin,
 		},
 		{
@@ -714,7 +714,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	assert.Equal(t, db.SeedSummary{
 		Edition:     "261225-dev",
 		ValidFrom:   "2026-12-25",
-		ValidTo:     "2027-01-20",
+		ValidTo:     "2999-12-31",
 		Aerodromes:  3,
 		Runways:     8,
 		Stations:    4,
@@ -754,26 +754,26 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	require.NotNil(t, manifest.ValidFrom)
 	require.NotNil(t, manifest.ValidTo)
 	assert.Equal(t, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC), manifest.ValidFrom.UTC())
-	assert.Equal(t, time.Date(2027, 1, 20, 0, 0, 0, 0, time.UTC), manifest.ValidTo.UTC())
+	assert.Equal(t, time.Date(2999, 12, 31, 0, 0, 0, 0, time.UTC), manifest.ValidTo.UTC())
 
 	// re-running same edition with extended valid_to updates valid_to idempotently without duplicating rows
 	fixtureBytes, err := os.ReadFile(seedFixturePath())
 	require.NoError(t, err)
 	extendedYAML := strings.Replace(
 		string(fixtureBytes),
-		`edition_valid_to: "2027-01-20"`,
-		`edition_valid_to: "2027-02-28"`,
+		`edition_valid_to: "2999-12-31"`,
+		`edition_valid_to: "3000-02-28"`,
 		1,
 	)
 	extSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(extendedYAML), db.SeedOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, "2027-02-28", extSummary.ValidTo)
+	assert.Equal(t, "3000-02-28", extSummary.ValidTo)
 
 	manifestExt, err := queries.GetSourceManifestWithVersion(ctx, "seed")
 	require.NoError(t, err)
 	assert.Equal(t, manifest.CurrentVersionID, manifestExt.CurrentVersionID)
 	require.NotNil(t, manifestExt.ValidTo)
-	assert.Equal(t, time.Date(2027, 2, 28, 0, 0, 0, 0, time.UTC), manifestExt.ValidTo.UTC())
+	assert.Equal(t, time.Date(3000, 2, 28, 0, 0, 0, 0, time.UTC), manifestExt.ValidTo.UTC())
 
 	countsExt, err := countCurrentSeedRows(ctx, appPool)
 	require.NoError(t, err)
@@ -787,7 +787,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	nextEditionYAML := strings.NewReplacer(
 		`airac_edition: "261225-dev"`, `airac_edition: "270121-dev"`,
 		`edition_valid_from: "2026-12-25"`, `edition_valid_from: "2027-01-21"`,
-		`edition_valid_to: "2027-01-20"`, `edition_valid_to: "2027-02-17"`,
+		`edition_valid_to: "2999-12-31"`, `edition_valid_to: "2027-02-17"`,
 	).Replace(string(fixtureBytes))
 	nextSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(nextEditionYAML), db.SeedOptions{})
 	require.NoError(t, err)
@@ -1014,7 +1014,7 @@ func TestLoadSeed_RefusesOlderEditionUnlessAllowed(t *testing.T) {
 	newerYAML := strings.NewReplacer(
 		`airac_edition: "261225-dev"`, `airac_edition: "270121-dev"`,
 		`edition_valid_from: "2026-12-25"`, `edition_valid_from: "2027-01-21"`,
-		`edition_valid_to: "2027-01-20"`, `edition_valid_to: "2027-02-17"`,
+		`edition_valid_to: "2999-12-31"`, `edition_valid_to: "2027-02-17"`,
 	).Replace(string(fixtureBytes))
 
 	_, err = db.LoadSeedBytes(ctx, ownerPool, []byte(newerYAML), db.SeedOptions{})
@@ -1784,7 +1784,7 @@ func TestReferenceVersionPinnedQueriesAndFlightListSummary(t *testing.T) {
 	require.NotNil(t, seedState.ValidFrom)
 	require.NotNil(t, seedState.ValidTo)
 	assert.Equal(t, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC), seedState.ValidFrom.UTC())
-	assert.Equal(t, time.Date(2027, 1, 20, 0, 0, 0, 0, time.UTC), seedState.ValidTo.UTC())
+	assert.Equal(t, time.Date(2999, 12, 31, 0, 0, 0, 0, time.UTC), seedState.ValidTo.UTC())
 
 	unknownVersionID := uuid.Must(uuid.NewV7())
 

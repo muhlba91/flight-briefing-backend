@@ -7,7 +7,7 @@ origin: seed
 status: verified
 airac_edition: "261225-dev"
 edition_valid_from: "2026-12-25"
-edition_valid_to: "2027-01-20"
+edition_valid_to: "2999-12-31"
 
 aerodromes:
   - icao: LZZ1

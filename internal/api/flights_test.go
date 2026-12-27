@@ -641,7 +641,7 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 	snap1ID := created.LatestSnapshot.Id
 
 	// 6. concurrent shortened valid_to on cited edition writes no snapshot on create and refresh
-	shortenedSeed := strings.Replace(mutatedSeed, `edition_valid_to: "2027-01-20"`, `edition_valid_to: "2027-01-10"`, 1)
+	shortenedSeed := strings.Replace(mutatedSeed, `edition_valid_to: "2999-12-31"`, `edition_valid_to: "2999-12-21"`, 1)
 	require.NotEqual(t, mutatedSeed, shortenedSeed)
 
 	fetcher.setOnFetch(func() {
@@ -653,8 +653,8 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 
 	shortenedAgain := strings.Replace(
 		shortenedSeed,
-		`edition_valid_to: "2027-01-10"`,
-		`edition_valid_to: "2027-01-05"`,
+		`edition_valid_to: "2999-12-21"`,
+		`edition_valid_to: "2999-12-11"`,
 		1,
 	)
 	fetcher.setOnFetch(func() {
@@ -933,8 +933,8 @@ func TestFlights_DegradedSeedStatesAllowCreateAndRefresh(t *testing.T) {
 	require.NoError(t, err)
 	shortenedSeed := strings.Replace(
 		string(fixtureBytes),
-		`edition_valid_to: "2027-01-20"`,
-		`edition_valid_to: "2027-01-12"`,
+		`edition_valid_to: "2999-12-31"`,
+		`edition_valid_to: "2999-12-12"`,
 		1,
 	)
 	require.NotEqual(t, string(fixtureBytes), shortenedSeed)
