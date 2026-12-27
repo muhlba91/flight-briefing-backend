@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"reflect"
@@ -116,6 +117,9 @@ type Config struct {
 	SessionMaxTTL time.Duration `default:"${session_max_ttl}" env:"SESSION_MAX_TTL" help:"Maximum session lifetime."`
 	// AuthRateLimit is the maximum number of auth requests per minute per client, defaults to 20.
 	AuthRateLimit int `default:"${auth_rate_limit}" env:"AUTH_RATE_LIMIT" help:"Maximum auth requests per minute per client."`
+	// TrustedProxies are the CIDRs of the proxies whose X-Forwarded-For names the client. They replace the default,
+	// which is loopback only.
+	TrustedProxies []string `env:"TRUSTED_PROXIES" help:"CIDRs of trusted proxies, loopback if empty."`
 	// AWCBaseURL is the NOAA Aviation Weather Center API root URL, defaults to "https://aviationweather.gov".
 	AWCBaseURL string `default:"${awc_base_url}" env:"AWC_BASE_URL" help:"Base URL of the NOAA Aviation Weather Center API."`
 	// AWCTimeout is the per-request HTTP timeout for AWC fetches, defaults to 10s.
@@ -161,6 +165,19 @@ type Config struct {
 	JobMaxQueuedPerUser int `default:"${job_max_queued_per_user}" env:"JOB_MAX_QUEUED_PER_USER" help:"Queued jobs one user may have."`
 	// JobMaxQueued is the number of queued jobs of all users, defaults to 50.
 	JobMaxQueued int `default:"${job_max_queued}" env:"JOB_MAX_QUEUED" help:"Queued jobs of all users."`
+}
+
+// ProxyNetworks returns the networks of TrustedProxies.
+func (c Config) ProxyNetworks() ([]*net.IPNet, error) {
+	var networks []*net.IPNet
+	for _, cidr := range c.TrustedProxies {
+		_, network, err := net.ParseCIDR(cidr)
+		if err != nil {
+			return nil, fmt.Errorf("%w: trusted_proxies: %w", errInvalidConfig, err)
+		}
+		networks = append(networks, network)
+	}
+	return networks, nil
 }
 
 // CLI holds the selected subcommand and its parsed configuration.
@@ -243,6 +260,7 @@ func Parse(args []string) (*CLI, error) {
 	serve.InternalAddress = cmp.Or(strings.TrimSpace(serve.InternalAddress), defaultInternalAddress)
 	serve.AWCBaseURL = cmp.Or(strings.TrimSpace(serve.AWCBaseURL), defaultAWCBaseURL)
 	serve.OIDCAllowedSubs = cleanStrings(serve.OIDCAllowedSubs)
+	serve.TrustedProxies = cleanStrings(serve.TrustedProxies)
 
 	if kctx.Command() == CommandServe {
 		if err = validateServeConfig(serve); err != nil {
@@ -261,6 +279,9 @@ func Parse(args []string) (*CLI, error) {
 
 func validateServeConfig(cfg Config) error {
 	if err := validateAuthConfig(cfg); err != nil {
+		return err
+	}
+	if _, err := cfg.ProxyNetworks(); err != nil {
 		return err
 	}
 	parsed, err := url.Parse(cfg.AWCBaseURL)

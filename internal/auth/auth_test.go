@@ -795,6 +795,64 @@ func TestService_AllowListCheckedOnEverySessionLookup(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, meDenied.StatusCode)
 }
 
+func TestService_RateLimitCountsOneClient(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		first  string
+		second string
+		shared bool
+	}{
+		{name: "same IPv6 /64", first: "2001:db8:1:2::1", second: "2001:db8:1:2:ffff::9", shared: true},
+		{name: "other IPv6 /64", first: "2001:db8:1:2::1", second: "2001:db8:1:3::1"},
+		{name: "IPv4-mapped address", first: "198.51.100.7", second: "::ffff:198.51.100.7", shared: true},
+		{name: "other IPv4-mapped address", first: "::ffff:198.51.100.7", second: "::ffff:198.51.100.8"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			svc := auth.NewService(
+				auth.Config{AuthRateLimit: 1}, newMemStore(), logging.New(io.Discard), prometheus.NewRegistry(),
+			)
+			router := newAuthTestRouter(svc)
+			call := func(peer string) string {
+				req := httptest.NewRequest(http.MethodGet, "/api/auth/login", nil)
+				req.RemoteAddr = net.JoinHostPort(peer, "44321")
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				return rec.Header().Get("Location")
+			}
+
+			assert.NotEqual(t, "/login?error=rate_limited", call(tc.first))
+			assert.Equal(t, tc.shared, call(tc.second) == "/login?error=rate_limited")
+		})
+	}
+}
+
+func TestService_LongestNextFitsItsCookie(t *testing.T) {
+	t.Parallel()
+
+	const maxCookieBytes = 4096
+	oidcSrv := newFakeOIDCServer(t, testAllowedSub, true)
+	svc := auth.NewService(auth.Config{
+		IssuerURL:   oidcSrv.issuer,
+		ClientID:    testClientID,
+		RedirectURL: "https://app.example.test/api/auth/callback",
+		HTTPClient:  oidcSrv.httpClient(nil),
+	}, newMemStore(), logging.New(io.Discard), prometheus.NewRegistry())
+	next := "/?" + strings.Repeat("&", 1022)
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/login?next="+url.QueryEscape(next), nil)
+	rec := httptest.NewRecorder()
+
+	newAuthTestRouter(svc).ServeHTTP(rec, req)
+
+	cookies := rec.Result().Cookies()
+	require.Len(t, cookies, 1)
+	assert.Less(t, len(cookies[0].String()), maxCookieBytes)
+}
+
 func TestService_OpenRedirectControlCharsRejected(t *testing.T) {
 	t.Parallel()
 

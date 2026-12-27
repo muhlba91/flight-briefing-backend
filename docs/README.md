@@ -23,3 +23,4 @@
   - `adr/0014-flight-answers-report-changed-profiles.md`: flight list and detail report minima and aircraft data changed since the latest briefing
   - `adr/0015-the-worst-aerodrome-sets-the-rating.md`: the worst of departure, destination and alternate sets the rating, also without data
   - `adr/0016-a-changed-flight-hides-its-earlier-briefings.md`: a change of departure time, aircraft or alternate hides the earlier briefings by version number
+  - `adr/0017-only-named-proxies-set-the-client-address.md`: `X-Forwarded-For` counts only from `TRUSTED_PROXIES`, by default loopback, and one limit covers an IPv6 `/64`

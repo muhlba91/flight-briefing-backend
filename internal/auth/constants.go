@@ -44,4 +44,5 @@ const (
 	eventDiscoveryFailed = "discovery_failed"
 	eventSubForbidden    = "sub_forbidden"
 	eventLogoutOK        = "logout_ok"
+	clientPrefixBits     = 64 // the part of an IPv6 address which names the network of a user
 )

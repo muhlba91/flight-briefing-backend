@@ -447,6 +447,36 @@ func TestParse_RequestAndStationLimits(t *testing.T) {
 	}
 }
 
+func TestParse_MalformedTrustedProxy(t *testing.T) {
+	for _, value := range []string{"proxy.example.test", "10.0.0.1", "10.0.0.0/8,10.0.0.0/33"} {
+		t.Run(value, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("TRUSTED_PROXIES", value)
+
+			_, err := configuration.Parse([]string{"serve"})
+
+			require.ErrorContains(t, err, "trusted_proxies")
+		})
+	}
+}
+
+func TestParse_TrustedProxies(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("TRUSTED_PROXIES", "10.42.0.0/16, fd00::/8,")
+
+	cli, err := configuration.Parse([]string{"serve"})
+	require.NoError(t, err)
+	networks, err := cli.Serve.ProxyNetworks()
+	require.NoError(t, err)
+	require.Len(t, networks, 2)
+	assert.Equal(t, "10.42.0.0/16", networks[0].String())
+	assert.Equal(t, "fd00::/8", networks[1].String())
+
+	cli, err = configuration.Parse([]string{"serve", "--trusted-proxies=192.0.2.0/24"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"192.0.2.0/24"}, cli.Serve.TrustedProxies)
+}
+
 func TestParse_Migrate(t *testing.T) {
 	clearEnv(t)
 	ownerURL := "postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing?sslmode=disable"
