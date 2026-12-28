@@ -37,6 +37,8 @@ type SeedValidity struct {
 	ValidFrom string
 	// ValidTo is the validity end date, empty if the database has none.
 	ValidTo string
+	// Attribution is the name and url of the origin, empty without one.
+	Attribution string
 }
 
 // SeedManifest is the state of the seed in the source manifest.
@@ -83,7 +85,7 @@ func (c SeedCheck) String() string {
 		current = *c.Current
 	}
 	line := func(label string, file string, loaded string) {
-		fmt.Fprintf(&out, "%s: %s", label, seedText(file))
+		fmt.Fprintf(&out, "%s: %s", label, cmp.Or(seedText(file), "none"))
 		if c.Current != nil && loaded != file {
 			fmt.Fprintf(&out, " (current: %s)", cmp.Or(seedText(loaded), "none"))
 		}
@@ -92,6 +94,9 @@ func (c SeedCheck) String() string {
 	line("edition", c.File.Edition, current.Edition)
 	line("valid from", c.File.ValidFrom, current.ValidFrom)
 	line("valid to", c.File.ValidTo, current.ValidTo)
+	if c.File.Attribution != current.Attribution {
+		line("attribution", c.File.Attribution, current.Attribution)
+	}
 
 	if len(c.Changes) == 0 {
 		out.WriteString("no differences in records\n")
@@ -203,9 +208,10 @@ func checkValidatedSeed(
 	}
 
 	check := SeedCheck{File: SeedValidity{
-		Edition:   doc.AiracEdition,
-		ValidFrom: validFrom.Format(time.DateOnly),
-		ValidTo:   validTo.Format(time.DateOnly),
+		Edition:     doc.AiracEdition,
+		ValidFrom:   validFrom.Format(time.DateOnly),
+		ValidTo:     validTo.Format(time.DateOnly),
+		Attribution: seedAttributionText(doc.attributionColumns()),
 	}}
 	// no advisory and no row lock: the transaction sees one state and never delays a load or a briefing
 	err = WithReadTx(ctx, pool, func(txCtx context.Context, tx pgx.Tx) error {
@@ -261,14 +267,15 @@ func readCurrentSeed(ctx context.Context, tx pgx.Tx) (*SeedValidity, canonicalSe
 	var versionID uuid.UUID
 	var edition string
 	var validFrom, validTo *time.Time
+	var attributionName, attributionURL *string
 	err := tx.QueryRow(
 		ctx,
-		`SELECT rv.id, rv.edition, rv.valid_from, rv.valid_to
+		`SELECT rv.id, rv.edition, rv.valid_from, rv.valid_to, rv.attribution_name, rv.attribution_url
 		 FROM reference.source_manifest m
 		 JOIN reference.reference_version rv ON rv.id = m.current_version_id
 		 WHERE m.source = $1`,
 		seedSource,
-	).Scan(&versionID, &edition, &validFrom, &validTo)
+	).Scan(&versionID, &edition, &validFrom, &validTo, &attributionName, &attributionURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, canonicalSeedPayload{}, nil
 	}
@@ -351,10 +358,19 @@ func readCurrentSeed(ctx context.Context, tx pgx.Tx) (*SeedValidity, canonicalSe
 		payload.Stations[i].Hours = hours[payload.Stations[i].ICAO]
 	}
 	return &SeedValidity{
-		Edition:   edition,
-		ValidFrom: seedDate(validFrom),
-		ValidTo:   seedDate(validTo),
+		Edition:     edition,
+		ValidFrom:   seedDate(validFrom),
+		ValidTo:     seedDate(validTo),
+		Attribution: seedAttributionText(attributionName, attributionURL),
 	}, payload, nil
+}
+
+// seedAttributionText joins the two columns of an attribution, which are set together or not at all.
+func seedAttributionText(name *string, url *string) string {
+	if name == nil || url == nil {
+		return ""
+	}
+	return *name + ", " + *url
 }
 
 // seedDate formats a nullable date column, empty without a value.

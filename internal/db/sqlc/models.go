@@ -322,14 +322,16 @@ type ReferenceDefaultStationPin struct {
 }
 
 type ReferenceReferenceVersion struct {
-	ID        uuid.UUID  `json:"id"`
-	Source    string     `json:"source"`
-	Edition   string     `json:"edition"`
-	Origin    string     `json:"origin"`
-	ValidFrom *time.Time `json:"valid_from"`
-	ValidTo   *time.Time `json:"valid_to"`
-	FetchedAt time.Time  `json:"fetched_at"`
-	Hash      string     `json:"hash"`
+	ID              uuid.UUID  `json:"id"`
+	Source          string     `json:"source"`
+	Edition         string     `json:"edition"`
+	Origin          string     `json:"origin"`
+	ValidFrom       *time.Time `json:"valid_from"`
+	ValidTo         *time.Time `json:"valid_to"`
+	FetchedAt       time.Time  `json:"fetched_at"`
+	Hash            string     `json:"hash"`
+	AttributionName *string    `json:"attribution_name"`
+	AttributionUrl  *string    `json:"attribution_url"`
 }
 
 type ReferenceRunway struct {

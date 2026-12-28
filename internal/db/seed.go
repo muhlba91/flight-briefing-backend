@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -42,6 +43,7 @@ const (
 	maxSeedYAMLDepth   = 32
 	// the edition and the runway designator are part of a unique index, which refuses long values only on insert.
 	maxSeedKeyBytes           = 64
+	maxSeedAttributionName    = 128
 	maxSeedYAMLNodes          = 100000
 	defaultMagVarDeg          = 5.0
 	designatorHeadingScale    = 10.0
@@ -107,20 +109,37 @@ type SeedSummary struct {
 }
 
 type seedDocument struct {
-	Source           string           `yaml:"source"`
-	Origin           string           `yaml:"origin"`
-	Status           string           `yaml:"status"`
-	VerifiedByOwner  any              `yaml:"verified_by_owner"`
-	AiracEdition     string           `yaml:"airac_edition"`
-	EditionValidFrom string           `yaml:"edition_valid_from"`
-	EditionValidTo   string           `yaml:"edition_valid_to"`
-	EditionNote      any              `yaml:"edition_note"`
-	GeneratedAt      any              `yaml:"generated_at"`
-	Sources          any              `yaml:"sources"`
-	Aerodromes       []seedAerodrome  `yaml:"aerodromes"`
-	Runways          []seedRunway     `yaml:"runways"`
-	Stations         []seedStation    `yaml:"stations"`
-	StationPins      []seedStationPin `yaml:"station_pins"`
+	Source           string `yaml:"source"`
+	Origin           string `yaml:"origin"`
+	Status           string `yaml:"status"`
+	VerifiedByOwner  any    `yaml:"verified_by_owner"`
+	AiracEdition     string `yaml:"airac_edition"`
+	EditionValidFrom string `yaml:"edition_valid_from"`
+	EditionValidTo   string `yaml:"edition_valid_to"`
+	EditionNote      any    `yaml:"edition_note"`
+	GeneratedAt      any    `yaml:"generated_at"`
+	Sources          any    `yaml:"sources"`
+
+	// Attribution names the origin of the reference file, which the operator prepares; its url is the official page
+	// with the terms. It stays out of the content hash, so that it can change on a cited edition.
+	Attribution *seedAttribution `yaml:"attribution"`
+	Aerodromes  []seedAerodrome  `yaml:"aerodromes"`
+	Runways     []seedRunway     `yaml:"runways"`
+	Stations    []seedStation    `yaml:"stations"`
+	StationPins []seedStationPin `yaml:"station_pins"`
+}
+
+type seedAttribution struct {
+	Name string `yaml:"name"`
+	URL  string `yaml:"url"`
+}
+
+// attributionColumns returns the name and url columns of the attribution, both nil without one.
+func (d *seedDocument) attributionColumns() (*string, *string) {
+	if d.Attribution == nil {
+		return nil, nil
+	}
+	return &d.Attribution.Name, &d.Attribution.URL
 }
 
 type seedAerodrome struct {
@@ -385,7 +404,7 @@ func loadValidatedSeed(
 			return checkErr
 		}
 		if citedSameHash {
-			if updErr := updateSeedVersionValidity(txCtx, tx, existingID, validTo); updErr != nil {
+			if updErr := updateCitedSeedVersion(txCtx, tx, existingID, doc, validTo); updErr != nil {
 				return updErr
 			}
 			return upsertSeedManifest(txCtx, tx, existingID, doc.AiracEdition, contentHash)
@@ -843,9 +862,31 @@ func inspectSeedYAMLNode(node *yaml.Node, depth int, count *int) error {
 	return nil
 }
 
+// validateSeedAttribution checks both fields of an attribution. It also refuses NUL, as the attribution is not part
+// of the canonical content which validateSeedStorable reads.
+func validateSeedAttribution(attribution *seedAttribution) error {
+	if attribution == nil {
+		return nil
+	}
+	attribution.Name = strings.TrimSpace(attribution.Name)
+	name := attribution.Name
+	if name == "" || utf8.RuneCountInString(name) > maxSeedAttributionName ||
+		strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("%w: attribution name must have 1 to %d characters without control characters",
+			ErrInvalidSeedData, maxSeedAttributionName)
+	}
+	if !profiles.IsHTTPSURL(attribution.URL) {
+		return fmt.Errorf("%w: attribution url must be an https address", ErrInvalidSeedData)
+	}
+	return nil
+}
+
 func validateSeedDocument(doc *seedDocument) (time.Time, time.Time, error) {
 	validFrom, validTo, err := validateSeedHeader(doc)
 	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if err = validateSeedAttribution(doc.Attribution); err != nil {
 		return time.Time{}, time.Time{}, err
 	}
 	if len(doc.Aerodromes) == 0 {
@@ -1748,22 +1789,29 @@ func checkExistingSeedVersion(
 	return existingID, true, nil
 }
 
-func updateSeedVersionValidity(
+// updateCitedSeedVersion sets what may change on a cited edition: its end date and its attribution.
+func updateCitedSeedVersion(
 	ctx context.Context,
 	tx pgx.Tx,
 	versionID uuid.UUID,
+	doc *seedDocument,
 	validTo time.Time,
 ) error {
+	name, url := doc.attributionColumns()
 	if _, err := tx.Exec(
 		ctx,
 		`UPDATE reference.reference_version
 		 SET valid_to = $2,
+		     attribution_name = $3,
+		     attribution_url = $4,
 		     fetched_at = now()
 		 WHERE id = $1`,
 		versionID,
 		validTo,
+		name,
+		url,
 	); err != nil {
-		return fmt.Errorf("failed to update seed version validity date: %w", err)
+		return fmt.Errorf("failed to update the cited seed version: %w", err)
 	}
 	return nil
 }
@@ -1781,15 +1829,19 @@ func upsertSeedVersion(
 		return uuid.Nil, err
 	}
 	var versionID uuid.UUID
+	attributionName, attributionURL := doc.attributionColumns()
 	err = tx.QueryRow(
 		ctx,
-		`INSERT INTO reference.reference_version (id, source, edition, origin, valid_from, valid_to, hash)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`INSERT INTO reference.reference_version (
+			id, source, edition, origin, valid_from, valid_to, hash, attribution_name, attribution_url
+		 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 ON CONFLICT (source, edition) DO UPDATE
 		 SET origin = EXCLUDED.origin,
 		     valid_from = EXCLUDED.valid_from,
 		     valid_to = EXCLUDED.valid_to,
 		     hash = EXCLUDED.hash,
+		     attribution_name = EXCLUDED.attribution_name,
+		     attribution_url = EXCLUDED.attribution_url,
 		     fetched_at = now()
 		 RETURNING id`,
 		id,
@@ -1799,6 +1851,8 @@ func upsertSeedVersion(
 		validFrom,
 		validTo,
 		hash,
+		attributionName,
+		attributionURL,
 	).Scan(&versionID)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("failed to upsert seed reference version: %w", err)
