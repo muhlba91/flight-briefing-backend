@@ -2201,6 +2201,7 @@ type Settings struct {
 	EtdAfterMinDefault      *int                `json:"etd_after_min_default"`
 	EtdBeforeMinDefault     *int                `json:"etd_before_min_default"`
 	EtdDefaultRule          *EtdDefaultRule     `json:"etd_default_rule"`
+	OfficialBriefingUrl     *string             `json:"official_briefing_url"`
 	PreferredRegistrationId *openapi_types.UUID `json:"preferred_registration_id"`
 	Theme                   Theme               `json:"theme"`
 	TimeDisplay             TimeDisplay         `json:"time_display"`
@@ -2220,6 +2221,9 @@ type SettingsPatch struct {
 
 	// EtdDefaultRule `null` removes it, a missing field stays as it is
 	EtdDefaultRule TextPatch `json:"etd_default_rule,omitempty"`
+
+	// OfficialBriefingUrl an `https://` address with a host, without user info, spaces or control characters, of at most 2048 bytes; `null` or an empty text removes it, a missing field stays as it is
+	OfficialBriefingUrl TextPatch `json:"official_briefing_url,omitempty"`
 
 	// PreferredRegistrationId `null` removes it, a missing field stays as it is
 	PreferredRegistrationId Patch[openapi_types.UUID] `json:"preferred_registration_id,omitempty"`

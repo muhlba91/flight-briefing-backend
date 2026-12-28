@@ -13,7 +13,8 @@ RETURNING
     preferred_registration_id,
     etd_before_min_default,
     etd_after_min_default,
-    updated_at;
+    updated_at,
+    official_briefing_url;
 
 -- name: EnsureSettingsIfMissing :exec
 INSERT INTO app.settings (user_id)
@@ -31,7 +32,8 @@ SELECT
     preferred_registration_id,
     etd_before_min_default,
     etd_after_min_default,
-    updated_at
+    updated_at,
+    official_briefing_url
 FROM app.settings
 WHERE user_id = $1;
 
@@ -46,7 +48,8 @@ SELECT
     preferred_registration_id,
     etd_before_min_default,
     etd_after_min_default,
-    updated_at
+    updated_at,
+    official_briefing_url
 FROM app.settings
 WHERE user_id = $1
 FOR NO KEY UPDATE;
@@ -61,6 +64,7 @@ SET display_name = $2,
     preferred_registration_id = $7,
     etd_before_min_default = $8,
     etd_after_min_default = $9,
+    official_briefing_url = $10,
     updated_at = now()
 WHERE user_id = $1
 RETURNING
@@ -73,7 +77,8 @@ RETURNING
     preferred_registration_id,
     etd_before_min_default,
     etd_after_min_default,
-    updated_at;
+    updated_at,
+    official_briefing_url;
 
 -- name: ListStationPins :many
 SELECT id, user_id, aerodrome_icao, station_icao, role, note

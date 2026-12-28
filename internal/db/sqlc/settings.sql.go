@@ -26,7 +26,8 @@ RETURNING
     preferred_registration_id,
     etd_before_min_default,
     etd_after_min_default,
-    updated_at
+    updated_at,
+    official_briefing_url
 `
 
 func (q *Queries) EnsureSettings(ctx context.Context, userID uuid.UUID) (AppSetting, error) {
@@ -43,6 +44,7 @@ func (q *Queries) EnsureSettings(ctx context.Context, userID uuid.UUID) (AppSett
 		&i.EtdBeforeMinDefault,
 		&i.EtdAfterMinDefault,
 		&i.UpdatedAt,
+		&i.OfficialBriefingUrl,
 	)
 	return i, err
 }
@@ -69,7 +71,8 @@ SELECT
     preferred_registration_id,
     etd_before_min_default,
     etd_after_min_default,
-    updated_at
+    updated_at,
+    official_briefing_url
 FROM app.settings
 WHERE user_id = $1
 `
@@ -88,6 +91,7 @@ func (q *Queries) GetSettings(ctx context.Context, userID uuid.UUID) (AppSetting
 		&i.EtdBeforeMinDefault,
 		&i.EtdAfterMinDefault,
 		&i.UpdatedAt,
+		&i.OfficialBriefingUrl,
 	)
 	return i, err
 }
@@ -103,7 +107,8 @@ SELECT
     preferred_registration_id,
     etd_before_min_default,
     etd_after_min_default,
-    updated_at
+    updated_at,
+    official_briefing_url
 FROM app.settings
 WHERE user_id = $1
 FOR NO KEY UPDATE
@@ -123,6 +128,7 @@ func (q *Queries) GetSettingsForUpdate(ctx context.Context, userID uuid.UUID) (A
 		&i.EtdBeforeMinDefault,
 		&i.EtdAfterMinDefault,
 		&i.UpdatedAt,
+		&i.OfficialBriefingUrl,
 	)
 	return i, err
 }
@@ -177,6 +183,7 @@ SET display_name = $2,
     preferred_registration_id = $7,
     etd_before_min_default = $8,
     etd_after_min_default = $9,
+    official_briefing_url = $10,
     updated_at = now()
 WHERE user_id = $1
 RETURNING
@@ -189,7 +196,8 @@ RETURNING
     preferred_registration_id,
     etd_before_min_default,
     etd_after_min_default,
-    updated_at
+    updated_at,
+    official_briefing_url
 `
 
 type UpdateSettingsParams struct {
@@ -202,6 +210,7 @@ type UpdateSettingsParams struct {
 	PreferredRegistrationID *uuid.UUID `json:"preferred_registration_id"`
 	EtdBeforeMinDefault     *int32     `json:"etd_before_min_default"`
 	EtdAfterMinDefault      *int32     `json:"etd_after_min_default"`
+	OfficialBriefingUrl     *string    `json:"official_briefing_url"`
 }
 
 func (q *Queries) UpdateSettings(ctx context.Context, arg UpdateSettingsParams) (AppSetting, error) {
@@ -215,6 +224,7 @@ func (q *Queries) UpdateSettings(ctx context.Context, arg UpdateSettingsParams) 
 		arg.PreferredRegistrationID,
 		arg.EtdBeforeMinDefault,
 		arg.EtdAfterMinDefault,
+		arg.OfficialBriefingUrl,
 	)
 	var i AppSetting
 	err := row.Scan(
@@ -228,6 +238,7 @@ func (q *Queries) UpdateSettings(ctx context.Context, arg UpdateSettingsParams) 
 		&i.EtdBeforeMinDefault,
 		&i.EtdAfterMinDefault,
 		&i.UpdatedAt,
+		&i.OfficialBriefingUrl,
 	)
 	return i, err
 }

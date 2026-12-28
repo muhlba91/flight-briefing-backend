@@ -649,6 +649,11 @@ func TestAPI_EndToEnd(t *testing.T) {
 	assert.Nil(t, settingsOK.PreferredRegistrationId)
 
 	// 7. imports for pilot (including display validation), minima, aircraft_type, registration and rejected audit logs
+	const link = "https://briefing.example.test/"
+	_, err = h.PatchSettings(ctxA, api.PatchSettingsRequestObject{
+		Body: &api.SettingsPatch{OfficialBriefingUrl: textPatch(link)},
+	})
+	require.NoError(t, err)
 	pilotImportResp, err := h.CreateImport(ctxA, api.CreateImportRequestObject{
 		Body: &api.ImportRequest{
 			Kind: api.Pilot,
@@ -675,6 +680,11 @@ display:
 	require.True(t, ok)
 	assert.Equal(t, api.ImportResultOk, pilotImportOK.Result)
 	require.NotNil(t, pilotImportOK.Revision)
+	settingsAfterImport, err := h.GetSettings(ctxA, api.GetSettingsRequestObject{})
+	require.NoError(t, err)
+	importedSettings, ok := settingsAfterImport.(api.GetSettings200JSONResponse)
+	require.True(t, ok)
+	assert.Equal(t, new(link), importedSettings.OfficialBriefingUrl, "an import of display preferences keeps the link")
 
 	// pilot YAML import rejects invalid display enum, partial units and >128-rune display_name with 422 and persists rejected app.import
 	badPilotDocs := []struct {

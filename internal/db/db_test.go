@@ -78,7 +78,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(10), version)
+	assert.Equal(t, int64(11), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -2718,6 +2718,26 @@ func TestWeatherOutageMigration_GoesDownWithItsFailedJobs(t *testing.T) {
 	require.NoError(t, err)
 	_, err = provider.Up(ctx)
 	require.NoError(t, err)
+}
+
+func TestOfficialBriefingLink_ConstraintRefusesDirectWrites(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+	require.NoError(t, env.queries.EnsureSettingsIfMissing(ctx, env.userID))
+	write := func(link string) error {
+		_, err := env.appPool.Exec(ctx,
+			`UPDATE app.settings SET official_briefing_url = $2 WHERE user_id = $1`, env.userID, link)
+		return err
+	}
+	// two bytes per letter, so the limit counts bytes
+	longest := "https://" + strings.Repeat("ä", 1020)
+
+	require.NoError(t, write(longest))
+	for _, link := range []string{
+		"", "http://briefing.example.test/", "HTTPS://briefing.example.test/", longest + "a",
+	} {
+		assertPGCode(t, write(link), "23514")
+	}
 }
 
 func TestFindingValuesMigration_RefusesUnusableNewFindings(t *testing.T) {

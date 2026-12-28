@@ -219,6 +219,7 @@ func updateSettingsInTx(
 		PreferredRegistrationID: merged.PreferredRegistrationId,
 		EtdBeforeMinDefault:     db.ToInt32Ptr(merged.EtdBeforeMinDefault),
 		EtdAfterMinDefault:      db.ToInt32Ptr(merged.EtdAfterMinDefault),
+		OfficialBriefingUrl:     merged.OfficialBriefingUrl,
 	})
 	if err != nil {
 		return Settings{}, fmt.Errorf("failed to update settings: %w", err)
@@ -292,6 +293,9 @@ func applyScalarSettingsPatch(current Settings, patch SettingsPatch) Settings {
 	if patch.EtdAfterMinDefault.Set {
 		current.EtdAfterMinDefault = patch.EtdAfterMinDefault.Value
 	}
+	if patch.OfficialBriefingUrl.Value != nil {
+		current.OfficialBriefingUrl = trimOptionalString(*patch.OfficialBriefingUrl.Value)
+	}
 	return current
 }
 
@@ -314,6 +318,18 @@ func validateSettingsPatchFields(patch SettingsPatch) []profiles.Message {
 			Field:    &f,
 			Message:  fmt.Sprintf("display_name must be at most %d characters", maxSettingsTextLength),
 		})
+	}
+	if link := patch.OfficialBriefingUrl.Value; link != nil {
+		if trimmed := trimOptionalString(*link); trimmed != nil && !profiles.IsHTTPSURL(*trimmed) {
+			f := "official_briefing_url"
+			msgs = append(msgs, profiles.Message{
+				Severity: profiles.SeverityError,
+				Code:     "invalid_official_briefing_url",
+				Field:    &f,
+				Message: "official_briefing_url must be an https address with a host, " +
+					"without user info, spaces or control characters, of at most 2048 bytes",
+			})
+		}
 	}
 	if rule := patch.EtdDefaultRule; rule.Value != nil && !rule.Null && !EtdDefaultRule(*rule.Value).Valid() {
 		f := "etd_default_rule"
@@ -468,5 +484,6 @@ func mapSettings(row sqlc.AppSetting) (Settings, error) {
 		PreferredRegistrationId: uuidPtrToOpenAPI(row.PreferredRegistrationID),
 		EtdBeforeMinDefault:     db.ToIntPtr(row.EtdBeforeMinDefault),
 		EtdAfterMinDefault:      db.ToIntPtr(row.EtdAfterMinDefault),
+		OfficialBriefingUrl:     row.OfficialBriefingUrl,
 	}, nil
 }

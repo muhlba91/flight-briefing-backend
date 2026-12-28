@@ -62,6 +62,7 @@ const (
 	defaultCloudClearanceMarginFt    = 500
 	defaultExtraMarginMin            = 0
 	metersPerKilometer               = 1000.0
+	maxURLBytes                      = 2048
 
 	icaoLength      = 4
 	minICAOTDLength = 2
