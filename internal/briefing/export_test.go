@@ -89,20 +89,61 @@ func ExpectedTafForTest(st weather.Station, windowEnd, nowUTC time.Time) (bool, 
 // EvaluateWithWindowsForTest evaluates a route after giving its aerodromes the windows of buildEvalInput.
 // in: Evaluation input whose aerodromes have a target time and at most one report per station.
 func EvaluateWithWindowsForTest(in EvalInput) (EvalResult, error) {
+	loaded, reports := loadedForTest(in)
+	loaded.route = &RoutePreview{}
+	return Evaluate(buildEvalInput(loaded, reports, in.Rules, DefaultMaxStations))
+}
+
+func loadedForTest(in EvalInput) (loadedEvalInputs, []StationReportInput) {
 	loaded := loadedEvalInputs{
 		nowUTC: in.NowUTC, etdUTC: in.ETD, effectiveBefore: in.ETDBeforeMin, effectiveAfter: in.ETDAfterMin,
-		timeDisplay: in.TimeDisplay, seed: in.Seed, minima: in.Minima, aircraft: in.Aircraft, route: &RoutePreview{},
+		timeDisplay: in.TimeDisplay, seed: in.Seed, minima: in.Minima, aircraft: in.Aircraft,
 	}
 	var reports []StationReportInput
 	for _, ad := range in.Aerodromes {
-		aerodrome := loadedAerodrome{role: ad.Role, ref: ad.Aerodrome, runways: ad.Runways, target: &ad.TargetTime}
+		aerodrome := loadedAerodrome{
+			role: ad.Role, ref: ad.Aerodrome, runways: ad.Runways, target: &ad.TargetTime,
+			missingPinnedStations: ad.MissingPinnedStations, stationsOverLimit: ad.StationsOverLimit,
+			outOfSeed: ad.OutOfSeed, sameAsDestination: ad.SameAsDestination,
+		}
+		if ad.NoArrivalTime {
+			aerodrome.target = nil
+		}
 		for _, report := range ad.Stations {
 			aerodrome.selectedStations = append(aerodrome.selectedStations, report.Selected)
 			reports = append(reports, report)
 		}
 		loaded.aerodromes = append(loaded.aerodromes, aerodrome)
 	}
-	return Evaluate(buildEvalInput(loaded, reports, in.Rules, DefaultMaxStations))
+	return loaded, reports
+}
+
+// KeepsBriefingForTest applies the outage rule to a run, with the briefing of an earlier one as the shown one.
+// shown: Evaluation input of the run which wrote the shown briefing.
+// run: Evaluation input of the refresh.
+func KeepsBriefingForTest(shown, run EvalInput) (bool, error) {
+	evaluate := func(in EvalInput) (evaluatedFlight, EvalInput, error) {
+		s := &Service{rules: in.Rules, maxStations: DefaultMaxStations}
+		loaded, reports := loadedForTest(in)
+		out, err := s.evaluateLoaded(loaded, reports)
+		return out, buildEvalInput(loaded, reports, in.Rules, DefaultMaxStations), err
+	}
+	before, _, err := evaluate(shown)
+	if err != nil {
+		return false, err
+	}
+	after, current, err := evaluate(run)
+	if err != nil {
+		return false, err
+	}
+	return keepsBriefing(SnapshotDetail{
+		FlightParams: before.flightParams,
+		Computed:     before.evalRes.Computed,
+		Inputs:       before.evalRes.Inputs,
+		References:   before.evalRes.References,
+		NotChecked:   before.evalRes.NotChecked,
+		InputsStatus: before.evalRes.InputsStatus,
+	}, after, current), nil
 }
 
 // TafReportForTest reads a fetched TAF answer into a station report as a briefing run does.
@@ -121,4 +162,24 @@ func TafReportForTest(rep *StationReportInput, raw string, nowUTC time.Time) {
 func RateFlightForTest(aerodromes []AerodromeEvalInput, findings []Finding) error {
 	_, _, _, err := rateFlight(aerodromes, findings, false)
 	return err
+}
+
+// ReportsForTest reads fetched answers into a station report as a briefing run does.
+// rep: Station report which receives the METAR and the TAF.
+// metar: METAR answer.
+// metarErr: Error of the METAR fetch.
+// taf: TAF answer.
+// tafErr: Error of the TAF fetch.
+// nowUTC: Injected UTC time of the run.
+func ReportsForTest(
+	rep *StationReportInput,
+	metar weather.FetchResult,
+	metarErr error,
+	taf weather.FetchResult,
+	tafErr error,
+	nowUTC time.Time,
+) {
+	s := &Service{logger: slog.New(slog.DiscardHandler)}
+	s.applyMetarFetchResult(context.Background(), rep, metar, metarErr, nowUTC)
+	s.applyTafFetchResult(context.Background(), rep, taf, tafErr, nowUTC)
 }

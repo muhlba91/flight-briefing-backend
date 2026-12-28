@@ -14,7 +14,7 @@ The initial schema migration fails if `flight_briefing_app` does not already exi
 - `USAGE` on `public` and `SELECT` on `public.goose_db_version` (for `/readyz`)
 - Read-only `SELECT` on `reference.*` and `app.effective_station_pin`
 - Scoped DML on `app.*` with column-level `UPDATE` on `app.app_user`, `app.session`, `app.aircraft_type_revision`, `app.registration_revision`, `app.briefing_job` and `app.flight_briefing_sequence`, and `DELETE` on `app.session` for the cleanup of expired sessions
-- No DDL privileges and no `UPDATE` privilege on the five immutable snapshot tables
+- No DDL privileges, no `UPDATE` privilege on the five immutable snapshot tables, no `DELETE` on the four which belong to `app.briefing_snapshot` and no `UPDATE` or `DELETE` on `app.route_waypoint`
 
 ## Ports and Network Exposure
 
@@ -118,7 +118,9 @@ Metrics with labels have no series before their first use.
 - `failed`, `canceled`, `expired`: the job ended without a snapshot
 - `discarded`: the run changed nothing, because it was canceled or stopped, no longer held the job, finished after the job expired, its flight was deleted or its result could not be confirmed
 
-`failure_class` is empty or one of `aerodrome_not_found`, `inputs_changed`, `internal_error`, `lease_expired` and `worker_shutdown`.
+`failure_class` is empty or one of `aerodrome_not_found`, `inputs_changed`, `internal_error`, `lease_expired`, `weather_unavailable` and `worker_shutdown`.
+
+`weather_unavailable` is a refresh during a weather outage which kept the briefing ([`rules.md`](rules.md#refresh-during-a-weather-outage)). It is not retried, and every such refresh counts as a failure.
 
 Starting values for alerts:
 
@@ -130,7 +132,7 @@ The queue age counts from the first enqueue, so a requeued job includes its earl
 
 ## Time Sync
 
-Keep the clocks of the `serve` hosts in sync, for example with NTP: the age of weather reports, and with it the rating, is judged by the clock of the instance.
+Keep the clocks of the `serve` hosts in sync, for example with NTP: the age of weather reports, and with it the rating, is judged by the clock of the instance. A refresh during a weather outage also compares the fetch time of an empty answer with the one of a report in the briefing, which another instance may have written.
 
 ## Gateway Contract
 

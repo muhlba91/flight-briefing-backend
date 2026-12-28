@@ -78,7 +78,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), version)
+	assert.Equal(t, int64(10), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {
@@ -1333,6 +1333,19 @@ func TestAppRole_GrantsTriggersDeleteGuardAndSoftDelete(t *testing.T) {
 		_, ownerUpdErr := ownerPool.Exec(ctx, stmt.query, stmt.id)
 		assertPGCode(t, ownerUpdErr, "P0001")
 		_ = name
+	}
+
+	// only the delete of a flight or route removes these rows, by cascade
+	for _, stmt := range []string{
+		`DELETE FROM app.snapshot_input`,
+		`DELETE FROM app.snapshot_reference`,
+		`DELETE FROM app.finding`,
+		`DELETE FROM app.not_checked_item`,
+		`UPDATE app.route_waypoint SET seq = 1`,
+		`DELETE FROM app.route_waypoint`,
+	} {
+		_, appErr := appPool.Exec(ctx, stmt)
+		assertPGCode(t, appErr, "42501")
 	}
 
 	// DELETE without app.delete_reason must fail with P0001
@@ -2678,6 +2691,33 @@ func TestUnratedHazardsMigration_DownAndUpOnExistingData(t *testing.T) {
 		_, err = provider.Up(ctx)
 		require.NoError(t, err)
 	}
+}
+
+func TestWeatherOutageMigration_GoesDownWithItsFailedJobs(t *testing.T) {
+	ctx := context.Background()
+	env := setupJobTest(ctx, t)
+	flightID := env.createFlight(ctx, t)
+	_, err := env.appPool.Exec(ctx, `
+		INSERT INTO app.briefing_job
+			(id, flight_id, user_id, trigger, state, error_code, finished_at, expires_at, retain_until)
+		SELECT uuidv7(), id, user_id, 'refresh', 'failed', 'weather_unavailable', now(), now(), now()
+		FROM app.flight WHERE id = $1`, flightID)
+	require.NoError(t, err)
+
+	sqlDB := stdlib.OpenDBFromPool(env.ownerPool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.SQLFiles(),
+		goose.WithDisableGlobalRegistry(true))
+	require.NoError(t, err)
+	_, err = provider.DownTo(ctx, 9)
+	require.NoError(t, err)
+	var code string
+	require.NoError(t, env.appPool.QueryRow(ctx, `SELECT error_code FROM app.briefing_job`).Scan(&code))
+	assert.Equal(t, "internal_error", code)
+	_, err = env.appPool.Exec(ctx, `DELETE FROM app.route_waypoint`)
+	require.NoError(t, err)
+	_, err = provider.Up(ctx)
+	require.NoError(t, err)
 }
 
 func TestFindingValuesMigration_RefusesUnusableNewFindings(t *testing.T) {

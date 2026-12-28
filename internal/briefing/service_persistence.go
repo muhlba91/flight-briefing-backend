@@ -231,6 +231,7 @@ func optionalText(text string) *string {
 func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) FlightSummary {
 	job := joinedJob(r)
 	departure, destination := listedRouteEnds(r)
+	failure := refreshFailure(r.LatestSnapshotID, r.LastRunState, r.LastRunErrorCode, r.LastRunFinishedAt)
 	return FlightSummary{
 		Departure:               departure,
 		Destination:             destination,
@@ -261,7 +262,8 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		VersionFloor:            int(r.VersionFloor),
 		Job:                     job,
 		Refreshing:              isRefreshing(r.LatestSnapshotID, job),
-		RefreshFailed:           r.LatestSnapshotID != nil && r.LastRunFailed,
+		RefreshFailed:           failure != nil,
+		RefreshFailure:          failure,
 		ChangedProfiles:         changedProfiles(r.MinimaChanged, r.AircraftChanged, r.ReferenceDataChanged),
 	}
 }
@@ -1148,6 +1150,7 @@ func loadFlightDetailInTx(
 	summary.Job = status.Job
 	summary.Refreshing = status.Refreshing
 	summary.RefreshFailed = status.RefreshFailed
+	summary.RefreshFailure = status.RefreshFailure
 
 	rows, err := q.ListFlightsByUser(ctx, sqlc.ListFlightsByUserParams{UserID: userID, FlightID: &flight.ID, Limit: 1})
 	if err != nil {

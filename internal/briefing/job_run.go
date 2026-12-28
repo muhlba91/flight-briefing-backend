@@ -313,6 +313,14 @@ func (w *JobWorker) finalize(
 		if err != nil {
 			return err
 		}
+		// only a refresh asks for nothing but new weather, so any other run writes what it got
+		if job.Trigger == TriggerRefresh {
+			in := buildEvalInput(inputs, prepared.reports, s.rules, s.maxStations)
+			// the error rolls the success back
+			if err = checkNewWeather(txCtx, q, job, evaluated, in); err != nil {
+				return err
+			}
+		}
 		snapshotID, raised, err := appendNextSnapshotTx(
 			txCtx,
 			q,
@@ -337,6 +345,34 @@ func (w *JobWorker) finalize(
 		return nil
 	})
 	return sequence, err
+}
+
+// checkNewWeather returns errWeatherUnavailable when the flight shows a briefing which stays, as keepsBriefing decides.
+func checkNewWeather(
+	ctx context.Context,
+	q *sqlc.Queries,
+	job sqlc.AppBriefingJob,
+	evaluated evaluatedFlight,
+	in EvalInput,
+) error {
+	row, err := q.GetLatestSnapshotByFlightID(ctx, sqlc.GetLatestSnapshotByFlightIDParams{
+		FlightID: job.FlightID,
+		UserID:   job.UserID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to load the shown briefing: %w", err)
+	}
+	shown, err := loadSnapshotDetail(ctx, q, job.UserID, row)
+	if err != nil {
+		return fmt.Errorf("failed to load the shown briefing: %w", err)
+	}
+	if keepsBriefing(shown, evaluated, in) {
+		return errWeatherUnavailable
+	}
+	return nil
 }
 
 func reloadInputs(
@@ -403,6 +439,9 @@ func (w *JobWorker) settle(
 	switch {
 	case errors.Is(runErr, ErrAerodromeNotFound):
 		class, permanent = JobErrorAerodromeNotFound, true
+	// no retry: the user sees at once that the briefing stays
+	case errors.Is(runErr, errWeatherUnavailable):
+		class, permanent = JobErrorWeatherUnavailable, true
 	case errors.Is(runErr, errInputsChanged), errors.Is(runErr, ErrConflict):
 		class = JobErrorInputsChanged
 	}

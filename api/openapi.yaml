@@ -3777,6 +3777,7 @@ components:
         - inputs_changed
         - internal_error
         - lease_expired
+        - weather_unavailable
         - worker_shutdown
 
     BriefingJobStage:
@@ -3867,6 +3868,22 @@ components:
         progress:
           $ref: "#/components/schemas/BriefingJobProgress"
 
+    RefreshFailure:
+      type: object
+      description: the failed or expired run behind `refresh_failed`
+      required:
+        - failed_at
+        - error_code
+      properties:
+        failed_at:
+          type: string
+          format: date-time
+        error_code:
+          nullable: true
+          description: null for an expired run
+          allOf:
+            - $ref: "#/components/schemas/BriefingJobErrorCode"
+
     BriefingStatus:
       type: object
       required:
@@ -3874,6 +3891,7 @@ components:
         - latest_snapshot_id
         - refreshing
         - refresh_failed
+        - refresh_failure
         - briefing_sequence
         - version_floor
         - briefing_job
@@ -3891,8 +3909,14 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
-            `green` must not be shown until then
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
+            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            The app keeps a `green` after a failed run once frontend issue #72 is merged
+        refresh_failure:
+          nullable: true
+          description: set exactly when `refresh_failed` is true
+          allOf:
+            - $ref: "#/components/schemas/RefreshFailure"
         version_floor:
           $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:
@@ -4036,6 +4060,7 @@ components:
         - briefing_job
         - refreshing
         - refresh_failed
+        - refresh_failure
         - briefing_sequence
         - version_floor
         - changed_profiles
@@ -4141,8 +4166,14 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
-            `green` must not be shown until then
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
+            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            The app keeps a `green` after a failed run once frontend issue #72 is merged
+        refresh_failure:
+          nullable: true
+          description: set exactly when `refresh_failed` is true
+          allOf:
+            - $ref: "#/components/schemas/RefreshFailure"
         version_floor:
           $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:
@@ -4178,6 +4209,7 @@ components:
         - briefing_job
         - refreshing
         - refresh_failed
+        - refresh_failure
         - briefing_sequence
         - version_floor
         - changed_profiles
@@ -4273,8 +4305,14 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and
-            `green` must not be shown until then
+            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
+            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            The app keeps a `green` after a failed run once frontend issue #72 is merged
+        refresh_failure:
+          nullable: true
+          description: set exactly when `refresh_failed` is true
+          allOf:
+            - $ref: "#/components/schemas/RefreshFailure"
         version_floor:
           $ref: "#/components/schemas/VersionFloor"
         briefing_sequence:

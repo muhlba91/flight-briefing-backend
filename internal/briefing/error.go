@@ -37,9 +37,10 @@ var (
 
 	errUnratedFinding = errors.New("finding belongs to no rated part of the flight")
 
-	errFenceLost     = errors.New("briefing job is no longer held by this run")
-	errInputsChanged = errors.New("briefing inputs changed during the run")
-	errRunPanicked   = errors.New("briefing job run panicked")
+	errFenceLost          = errors.New("briefing job is no longer held by this run")
+	errInputsChanged      = errors.New("briefing inputs changed during the run")
+	errRunPanicked        = errors.New("briefing job run panicked")
+	errWeatherUnavailable = errors.New("no new weather during an outage")
 )
 
 // RetryLaterError wraps ErrRefreshCooldown or ErrQueueFull with the wait before a retry can succeed.

@@ -75,14 +75,9 @@ SELECT
     job.started_at AS job_started_at,
     job.finished_at AS job_finished_at,
     job.expires_at AS job_expires_at,
-    COALESCE((
-        SELECT j.state IN ('failed', 'expired')
-        FROM app.briefing_job j
-        WHERE j.flight_id = f.id AND j.user_id = f.user_id
-          AND j.state IN ('succeeded', 'failed', 'expired')
-        ORDER BY j.enqueued_at DESC, j.id DESC
-        LIMIT 1
-    ), false)::boolean AS last_run_failed,
+    last_run.state AS last_run_state,
+    last_run.error_code AS last_run_error_code,
+    last_run.finished_at AS last_run_finished_at,
     COALESCE((
         SELECT bool_or(fn.exceeds_red)
         FROM app.finding fn
@@ -180,6 +175,15 @@ LEFT JOIN app.briefing_job job
         ORDER BY j.enqueued_at DESC, j.id DESC
         LIMIT 1
     )
+LEFT JOIN app.briefing_job last_run
+    ON last_run.id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+          AND j.state IN ('succeeded', 'failed', 'expired')
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
 LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
 LEFT JOIN app.route_waypoint departure ON departure.route_id = f.route_id AND departure.seq = 0
 LEFT JOIN app.route_waypoint destination
@@ -206,14 +210,9 @@ SELECT
     job.started_at AS job_started_at,
     job.finished_at AS job_finished_at,
     job.expires_at AS job_expires_at,
-    COALESCE((
-        SELECT j.state IN ('failed', 'expired')
-        FROM app.briefing_job j
-        WHERE j.flight_id = f.id AND j.user_id = f.user_id
-          AND j.state IN ('succeeded', 'failed', 'expired')
-        ORDER BY j.enqueued_at DESC, j.id DESC
-        LIMIT 1
-    ), false)::boolean AS last_run_failed
+    last_run.state AS last_run_state,
+    last_run.error_code AS last_run_error_code,
+    last_run.finished_at AS last_run_finished_at
 FROM app.flight f
 LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
 LEFT JOIN app.briefing_snapshot latest
@@ -229,6 +228,15 @@ LEFT JOIN app.briefing_job job
         SELECT j.id
         FROM app.briefing_job j
         WHERE j.flight_id = f.id AND j.user_id = f.user_id
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
+LEFT JOIN app.briefing_job last_run
+    ON last_run.id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+          AND j.state IN ('succeeded', 'failed', 'expired')
         ORDER BY j.enqueued_at DESC, j.id DESC
         LIMIT 1
     )
