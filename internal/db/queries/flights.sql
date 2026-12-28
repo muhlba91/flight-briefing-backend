@@ -137,8 +137,8 @@ SELECT
         )
     ))::boolean AS aircraft_changed,
     -- unchanged only when the snapshot cites the current version of an enabled seed with its hash, so that a missing
-    -- citation counts as a change. the hash leaves out the end date, so that the version must also not end before the
-    -- date which the snapshot used. without that date the comparison is null and counts as a change
+    -- citation counts as a change. The hash leaves out the end date, so that the version must also not end before the
+    -- date which the snapshot used. Without that date the comparison is null and counts as a change
     (latest.id IS NOT NULL AND NOT EXISTS (
         SELECT 1
         FROM app.snapshot_reference sr

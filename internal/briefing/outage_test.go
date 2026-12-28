@@ -88,6 +88,25 @@ func newOutageCase(t *testing.T) *outageCase {
 	return c
 }
 
+// stationReport is a station with its answers, as a run at now reads them.
+func stationReport(icao string, st *testStation, now time.Time) briefing.StationReportInput {
+	report := briefing.StationReportInput{Selected: weather.SelectedStation{
+		Station:  weather.Station{ICAO: icao, Reports: []string{"metar", "taf"}},
+		Category: cmp.Or(st.category, weather.StationCategoryOwn),
+	}}
+	result := func(kind string, a testAnswer) weather.FetchResult {
+		status := weather.FetchStatusOK
+		if a.raw == "" {
+			status = weather.FetchStatusEmpty
+		}
+		return weather.FetchResult{StationICAO: icao, Kind: kind, Status: status, RawText: a.raw, FetchedAt: a.at}
+	}
+	briefing.ReportsForTest(&report,
+		result(weather.FetchKindMetar, st.metar), st.metar.err,
+		result(weather.FetchKindTaf, st.taf), st.taf.err, now)
+	return report
+}
+
 // outage fails the METAR of the second station, which leaves the other answers as they are.
 func (c *outageCase) outage() {
 	c.runStations["LZZ2"].metar = testAnswer{err: weather.ErrUpstreamUnreachable, at: c.runAt}
@@ -103,24 +122,7 @@ func (c *outageCase) keeps(t *testing.T) bool {
 			return in
 		}
 		for _, icao := range slices.Sorted(maps.Keys(stations)) {
-			st := stations[icao]
-			report := briefing.StationReportInput{Selected: weather.SelectedStation{
-				Station:  weather.Station{ICAO: icao, Reports: []string{"metar", "taf"}},
-				Category: cmp.Or(st.category, weather.StationCategoryOwn),
-			}}
-			result := func(kind string, a testAnswer) weather.FetchResult {
-				status := weather.FetchStatusOK
-				if a.raw == "" {
-					status = weather.FetchStatusEmpty
-				}
-				return weather.FetchResult{
-					StationICAO: icao, Kind: kind, Status: status, RawText: a.raw, FetchedAt: a.at,
-				}
-			}
-			briefing.ReportsForTest(&report,
-				result(weather.FetchKindMetar, st.metar), st.metar.err,
-				result(weather.FetchKindTaf, st.taf), st.taf.err, now)
-			in.Aerodromes[0].Stations = append(in.Aerodromes[0].Stations, report)
+			in.Aerodromes[0].Stations = append(in.Aerodromes[0].Stations, stationReport(icao, stations[icao], now))
 		}
 		return in
 	}
@@ -285,6 +287,161 @@ func TestOutageRule_News(t *testing.T) {
 				}
 				*after = c.after
 				assert.Equal(t, c.want, o.keeps(t))
+			})
+		}
+	}
+}
+
+// the second station is a reference one, so that a gap of its report is not listed while the first one covers.
+// Its shown report is no sound baseline, so an earlier one is news.
+func TestOutageRule_Baseline(t *testing.T) {
+	t.Parallel()
+
+	const redTaf = "260500Z 2609/2618 27007KT 0500 FG VV001"
+	type baselineCase struct {
+		report, before, after string
+		etdAfterMin           int // 0 keeps the case's window of 10:30 to 11:00
+		want                  bool
+	}
+	cases := map[string]baselineCase{
+		"TAF which covers the window": {report: "taf", before: shownTaf, after: redTaf, want: true},
+		"TAF which starts after the window": {
+			report: "taf", before: "260900Z 2612/2621 27007KT 9999 SCT045", after: redTaf,
+		},
+		"TAF which ends before the window": {
+			report: "taf", before: "260850Z 2606/2610 27007KT 9999 SCT045", after: redTaf,
+		},
+		"TAF which ends inside the window": {
+			report: "taf", before: "260850Z 2606/2611 27007KT 9999 SCT045", after: redTaf, etdAfterMin: 60,
+		},
+		"TAF which starts inside the window": {
+			report: "taf", before: "260900Z 2611/2618 27007KT 9999 SCT045", after: redTaf, etdAfterMin: 60,
+		},
+		"TAF which ends with the window": {
+			report: "taf", before: "260850Z 2606/2611 27007KT 9999 SCT045", after: redTaf, want: true,
+		},
+		"TAF with an unrecognized group": {report: "taf", before: shownTaf + " FOOBAR", after: redTaf},
+		"METAR with an unrecognized group": {
+			report: "metar", before: shownMetar + " FOOBAR",
+			after: "260830Z 27006KT 9999 TSRA FEW045CB 04/M02 Q1022",
+		},
+		"METAR without present weather": {
+			report: "metar", before: "260900Z 27006KT 9999 // FEW045 04/M02 Q1022",
+			after: "260830Z 27006KT 9999 TSRA FEW045CB 04/M02 Q1022",
+		},
+	}
+	olderMetar := "260830Z 27030G45KT 9999 FEW045 04/M02 Q1022"
+	for name, before := range map[string]string{
+		"METAR without wind values":  "260900Z /////KT 9999 FEW045 04/M02 Q1022",
+		"METAR without a wind group": "260900Z 9999 FEW045 04/M02 Q1022",
+		"METAR without a visibility": "260900Z 27006KT //// FEW045 04/M02 Q1022",
+		"METAR without a ceiling":    "260900Z 27006KT 9999 BKN/// 04/M02 Q1022",
+		"METAR without sky values":   "260900Z 27006KT 9999 ////// 04/M02 Q1022",
+		"METAR without a sky group":  "260900Z 27006KT 9999 04/M02 Q1022",
+		"METAR without temperatures": "260900Z 27006KT 9999 FEW045 ///// Q1022",
+		"METAR trend without values": shownMetar + " TEMPO /////KT",
+	} {
+		cases[name] = baselineCase{report: "metar", before: before, after: olderMetar}
+	}
+	for name, before := range map[string]string{
+		"TAF without wind values":      "260800Z 2609/2618 /////KT 9999 SCT045",
+		"TAF without a visibility":     "260800Z 2609/2618 27007KT //// SCT045",
+		"TAF without a ceiling":        "260800Z 2609/2618 27007KT 9999 BKN///",
+		"TAF change without wind":      shownTaf + " TEMPO 2612/2614 /////KT",
+		"TAF change without a ceiling": shownTaf + " BECMG 2612/2614 BKN///",
+	} {
+		cases[name] = baselineCase{report: "taf", before: before, after: redTaf}
+	}
+	for name, before := range map[string]string{
+		"METAR with calm wind and CAVOK": "260900Z 00000KT CAVOK 04/M02 Q1022",
+		"automatic METAR without clouds": "260900Z AUTO VRB02KT 9999 NCD M04/M06 Q1022",
+		"METAR with a trend":             shownMetar + " BECMG 27010KT",
+	} {
+		cases[name] = baselineCase{report: "metar", before: before, after: olderMetar, want: true}
+	}
+	cases["TAF with change groups"] = baselineCase{
+		report: "taf", before: shownTaf + " BECMG 2612/2614 27010KT TEMPO 2614/2616 4000 -RA BKN030",
+		after: redTaf, want: true,
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o := newOutageCase(t)
+			if c.etdAfterMin != 0 {
+				o.shown.ETDAfterMin, o.run.ETDAfterMin = c.etdAfterMin, c.etdAfterMin
+			}
+			o.shownStations["LZZ2"].category = weather.StationCategoryReference
+			o.runStations["LZZ2"].category = weather.StationCategoryReference
+			broken := testAnswer{err: weather.ErrUpstreamUnreachable, at: o.runAt}
+			before, after, text := &o.shownStations["LZZ2"].taf, &o.runStations["LZZ2"].taf, tafText
+			if c.report == "metar" {
+				before, after, text = &o.shownStations["LZZ2"].metar, &o.runStations["LZZ2"].metar, metarText
+				o.runStations["LZZ1"].metar = broken
+			} else {
+				o.runStations["LZZ1"].taf = broken
+			}
+			*before = testAnswer{raw: text("LZZ2", c.before), at: o.shownAt}
+			*after = testAnswer{raw: text("LZZ2", c.after), at: o.runAt}
+			assert.Equal(t, c.want, o.keeps(t))
+		})
+	}
+}
+
+// departure and destination have their own windows and share the reference station LZZ2, whose shown TAF covers
+// only the one of the departure.
+func TestOutageRule_BaselineOfASharedStation(t *testing.T) {
+	t.Parallel()
+
+	for name, destination := range map[string]string{"other destination": "LZZ3", "round trip": "LZZ1"} {
+		for taf, want := range map[string]bool{"2609/2612": false, "2609/2618": true} {
+			t.Run(name+"/"+taf, func(t *testing.T) {
+				t.Parallel()
+				o := newOutageCase(t)
+				build := func(in briefing.EvalInput, now time.Time, refresh bool) briefing.EvalInput {
+					shared := &testStation{
+						category: weather.StationCategoryReference,
+						metar:    testAnswer{raw: metarText("LZZ2", shownMetar), at: o.shownAt},
+						taf: testAnswer{
+							raw: tafText("LZZ2", "260800Z "+taf+" 27007KT 9999 SCT045"),
+							at:  o.shownAt,
+						},
+					}
+					if refresh {
+						shared.taf.raw = tafText("LZZ2", "260500Z 2609/2618 27007KT 0500 FG VV001")
+					}
+					own := func(icao string) *testStation {
+						st := &testStation{
+							metar: testAnswer{raw: metarText(icao, shownMetar), at: o.shownAt},
+							taf:   testAnswer{raw: tafText(icao, shownTaf), at: o.shownAt},
+						}
+						if refresh {
+							st.metar = testAnswer{err: weather.ErrUpstreamUnreachable, at: now}
+						}
+						return st
+					}
+					aerodrome := func(role, icao string, target time.Time) briefing.AerodromeEvalInput {
+						return briefing.AerodromeEvalInput{
+							Role:       role,
+							Aerodrome:  weather.AerodromeRef{ICAO: icao, Lat: 46.5, Lon: 10.5},
+							TargetTime: target,
+							Stations: []briefing.StationReportInput{
+								stationReport(icao, own(icao), now), stationReport("LZZ2", shared, now),
+							},
+						}
+					}
+					in.NowUTC, in.FlightKind = now, briefing.FlightKindRoute
+					in.Aerodromes = []briefing.AerodromeEvalInput{
+						aerodrome(briefing.RoleDeparture, "LZZ1", in.ETD),
+						aerodrome(briefing.RoleDestination, destination, utcTime(2026, time.December, 26, 14, 0)),
+					}
+					return in
+				}
+				kept, err := briefing.KeepsBriefingForTest(
+					build(o.shown, o.shownAt, false),
+					build(o.run, o.runAt, true),
+				)
+				require.NoError(t, err)
+				assert.Equal(t, want, kept)
 			})
 		}
 	}

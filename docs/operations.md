@@ -162,14 +162,13 @@ Every rollout executes the three subcommands from the same container image in or
 
 > [!WARNING]
 > Upgrade to live default station pins: after `migrate`, an older instance rates without pins, and its logins and `seed` runs copy pins back, which then replace newer defaults.
-> Stop all older instances before `migrate`. After a rollback, run the older version's `seed` to give existing users pins.
-> Once no older instance runs again, delete copied pins if an older instance ran after `migrate` or after a rollback: `migrate` does not delete them a second time.
-> This statement, run as the owner, removes all stored pins, so that the live defaults apply.
-> Then tell the affected users to refresh flights which were briefed with copied pins or between the migration and this repair, as nothing marks them:
->
-> ```sql
-> DELETE FROM app.station_pin;
-> ```
+> Stop all older instances before `migrate`.
+
+After a rollback, run the older version's `seed` to give existing users pins. Once no older instance runs again, delete copied pins if an older instance ran after `migrate` or after a rollback: `migrate` does not delete them a second time. This statement, run as the owner, removes all stored pins, so that the live defaults apply. Then tell the affected users to refresh flights which were briefed with copied pins or between the migration and this repair, as nothing marks them:
+
+```sql
+DELETE FROM app.station_pin;
+```
 
 ## Reference Seed Rollback
 
