@@ -22,6 +22,7 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
 func routeRequest(registrationID uuid.UUID, changes map[string]any) map[string]any {
@@ -247,6 +248,43 @@ func TestRouteFlights_Alternate(t *testing.T) {
 	}
 }
 
+func TestRouteFlights_RefreshDuringOutageKeepsTheBriefing(t *testing.T) {
+	e := newJobsEnv(t, func(c *briefing.JobConfig) { c.RefreshCooldown = time.Nanosecond })
+	send := e.signIn(e.ctx, t, "outage")
+	flight := createRoute(t, send, routeRequest(e.routeAircraft(t, "ZZT", "ZZ-TST1", true, true), nil))
+	e.run(t)
+	require.Equal(t, api.BriefingJobStateSucceeded, awaitRun(e.ctx, t, e.h, flight.Id).State)
+	briefed := sentFlight(t, send, flight.Id).LatestSnapshot.Id
+
+	refresh := func() api.BriefingJob {
+		t.Helper()
+		w := send(http.MethodPost, "/api/flights/"+flight.Id.String()+"/refresh", "")
+		require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+		return awaitRun(e.ctx, t, e.h, flight.Id)
+	}
+	e.fetcher.mu.Lock()
+	e.fetcher.errs = map[string]error{"metar:LZZ2": weather.ErrUpstreamUnreachable}
+	e.fetcher.mu.Unlock()
+
+	job := refresh()
+	assert.Equal(t, api.BriefingJobStateFailed, job.State)
+	assert.Equal(t, new(api.BriefingJobErrorCodeWeatherUnavailable), job.ErrorCode)
+	kept := sentFlight(t, send, flight.Id)
+	assert.Equal(t, briefed, kept.LatestSnapshot.Id)
+	assert.NotNil(t, kept.RefreshFailure)
+
+	e.fetcher.mu.Lock()
+	news := e.fetcher.reports["metar:LZZ1"]
+	news.RawText = "METAR LZZ1 260910Z 09008KT 9999 FEW045 04/M02 Q1022"
+	e.fetcher.reports["metar:LZZ1"] = news
+	e.fetcher.mu.Unlock()
+
+	assert.Equal(t, api.BriefingJobStateSucceeded, refresh().State)
+	written := sentFlight(t, send, flight.Id)
+	assert.NotEqual(t, briefed, written.LatestSnapshot.Id)
+	assert.Nil(t, written.RefreshFailure)
+}
+
 func TestRouteFlights_DataWhichLeavesAfterCreation(t *testing.T) {
 	e := newJobsEnv(t, nil)
 	send := e.signIn(e.ctx, t, "leaving")
@@ -256,8 +294,13 @@ func TestRouteFlights_DataWhichLeavesAfterCreation(t *testing.T) {
 	slow := e.createAircraft(t, "ZZS", "ZZ-SLOW", true, true, slowData)
 
 	gone := createRoute(t, send, routeRequest(regID, nil))
-	e.exec(t, `UPDATE app.route_waypoint SET icao = 'LZY9' WHERE seq = 2
+	// the app role cannot change stored points
+	owner, err := db.OpenPool(e.ctx, os.Getenv("DB_OWNER_URL"))
+	require.NoError(t, err)
+	defer owner.Close()
+	_, err = owner.Exec(e.ctx, `UPDATE app.route_waypoint SET icao = 'LZY9' WHERE seq = 2
 		AND route_id = (SELECT route_id FROM app.flight WHERE id = $1)`, gone.Id)
+	require.NoError(t, err)
 	untimed := createRoute(t, send, routeRequest(regID, nil))
 	e.exec(t, `UPDATE app.flight SET registration_id = $1 WHERE id = $2`, slow, untimed.Id)
 

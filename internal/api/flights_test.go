@@ -1038,10 +1038,14 @@ func TestFlights_FetchDeadlinePersistsWithout500(t *testing.T) {
 	}
 	assert.True(t, foundCouldNotCheck, "expected not_checked entry stating source could not be checked")
 
-	// refresh also completes persistence after the fetch deadline
-	refreshed := refreshFlight(sessCtx, t, h, created.Id)
-	require.NotNil(t, refreshed.LatestSnapshot)
-	assert.NotEqual(t, api.Green, refreshed.LatestSnapshot.AutoDirection.Rating)
+	// a refresh which only meets the fetch deadline keeps the briefing
+	assert.False(t, queueRefresh(sessCtx, t, h, created.Id).AlreadyRunning)
+	refresh := awaitRun(sessCtx, t, h, created.Id)
+	require.Equal(t, api.BriefingJobStateFailed, refresh.State)
+	assert.Equal(t, new(api.BriefingJobErrorCodeWeatherUnavailable), refresh.ErrorCode)
+	kept := getFlight(sessCtx, t, h, created.Id)
+	require.NotNil(t, kept.LatestSnapshot)
+	assert.Equal(t, created.LatestSnapshot.Id, kept.LatestSnapshot.Id)
 }
 
 func TestGetFlight_FindingWithoutARole(t *testing.T) {

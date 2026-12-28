@@ -213,6 +213,7 @@ type jobsEnv struct {
 	ctx     context.Context
 	foreign context.Context
 	release chan struct{}
+	fetcher *stubWeatherFetcher
 	etd     time.Time
 	logger  *slog.Logger
 }
@@ -238,10 +239,11 @@ func newLoggedJobsEnv(t *testing.T, configure func(*briefing.JobConfig), logger 
 	}
 	now := time.Date(2026, time.December, 26, 9, 15, 0, 0, time.UTC)
 	release := make(chan struct{})
+	fetcher := newSampleFlightFetcher(now)
 	loadedRules, err := rules.Load()
 	require.NoError(t, err)
 	svc := briefing.NewService(
-		pool, loadedRules, heldWeatherFetcher{newSampleFlightFetcher(now), release}, nil, "test",
+		pool, loadedRules, heldWeatherFetcher{fetcher, release}, nil, "test",
 		logger,
 	).WithClock(func() time.Time { return now })
 	cfg := runJobConfig()
@@ -260,6 +262,7 @@ func newLoggedJobsEnv(t *testing.T, configure func(*briefing.JobConfig), logger 
 		ctx:     session("sub-jobs-a"),
 		foreign: session("sub-jobs-b"),
 		release: release,
+		fetcher: fetcher,
 		etd:     now.Add(45 * time.Minute),
 		logger:  logger,
 	}
@@ -743,4 +746,35 @@ func TestRetryAfterSeconds(t *testing.T) {
 			assert.Equal(t, tc.want, api.RetryAfterSeconds(tc.after))
 		})
 	}
+}
+
+func TestFlights_AnswersNameTheFailedRefresh(t *testing.T) {
+	e := newJobsEnv(t, nil)
+	flight := e.create(t)
+	close(e.release)
+	startJobs(t, e.worker)
+	awaitRun(e.ctx, t, e.h, flight.Id)
+
+	requireFailure := func(want *api.RefreshFailure) {
+		t.Helper()
+		status := briefingStatus(e.ctx, t, e.h, flight.Id)
+		detail := getFlight(e.ctx, t, e.h, flight.Id)
+		resp, err := e.h.ListFlights(e.ctx, api.ListFlightsRequestObject{})
+		require.NoError(t, err)
+		list, ok := resp.(api.ListFlights200JSONResponse)
+		require.True(t, ok, "unexpected flight list response %T", resp)
+		require.Len(t, list.Items, 1)
+		assert.Equal(t, want, status.RefreshFailure)
+		assert.Equal(t, want, detail.RefreshFailure)
+		assert.Equal(t, want, list.Items[0].RefreshFailure)
+	}
+	base := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+
+	requireFailure(nil)
+	e.insertEndedJob(t, flight.Id, uuid.Must(uuid.NewV7()), "failed", base)
+	requireFailure(&api.RefreshFailure{FailedAt: base, ErrorCode: new(api.BriefingJobErrorCodeInternalError)})
+	e.insertEndedJob(t, flight.Id, uuid.Must(uuid.NewV7()), "expired", base.Add(time.Second))
+	requireFailure(&api.RefreshFailure{FailedAt: base.Add(time.Second)})
+	e.insertEndedJob(t, flight.Id, uuid.Must(uuid.NewV7()), "succeeded", base.Add(2*time.Second))
+	requireFailure(nil)
 }

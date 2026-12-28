@@ -65,8 +65,18 @@ type Status struct {
 	Refreshing bool
 	// RefreshFailed is true while a flight with a snapshot waits for a success after a failed or expired job.
 	RefreshFailed bool
+	// RefreshFailure is the run behind RefreshFailed, nil without one.
+	RefreshFailure *RefreshFailure
 	// Job is the newest job in any state, or nil.
 	Job *Job
+}
+
+// RefreshFailure is the failed or expired run after which a flight waits for a success.
+type RefreshFailure struct {
+	// FailedAt is the time the run ended.
+	FailedAt time.Time
+	// ErrorCode is one of the JobError values, or nil for an expired run.
+	ErrorCode *string
 }
 
 // ListedJob is a briefing job in the list of a user's jobs.
@@ -189,13 +199,16 @@ func loadStatus(ctx context.Context, q *sqlc.Queries, userID, flightID uuid.UUID
 		JobFinishedAt: row.JobFinishedAt,
 		JobExpiresAt:  row.JobExpiresAt,
 	})
+	failure := refreshFailure(
+		row.LatestSnapshotID, row.LastRunState, row.LastRunErrorCode, row.LastRunFinishedAt)
 	return Status{
 		FlightID:         row.FlightID,
 		Sequence:         row.Sequence,
 		VersionFloor:     int(row.VersionFloor),
 		LatestSnapshotID: row.LatestSnapshotID,
 		Refreshing:       isRefreshing(row.LatestSnapshotID, job),
-		RefreshFailed:    row.LatestSnapshotID != nil && row.LastRunFailed,
+		RefreshFailed:    failure != nil,
+		RefreshFailure:   failure,
 		Job:              job,
 	}, nil
 }
@@ -257,6 +270,15 @@ func newJob(job Job, stored []byte) *Job {
 		job.Progress.Stations = []StationProgress{}
 	}
 	return &job
+}
+
+// refreshFailure is nil unless a flight with a snapshot waits for a success after its last ended run.
+func refreshFailure(latestSnapshotID *uuid.UUID, state, errorCode *string, finishedAt *time.Time) *RefreshFailure {
+	if latestSnapshotID == nil || state == nil || finishedAt == nil ||
+		(*state != JobStateFailed && *state != JobStateExpired) {
+		return nil
+	}
+	return &RefreshFailure{FailedAt: finishedAt.UTC(), ErrorCode: errorCode}
 }
 
 func isRefreshing(latestSnapshotID *uuid.UUID, job *Job) bool {

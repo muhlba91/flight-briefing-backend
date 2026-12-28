@@ -633,6 +633,7 @@ func mapAPIBriefingStatus(s briefing.Status) BriefingStatus {
 		LatestSnapshotId: uuidPtrToOpenAPI(s.LatestSnapshotID),
 		Refreshing:       s.Refreshing,
 		RefreshFailed:    s.RefreshFailed,
+		RefreshFailure:   mapAPIRefreshFailure(s.RefreshFailure),
 		BriefingSequence: s.Sequence,
 		VersionFloor:     s.VersionFloor,
 		BriefingJob:      mapAPIBriefingJob(s.Job),
@@ -666,6 +667,17 @@ func mapAPIBriefingJob(j *briefing.Job) *BriefingJob {
 			Stations: stations,
 		},
 	}
+}
+
+func mapAPIRefreshFailure(f *briefing.RefreshFailure) *RefreshFailure {
+	if f == nil {
+		return nil
+	}
+	mapped := RefreshFailure{FailedAt: f.FailedAt.UTC()}
+	if f.ErrorCode != nil {
+		mapped.ErrorCode = new(BriefingJobErrorCode(*f.ErrorCode))
+	}
+	return &mapped
 }
 
 func utcPtr(t *time.Time) *time.Time {
@@ -744,6 +756,7 @@ func mapAPIFlightSummary(s briefing.FlightSummary) FlightSummary {
 		BriefingJob:             mapAPIBriefingJob(s.Job),
 		Refreshing:              s.Refreshing,
 		RefreshFailed:           s.RefreshFailed,
+		RefreshFailure:          mapAPIRefreshFailure(s.RefreshFailure),
 		BriefingSequence:        s.Sequence,
 		VersionFloor:            s.VersionFloor,
 		ChangedProfiles:         mapAPIChangedProfiles(s.ChangedProfiles),
@@ -794,6 +807,7 @@ func mapAPIFlightDetail(d briefing.FlightDetail) FlightDetail {
 		BriefingJob:       mapAPIBriefingJob(f.Job),
 		Refreshing:        f.Refreshing,
 		RefreshFailed:     f.RefreshFailed,
+		RefreshFailure:    mapAPIRefreshFailure(f.RefreshFailure),
 		BriefingSequence:  f.Sequence,
 		VersionFloor:      f.VersionFloor,
 		ChangedProfiles:   mapAPIChangedProfiles(f.ChangedProfiles),

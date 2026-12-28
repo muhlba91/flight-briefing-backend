@@ -80,11 +80,12 @@ func (e AltitudeUnit) Valid() bool {
 
 // Defines values for BriefingJobErrorCode.
 const (
-	BriefingJobErrorCodeAerodromeNotFound BriefingJobErrorCode = "aerodrome_not_found"
-	BriefingJobErrorCodeInputsChanged     BriefingJobErrorCode = "inputs_changed"
-	BriefingJobErrorCodeInternalError     BriefingJobErrorCode = "internal_error"
-	BriefingJobErrorCodeLeaseExpired      BriefingJobErrorCode = "lease_expired"
-	BriefingJobErrorCodeWorkerShutdown    BriefingJobErrorCode = "worker_shutdown"
+	BriefingJobErrorCodeAerodromeNotFound  BriefingJobErrorCode = "aerodrome_not_found"
+	BriefingJobErrorCodeInputsChanged      BriefingJobErrorCode = "inputs_changed"
+	BriefingJobErrorCodeInternalError      BriefingJobErrorCode = "internal_error"
+	BriefingJobErrorCodeLeaseExpired       BriefingJobErrorCode = "lease_expired"
+	BriefingJobErrorCodeWeatherUnavailable BriefingJobErrorCode = "weather_unavailable"
+	BriefingJobErrorCodeWorkerShutdown     BriefingJobErrorCode = "worker_shutdown"
 )
 
 // Valid indicates whether the value is a known member of the BriefingJobErrorCode enum.
@@ -97,6 +98,8 @@ func (e BriefingJobErrorCode) Valid() bool {
 	case BriefingJobErrorCodeInternalError:
 		return true
 	case BriefingJobErrorCodeLeaseExpired:
+		return true
+	case BriefingJobErrorCodeWeatherUnavailable:
 		return true
 	case BriefingJobErrorCodeWorkerShutdown:
 		return true
@@ -1405,9 +1408,12 @@ type BriefingStatus struct {
 	FlightId         openapi_types.UUID  `json:"flight_id"`
 	LatestSnapshotId *openapi_types.UUID `json:"latest_snapshot_id"`
 
-	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
 	RefreshFailed bool `json:"refresh_failed"`
-	Refreshing    bool `json:"refreshing"`
+
+	// RefreshFailure set exactly when `refresh_failed` is true
+	RefreshFailure *RefreshFailure `json:"refresh_failure"`
+	Refreshing     bool            `json:"refreshing"`
 
 	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
 	VersionFloor VersionFloor `json:"version_floor"`
@@ -1557,8 +1563,11 @@ type FlightDetail struct {
 	KeepUntil      *time.Time              `json:"keep_until"`
 	LatestSnapshot *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
 
-	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
 	RefreshFailed bool `json:"refresh_failed"`
+
+	// RefreshFailure set exactly when `refresh_failed` is true
+	RefreshFailure *RefreshFailure `json:"refresh_failure"`
 
 	// Refreshing true while a run is queued or running and the flight has a briefing of its current values
 	Refreshing     bool                `json:"refreshing"`
@@ -1649,8 +1658,11 @@ type FlightSummary struct {
 	OldestInputAt           *time.Time          `json:"oldest_input_at"`
 	Overall                 *Direction          `json:"overall,omitempty"`
 
-	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run, and `green` must not be shown until then
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure. The app keeps a `green` after a failed run once frontend issue #72 is merged
 	RefreshFailed bool `json:"refresh_failed"`
+
+	// RefreshFailure set exactly when `refresh_failed` is true
+	RefreshFailure *RefreshFailure `json:"refresh_failure"`
 
 	// Refreshing true while a run is queued or running and the flight has a briefing of its current values
 	Refreshing      bool                `json:"refreshing"`
@@ -1887,6 +1899,13 @@ type ReferenceMetadata struct {
 	Source            string              `json:"source"`
 	ValidFrom         *openapi_types.Date `json:"valid_from"`
 	ValidTo           *openapi_types.Date `json:"valid_to"`
+}
+
+// RefreshFailure the failed or expired run behind `refresh_failed`
+type RefreshFailure struct {
+	// ErrorCode null for an expired run
+	ErrorCode *BriefingJobErrorCode `json:"error_code"`
+	FailedAt  time.Time             `json:"failed_at"`
 }
 
 // RegistrationData defines model for RegistrationData.

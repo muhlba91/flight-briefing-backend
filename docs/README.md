@@ -26,3 +26,4 @@
   - `adr/0017-only-named-proxies-set-the-client-address.md`: `X-Forwarded-For` counts only from `TRUSTED_PROXIES`, by default loopback, and one limit covers an IPv6 `/64`
   - `adr/0018-changed-reference-data-counts-as-a-change.md`: flight list and detail also report reference data other than that of the latest briefing
   - `adr/0019-default-station-pins-are-read-live.md`: default station pins are read from the current seed instead of copied to each user
+  - `adr/0020-a-failed-refresh-keeps-a-green.md`: a refresh during a weather outage keeps the briefing, and a failed refresh no longer ends its `green`

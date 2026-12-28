@@ -242,14 +242,9 @@ SELECT
     job.started_at AS job_started_at,
     job.finished_at AS job_finished_at,
     job.expires_at AS job_expires_at,
-    COALESCE((
-        SELECT j.state IN ('failed', 'expired')
-        FROM app.briefing_job j
-        WHERE j.flight_id = f.id AND j.user_id = f.user_id
-          AND j.state IN ('succeeded', 'failed', 'expired')
-        ORDER BY j.enqueued_at DESC, j.id DESC
-        LIMIT 1
-    ), false)::boolean AS last_run_failed
+    last_run.state AS last_run_state,
+    last_run.error_code AS last_run_error_code,
+    last_run.finished_at AS last_run_finished_at
 FROM app.flight f
 LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
 LEFT JOIN app.briefing_snapshot latest
@@ -268,6 +263,15 @@ LEFT JOIN app.briefing_job job
         ORDER BY j.enqueued_at DESC, j.id DESC
         LIMIT 1
     )
+LEFT JOIN app.briefing_job last_run
+    ON last_run.id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+          AND j.state IN ('succeeded', 'failed', 'expired')
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
 WHERE f.id = $1 AND f.user_id = $2
 `
 
@@ -277,20 +281,22 @@ type GetBriefingStatusParams struct {
 }
 
 type GetBriefingStatusRow struct {
-	FlightID         uuid.UUID  `json:"flight_id"`
-	VersionFloor     int32      `json:"version_floor"`
-	Sequence         int64      `json:"sequence"`
-	LatestSnapshotID *uuid.UUID `json:"latest_snapshot_id"`
-	JobID            *uuid.UUID `json:"job_id"`
-	JobTrigger       *string    `json:"job_trigger"`
-	JobState         *string    `json:"job_state"`
-	JobErrorCode     *string    `json:"job_error_code"`
-	JobProgress      []byte     `json:"job_progress"`
-	JobEnqueuedAt    *time.Time `json:"job_enqueued_at"`
-	JobStartedAt     *time.Time `json:"job_started_at"`
-	JobFinishedAt    *time.Time `json:"job_finished_at"`
-	JobExpiresAt     *time.Time `json:"job_expires_at"`
-	LastRunFailed    bool       `json:"last_run_failed"`
+	FlightID          uuid.UUID  `json:"flight_id"`
+	VersionFloor      int32      `json:"version_floor"`
+	Sequence          int64      `json:"sequence"`
+	LatestSnapshotID  *uuid.UUID `json:"latest_snapshot_id"`
+	JobID             *uuid.UUID `json:"job_id"`
+	JobTrigger        *string    `json:"job_trigger"`
+	JobState          *string    `json:"job_state"`
+	JobErrorCode      *string    `json:"job_error_code"`
+	JobProgress       []byte     `json:"job_progress"`
+	JobEnqueuedAt     *time.Time `json:"job_enqueued_at"`
+	JobStartedAt      *time.Time `json:"job_started_at"`
+	JobFinishedAt     *time.Time `json:"job_finished_at"`
+	JobExpiresAt      *time.Time `json:"job_expires_at"`
+	LastRunState      *string    `json:"last_run_state"`
+	LastRunErrorCode  *string    `json:"last_run_error_code"`
+	LastRunFinishedAt *time.Time `json:"last_run_finished_at"`
 }
 
 // one statement, so that the sequence always matches the content
@@ -311,7 +317,9 @@ func (q *Queries) GetBriefingStatus(ctx context.Context, arg GetBriefingStatusPa
 		&i.JobStartedAt,
 		&i.JobFinishedAt,
 		&i.JobExpiresAt,
-		&i.LastRunFailed,
+		&i.LastRunState,
+		&i.LastRunErrorCode,
+		&i.LastRunFinishedAt,
 	)
 	return i, err
 }
@@ -496,14 +504,9 @@ SELECT
     job.started_at AS job_started_at,
     job.finished_at AS job_finished_at,
     job.expires_at AS job_expires_at,
-    COALESCE((
-        SELECT j.state IN ('failed', 'expired')
-        FROM app.briefing_job j
-        WHERE j.flight_id = f.id AND j.user_id = f.user_id
-          AND j.state IN ('succeeded', 'failed', 'expired')
-        ORDER BY j.enqueued_at DESC, j.id DESC
-        LIMIT 1
-    ), false)::boolean AS last_run_failed,
+    last_run.state AS last_run_state,
+    last_run.error_code AS last_run_error_code,
+    last_run.finished_at AS last_run_finished_at,
     COALESCE((
         SELECT bool_or(fn.exceeds_red)
         FROM app.finding fn
@@ -601,6 +604,15 @@ LEFT JOIN app.briefing_job job
         ORDER BY j.enqueued_at DESC, j.id DESC
         LIMIT 1
     )
+LEFT JOIN app.briefing_job last_run
+    ON last_run.id = (
+        SELECT j.id
+        FROM app.briefing_job j
+        WHERE j.flight_id = f.id AND j.user_id = f.user_id
+          AND j.state IN ('succeeded', 'failed', 'expired')
+        ORDER BY j.enqueued_at DESC, j.id DESC
+        LIMIT 1
+    )
 LEFT JOIN app.flight_briefing_sequence seq ON seq.flight_id = f.id
 LEFT JOIN app.route_waypoint departure ON departure.route_id = f.route_id AND departure.seq = 0
 LEFT JOIN app.route_waypoint destination
@@ -661,7 +673,9 @@ type ListFlightsByUserRow struct {
 	JobStartedAt                *time.Time `json:"job_started_at"`
 	JobFinishedAt               *time.Time `json:"job_finished_at"`
 	JobExpiresAt                *time.Time `json:"job_expires_at"`
-	LastRunFailed               bool       `json:"last_run_failed"`
+	LastRunState                *string    `json:"last_run_state"`
+	LastRunErrorCode            *string    `json:"last_run_error_code"`
+	LastRunFinishedAt           *time.Time `json:"last_run_finished_at"`
 	HasExceedsRed               bool       `json:"has_exceeds_red"`
 	MinimaChanged               bool       `json:"minima_changed"`
 	AircraftChanged             bool       `json:"aircraft_changed"`
@@ -721,7 +735,9 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.JobStartedAt,
 			&i.JobFinishedAt,
 			&i.JobExpiresAt,
-			&i.LastRunFailed,
+			&i.LastRunState,
+			&i.LastRunErrorCode,
+			&i.LastRunFinishedAt,
 			&i.HasExceedsRed,
 			&i.MinimaChanged,
 			&i.AircraftChanged,

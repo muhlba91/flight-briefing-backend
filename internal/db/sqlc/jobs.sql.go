@@ -191,7 +191,7 @@ WHERE id IN (
 )
 `
 
-// keeps the failed or expired job behind last_run_failed until a later job of the flight ends with a result or a
+// keeps the failed or expired job behind refresh_failed until a later job of the flight ends with a result or a
 // change replaces it, and a succeeded job or one of a change until the failed or expired ones before it are gone, so
 // that none of them counts as the last run
 func (q *Queries) DeleteRetiredBriefingJobs(ctx context.Context, batchSize int32) (int64, error) {

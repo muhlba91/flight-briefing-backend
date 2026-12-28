@@ -76,6 +76,8 @@ const (
 	JobErrorLeaseExpired = "lease_expired"
 	// JobErrorWorkerShutdown marks an attempt released by a stopping worker.
 	JobErrorWorkerShutdown = "worker_shutdown"
+	// JobErrorWeatherUnavailable marks a refresh which brought nothing new because of a weather outage.
+	JobErrorWeatherUnavailable = "weather_unavailable"
 
 	// JobStageQueued is the stage of a job no worker runs.
 	JobStageQueued = "queued"
