@@ -249,6 +249,7 @@ type AppSetting struct {
 	EtdBeforeMinDefault     *int32     `json:"etd_before_min_default"`
 	EtdAfterMinDefault      *int32     `json:"etd_after_min_default"`
 	UpdatedAt               time.Time  `json:"updated_at"`
+	OfficialBriefingUrl     *string    `json:"official_briefing_url"`
 }
 
 type AppSnapshotInput struct {

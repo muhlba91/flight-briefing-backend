@@ -1843,6 +1843,9 @@ components:
         etd_after_min_default:
           type: integer
           nullable: true
+        official_briefing_url:
+          type: string
+          nullable: true
 
     SettingsPatch:
       type: object
@@ -1896,6 +1899,15 @@ components:
           x-go-type-skip-optional-pointer: true
           x-omitempty: true
           description: "`null` removes it, a missing field stays as it is"
+        official_briefing_url:
+          type: string
+          nullable: true
+          x-go-type: TextPatch
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            an `https://` address with a host, without user info, spaces or control characters, of at most 2048 bytes;
+            `null` or an empty text removes it, a missing field stays as it is
 
     MeResponse:
       type: object

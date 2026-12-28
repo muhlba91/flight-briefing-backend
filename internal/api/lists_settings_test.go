@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/api"
+	"github.com/muhlba91/flight-briefing-backend/internal/auth"
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/rules"
@@ -77,6 +78,79 @@ func TestSettings_NullClears(t *testing.T) {
 		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, body)
 		assert.Contains(t, w.Body.String(), `"invalid_field_type"`, body)
 	}
+}
+
+func TestSettings_OfficialBriefingURL(t *testing.T) {
+	e := newJobsEnv(t, nil)
+	send := e.signIn(e.ctx, t, "briefing")
+	const link, prefix = "https://briefing.example.test/vfr?lang=en", "https://briefing.example.test/"
+	longest := prefix + strings.Repeat("a", 2048-len(prefix))
+	body := func(value any) string {
+		out, err := json.Marshal(map[string]any{"official_briefing_url": value})
+		require.NoError(t, err)
+		return string(out)
+	}
+	saved := func(sendAs sender, method, path, request string) *string {
+		w := sendAs(method, path, request)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var answer struct {
+			api.Settings
+
+			Nested *api.Settings `json:"settings"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
+		if answer.Nested != nil {
+			return answer.Nested.OfficialBriefingUrl
+		}
+		return answer.OfficialBriefingUrl
+	}
+	patch := func(request string) *string {
+		return saved(send, http.MethodPatch, "/api/settings", request)
+	}
+
+	assert.Nil(t, saved(send, http.MethodGet, "/api/settings", ""))
+	assert.Equal(t, new(link), patch(body(" \t"+link+"\n")))
+	assert.Equal(t, new(link), patch(`{"display_name": "Test Pilot"}`))
+	assert.Equal(t, new(link), saved(send, http.MethodGet, "/api/settings", ""))
+	assert.Equal(t, new(link), saved(send, http.MethodGet, "/api/me", ""))
+
+	user, err := auth.NewPGStore(e.pool).UpsertUserAndBootstrap(context.Background(), "other", "other@example.test")
+	require.NoError(t, err)
+	other := e.signIn(auth.WithSession(context.Background(), auth.Session{
+		UserID: user.ID, OIDCSub: user.OIDCSub,
+	}), t, "other")
+	assert.Nil(t, saved(other, http.MethodGet, "/api/settings", ""))
+	assert.Nil(t, saved(other, http.MethodGet, "/api/me", ""))
+	assert.Equal(t, new(prefix), saved(other, http.MethodPatch, "/api/settings", body(prefix)))
+	assert.Equal(t, new(link), saved(send, http.MethodGet, "/api/settings", ""))
+
+	for _, refused := range []string{
+		"http://briefing.example.test/",
+		"javascript:alert(1)",
+		"data:text/html,briefing",
+		"HTTPS://briefing.example.test/",
+		"briefing.example.test",
+		"https://",
+		"https:///vfr",
+		"https://:443",
+		"https://user@briefing.example.test/",
+		"https://user:secret@briefing.example.test/",
+		"https://briefing.example.test/a\u0007b",
+		"https://briefing.example.test/a b",
+		"https://briefing.example.test/a\u00a0b",
+		longest + "a",
+	} {
+		w := send(http.MethodPatch, "/api/settings", body(refused))
+		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, "%q", refused)
+		assert.Contains(t, w.Body.String(), `"invalid_official_briefing_url"`, "%q", refused)
+		assert.Contains(t, w.Body.String(), `"field":"official_briefing_url"`, "%q", refused)
+	}
+	assert.Equal(t, new(link), saved(send, http.MethodGet, "/api/settings", ""))
+
+	assert.Equal(t, new(longest), patch(body(longest)))
+	assert.Nil(t, patch(body(nil)))
+	assert.Equal(t, new(link), patch(body(link)))
+	assert.Nil(t, patch(body("  ")))
 }
 
 // renameTracer changes an aircraft after a read of the aerodromes, between two queries of a preview.

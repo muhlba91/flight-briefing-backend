@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 )
@@ -20,6 +22,18 @@ func HasErrors(msgs []Message) bool {
 		}
 	}
 	return false
+}
+
+// IsHTTPSURL reports whether s is an https address with a host, without user info, spaces or control characters
+// and of at most 2048 bytes.
+// s: The address to check.
+func IsHTTPSURL(s string) bool {
+	if len(s) > maxURLBytes || !strings.HasPrefix(s, "https://") ||
+		strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return false
+	}
+	parsed, err := url.Parse(s)
+	return err == nil && parsed.User == nil && parsed.Hostname() != ""
 }
 
 // ValidatePilot validates a pilot profile payload and optionally warns on an unknown home base.
