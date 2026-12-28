@@ -267,7 +267,9 @@ SELECT
     v.valid_from,
     v.valid_to,
     v.hash AS version_hash,
-    v.fetched_at
+    v.fetched_at,
+    v.attribution_name,
+    v.attribution_url
 FROM reference.source_manifest m
 LEFT JOIN reference.reference_version v ON v.id = m.current_version_id
 WHERE m.source = $1
@@ -287,6 +289,8 @@ type GetSourceManifestWithVersionRow struct {
 	ValidTo          *time.Time `json:"valid_to"`
 	VersionHash      *string    `json:"version_hash"`
 	FetchedAt        *time.Time `json:"fetched_at"`
+	AttributionName  *string    `json:"attribution_name"`
+	AttributionUrl   *string    `json:"attribution_url"`
 }
 
 func (q *Queries) GetSourceManifestWithVersion(ctx context.Context, source string) (GetSourceManifestWithVersionRow, error) {
@@ -306,6 +310,8 @@ func (q *Queries) GetSourceManifestWithVersion(ctx context.Context, source strin
 		&i.ValidTo,
 		&i.VersionHash,
 		&i.FetchedAt,
+		&i.AttributionName,
+		&i.AttributionUrl,
 	)
 	return i, err
 }

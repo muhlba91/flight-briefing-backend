@@ -12,7 +12,9 @@ SELECT
     v.valid_from,
     v.valid_to,
     v.hash AS version_hash,
-    v.fetched_at
+    v.fetched_at,
+    v.attribution_name,
+    v.attribution_url
 FROM reference.source_manifest m
 LEFT JOIN reference.reference_version v ON v.id = m.current_version_id
 WHERE m.source = $1;
