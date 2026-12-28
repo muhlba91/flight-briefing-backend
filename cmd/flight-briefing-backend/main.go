@@ -233,7 +233,7 @@ func runServe(ctx context.Context, logger *slog.Logger, cfg configuration.Config
 	apiHandler := api.NewHandler(pool, logger).WithBriefingService(briefingService).WithJobWorker(jobWorker)
 	servers := transport.New(
 		logger,
-		apiHandler,
+		apiHandler.WithOperatorText(cfg.OperatorText),
 		transport.WithAuth(authService),
 		transport.WithRegistry(registry),
 		transport.WithTrustedProxies(proxies),

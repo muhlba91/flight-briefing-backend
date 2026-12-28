@@ -45,6 +45,7 @@ Three data files and one dev-only verification toolset govern briefing accuracy 
 ### Upkeep and Safeguards
 
 - **Who updates it and when:** a maintainer updates `internal/rules/limits.yaml` via pull request when national VFR regulations or safety defaults change, when a new check is added, or when a planned capability ships and leaves `later_features`.
+- **Sources:** comments in the file cite the source of each legal limit and the edition checked. Read the current edition of the legal text before changing a limit, and update the comment with it.
 - **What to watch out for:** loosening any `legal`, `aircraft` or `safety` red limit requires an explicit decision before editing the file. Bump `version` on every edit so snapshots distinguish rule revisions. Remove an entry from `later_features` in the same pull request that implements that feature. Never copy threshold numbers into Go code; engines, profile validation and new-user minima seeding read them exclusively from `*rules.Rules`.
 - **What catches a mistake:** `rules.Load()` strictly validates the embedded file at startup (rejecting unknown keys, YAML aliases, non-semver versions, zero or out-of-range defaults, missing checks, mismatched per-check units or directions, out-of-bounds thresholds and `green_default` values looser than `red_limit`) and stops the server from starting on any error. `TestLimitsYAML_PinsLegalAircraftSafetyValuesToSpec` in `internal/rules/rules_test.go` pins every legal, aircraft and safety value so any accidental relaxation fails CI.
 
@@ -66,6 +67,17 @@ Operators supply the production reference seed YAML file out of band and load it
 | `runways` | yes | Non-empty list of runway end records |
 | `stations` | yes | Non-empty list of weather station records |
 | `station_pins` | yes | Non-empty list of default aerodrome-to-station pin records |
+| `attribution` | no | Origin of the data, shown to users: `name` of 1 to 128 characters without control characters and `url`, an `https://` address with a host, without user info, spaces or control characters, of at most 2048 bytes; both or none |
+
+For an Austrian seed compiled from the eAIP:
+
+```yaml
+attribution:
+  name: Austrian eAIP
+  url: https://eaip.austrocontrol.at/
+```
+
+The attribution is not part of the content hash. Loading the cited edition again adds or corrects it, also for earlier briefings which cite it, without a new edition and without marking a flight as changed. Loading the file without the key clears it. This applies to the current edition: to correct an earlier one, [roll back](#seed-immutability-and-rollback) to it with `--allow-older` and then load the current edition again, with `--allow-older` if both start on the same date.
 
 ### Section Fields
 
@@ -134,7 +146,7 @@ Operators compile the external seed file from the national eAIP for their tracke
 Every briefing snapshot pins the active reference seed in `app.snapshot_reference` (`kind = 'reference'`, `ref_id = reference_version.id`, `label = edition`, `hash = reference_version.hash`, indexed by `idx_snapshot_reference_ref_id`) so historical ratings remain linked to the exact aerodrome, runway and station data used to compute them.
 
 - **Cited-edition immutability:** once any briefing snapshot cites a `reference.reference_version` row, changing aerodrome, runway, station or pin content or `edition_valid_from` under the same `airac_edition` fails with `ErrSeedEditionImmutable`. Uncited editions upsert idempotently, and historical `reference_version` rows stay in PostgreSQL across AIRAC updates.
-- **Canonical content hash:** `reference_version.hash` is a canonical SHA-256 digest of the seed content that excludes `edition_valid_to`. After upgrading an existing database to canonical content hashing, run `flight-briefing-backend seed --file <path>` once before the first quick check so the stored hash matches the canonical digest.
+- **Canonical content hash:** `reference_version.hash` is a canonical SHA-256 digest of the seed content that excludes `edition_valid_to` and `attribution`. After upgrading an existing database to canonical content hashing, run `flight-briefing-backend seed --file <path>` once before the first quick check so the stored hash matches the canonical digest.
 - **In-place `edition_valid_to` updates and concurrency:** extending or shortening `edition_valid_to` on a cited edition is permitted in place because the canonical content hash excludes `edition_valid_to`. `seed` runs under an exclusive PostgreSQL transaction advisory lock (`pg_advisory_xact_lock`), while briefing snapshot persistence acquires `pg_advisory_xact_lock_shared` and verifies `enabled`, `status`, `current_version_id`, `hash` and `valid_to` before inserting `app.snapshot_reference`. A briefing job observing edition, hash or `valid_to` drift writes no snapshot and is queued again with the current seed state. When no attempt is left, it fails with `inputs_changed`.
 - **Fixing a cited edition (`-r2`):** to publish a data correction for an edition already cited by snapshots, bump `airac_edition` to a new identifier such as `<edition>-r2` and re-run `flight-briefing-backend seed --file <path>`. The revision is the number after a final `-r`, 1 without one.
 - **Rolling back (`--allow-older`):** by default, loading refuses a seed with an earlier `edition_valid_from` than the current edition and, with the same date, a lower revision of the same name or another edition which was loaded before. Pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) only for an intentional rollback. To roll forward again to an edition with the same date, pass `--allow-older` again, as that edition was loaded before.
@@ -143,7 +155,7 @@ Every briefing snapshot pins the active reference seed in `app.snapshot_referenc
 
 `flight-briefing-backend seed --check --file <path>` shows what a load of the file would change and writes nothing. It runs in a PostgreSQL `READ ONLY` transaction without the seed advisory lock and refuses what a load refuses, `--allow-older` included.
 
-The report on stdout names the edition and validity dates of the file, with those in use where they differ, and every added, removed and changed aerodrome, runway, station and default station pin of the current version, changed ones with their field names. It also reports what a load changes in the source manifest, which a load sets to `enabled`, mode `manual`, status `ok` and no error. The order of `reports` and `fuel_grades` is not compared. Records are matched by ICAO code, for runways also by designator and usage and for pins by aerodrome and station, so a new key shows as removed and added. Logs and refusals go to stderr.
+The report on stdout names the edition and validity dates of the file, with those in use where they differ, a changed `attribution` and every added, removed and changed aerodrome, runway, station and default station pin of the current version, changed ones with their field names. It also reports what a load changes in the source manifest, which a load sets to `enabled`, mode `manual`, status `ok` and no error. The order of `reports` and `fuel_grades` is not compared. Records are matched by ICAO code, for runways also by designator and usage and for pins by aerodrome and station, so a new key shows as removed and added. Logs and refusals go to stderr.
 
 ```bash
 DB_OWNER_URL=<url> flight-briefing-backend seed --check --file <path>

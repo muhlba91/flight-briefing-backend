@@ -56,6 +56,8 @@ type Handler struct {
 	now      func() time.Time
 	briefing *briefing.Service
 	jobs     *briefing.JobWorker
+	// operatorText is the public text of the operator, empty without one
+	operatorText string
 }
 
 // NewHandler creates an API handler backed by pool and logger.

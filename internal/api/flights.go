@@ -878,7 +878,27 @@ func mapAPISnapshotDetail(s briefing.SnapshotDetail) BriefingSnapshotDetail {
 		Findings:      mapAPIFindings(s.Findings),
 		NotChecked:    notChecked,
 		References:    mapAPISnapshotReferences(s.References),
+		Sources:       mapAPIDataSources(s.Sources),
 	}
+}
+
+func mapAPIDataSources(src []briefing.DataSource) []DataSource {
+	out := make([]DataSource, 0, len(src))
+	for _, s := range src {
+		products := make([]DataSourceProducts, 0, len(s.Products))
+		for _, p := range s.Products {
+			products = append(products, DataSourceProducts(p))
+		}
+		out = append(out, DataSource{
+			Kind:      DataSourceKind(s.Kind),
+			Name:      s.Name,
+			Url:       s.URL,
+			Products:  products,
+			FetchedAt: s.FetchedAt,
+			Edition:   s.Edition,
+		})
+	}
+	return out
 }
 
 func mapAPISubjectRole(role *string) *SubjectRole {

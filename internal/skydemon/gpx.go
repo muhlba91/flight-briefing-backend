@@ -30,6 +30,8 @@ type GPX struct {
 }
 
 // ParseGPX reads the route of a .gpx file.
+// The user exports the file from SkyDemon (https://www.skydemon.aero/) and uploads it; nothing is fetched from
+// SkyDemon. Its subscription terms apply: https://www.skydemon.aero/Store/subscriptionterms_1.htm.
 // content: Text of the file, with or without a byte order mark.
 func ParseGPX(content string) (GPX, error) {
 	gpx, rejection := parseGPX(content)

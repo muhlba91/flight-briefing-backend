@@ -2,6 +2,17 @@
 
 The backend combines live weather reports fetched on demand from the NOAA Aviation Weather Center Data API with operator-supplied reference aerodrome seed files loaded into PostgreSQL.
 
+| Source | Used for | Page | Terms | Duties |
+| --- | --- | --- | --- | --- |
+| NOAA Aviation Weather Center | METAR and TAF | <https://aviationweather.gov/> | [disclaimer](https://www.weather.gov/disclaimer), [API rules](https://aviationweather.gov/data/api/) | imply no endorsement or affiliation; stay below the request limit |
+| Reference file of the operator, for Austria compiled from the eAIP | aerodromes, runways, stations | <https://eaip.austrocontrol.at/> | on the same page | commercial use needs the prior written consent of Austro Control; name the origin with `attribution` |
+| SERA, Regulation (EU) No 923/2012, and AIP Austria ENR 1.2 | legal limits | <https://eur-lex.europa.eu/eli/reg_impl/2012/923/oj>, <https://eaip.austrocontrol.at/> | on the same pages | cite the edition checked in `limits.yaml` |
+| SkyDemon route files | route import, exported and uploaded by the user; nothing is fetched | <https://www.skydemon.aero/> | [subscription terms](https://www.skydemon.aero/Store/subscriptionterms_1.htm) | use the output only for flight planning or navigation; other uses need written consent |
+
+Whether the stricter imprint of `austrocontrol.at` also covers the eAIP is unverified.
+
+Each briefing answers the sources it used, computed when it is read, see [`adr/0021-briefings-name-their-sources-on-read.md`](adr/0021-briefings-name-their-sources-on-read.md). The name and page of the weather source and the name of reference data without an attribution are constants in `internal/sources`. The name and page of the reference data come from the `attribution` of the cited edition, see [`maintenance.md`](maintenance.md#external-reference-seed-yaml); without one it reads "Reference data prepared by the operator of this app", without a link.
+
 ## NOAA Aviation Weather Data API
 
 Weather retrieval lives in `internal/weather/awc_client.go` and targets `https://aviationweather.gov` by default (`AWC_BASE_URL`).
@@ -26,6 +37,6 @@ Weather retrieval lives in `internal/weather/awc_client.go` and targets `https:/
 
 Aerodrome coordinates, elevations, runways, weather stations and default station pins live in the `reference` PostgreSQL schema and are loaded out of band with `flight-briefing-backend seed --file <path>`.
 
-- Public repository posture: no national aeronautical authority data is committed to the repository or bundled into container images. `deploy/dev/seed-fixture.yaml` contains synthetic aerodromes `LZZ1` to `LZZ3` and synthetic stations `LZZ1`, `LZZ2`, `LZZ8` and `LZZ9` for local development and tests. Operators supply their own verified seed YAML at runtime and remain responsible for source attribution and licensing terms.
+- Public repository posture: no national aeronautical authority data is committed to the repository or bundled into container images. `deploy/dev/seed-fixture.yaml` contains synthetic aerodromes `LZZ1` to `LZZ3` and synthetic stations `LZZ1`, `LZZ2`, `LZZ8` and `LZZ9` for local development and tests. Operators supply their own verified seed YAML at runtime, name its origin with `attribution` and remain responsible for the licensing terms.
 - Edition validity: each loaded seed creates or updates a `reference.reference_version` row carrying `edition`, `valid_from`, `valid_to` and canonical content `hash`, and updates `reference.source_manifest` (`source = 'seed'`). The backend compares the UTC days of the checked windows against `[valid_from, valid_to]` during briefing evaluation and surfaces seed status on `/api/me`, `/api/system/status` and internal `/status`.
 - Immutability and rollback: briefing snapshots pin the active seed edition in `app.snapshot_reference`, blocking in-place content edits once cited; see [`maintenance.md`](maintenance.md#seed-immutability-and-rollback) for canonical hashing, `edition_valid_to` updates, `-r2` fixes and `--allow-older` rollbacks.

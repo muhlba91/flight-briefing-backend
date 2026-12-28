@@ -234,6 +234,42 @@ func (e ChangedProfile) Valid() bool {
 	}
 }
 
+// Defines values for DataSourceKind.
+const (
+	Aerodromes DataSourceKind = "aerodromes"
+	Weather    DataSourceKind = "weather"
+)
+
+// Valid indicates whether the value is a known member of the DataSourceKind enum.
+func (e DataSourceKind) Valid() bool {
+	switch e {
+	case Aerodromes:
+		return true
+	case Weather:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DataSourceProducts.
+const (
+	DataSourceProductsMetar DataSourceProducts = "metar"
+	DataSourceProductsTaf   DataSourceProducts = "taf"
+)
+
+// Valid indicates whether the value is a known member of the DataSourceProducts enum.
+func (e DataSourceProducts) Valid() bool {
+	switch e {
+	case DataSourceProductsMetar:
+		return true
+	case DataSourceProductsTaf:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DefaultSeedStatus.
 const (
 	DefaultSeedStatusExpired         DefaultSeedStatus = "expired"
@@ -1068,6 +1104,12 @@ func (e WindUnit) Valid() bool {
 	}
 }
 
+// About defines model for About.
+type About struct {
+	// OperatorText plain text of the operator of the instance, `null` without one
+	OperatorText *string `json:"operator_text"`
+}
+
 // AerodromeCategory defines model for AerodromeCategory.
 type AerodromeCategory string
 
@@ -1385,7 +1427,10 @@ type BriefingSnapshotDetail struct {
 	OldestInputAt *time.Time          `json:"oldest_input_at"`
 	Overall       Direction           `json:"overall"`
 	References    []SnapshotReference `json:"references"`
-	Trigger       SnapshotTrigger     `json:"trigger"`
+
+	// Sources the external data the briefing used, computed when it is read, one entry per kind
+	Sources []DataSource    `json:"sources"`
+	Trigger SnapshotTrigger `json:"trigger"`
 }
 
 // BriefingStationProgress defines model for BriefingStationProgress.
@@ -1452,6 +1497,29 @@ type CreateFlightRequest struct {
 	// Title one line of at most 80 characters after trimming; the automatic name when it is missing, `null` or empty. The automatic name of a route flight is the route name of the `.gpx` file, else its two ends, as in `LZZ1 → LZZ2`, or `LZZ1 local` for a round trip. Control and text direction characters are refused, and a text without a visible character counts as empty
 	Title *string `json:"title"`
 }
+
+// DataSource defines model for DataSource.
+type DataSource struct {
+	// Edition cited edition of the reference data, `null` for other sources
+	Edition *string `json:"edition"`
+
+	// FetchedAt oldest fetch time of the weather reports, `null` for other sources
+	FetchedAt *time.Time     `json:"fetched_at"`
+	Kind      DataSourceKind `json:"kind"`
+	Name      string         `json:"name"`
+
+	// Products the kinds of report a weather source gave, empty for other sources. A `NIL` or `CNL` report stores no text, so it is not listed although it can cap a rating
+	Products []DataSourceProducts `json:"products"`
+
+	// Url official page of the source, `null` for reference data without an attribution
+	Url *string `json:"url"`
+}
+
+// DataSourceKind defines model for DataSource.Kind.
+type DataSourceKind string
+
+// DataSourceProducts defines model for DataSource.Products.
+type DataSourceProducts string
 
 // DecidingAerodrome the aerodrome which sets the overall rating
 type DecidingAerodrome struct {
@@ -1763,7 +1831,10 @@ type MassUnit string
 
 // MeResponse defines model for MeResponse.
 type MeResponse struct {
-	CsrfToken               string              `json:"csrf_token"`
+	CsrfToken string `json:"csrf_token"`
+
+	// DefaultSeedAttribution origin of the reference data, `null` without one or with a disabled seed
+	DefaultSeedAttribution  *SeedAttribution    `json:"default_seed_attribution"`
 	DefaultSeedEdition      *string             `json:"default_seed_edition"`
 	DefaultSeedStatus       DefaultSeedStatus   `json:"default_seed_status"`
 	DefaultSeedValidFrom    *openapi_types.Date `json:"default_seed_valid_from"`
@@ -2195,6 +2266,12 @@ type RunwayStatus string
 // RunwayUsage defines model for RunwayUsage.
 type RunwayUsage string
 
+// SeedAttribution defines model for SeedAttribution.
+type SeedAttribution struct {
+	Name string `json:"name"`
+	Url  string `json:"url"`
+}
+
 // Settings defines model for Settings.
 type Settings struct {
 	DisplayName             *string             `json:"display_name"`
@@ -2548,6 +2625,9 @@ func (a Finding_Values) MarshalJSON() ([]byte, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetAbout Return the public details of this instance, without a session
+	// (GET /api/about)
+	GetAbout(ctx *echo.Context) error
 	// ListAerodromes List aerodromes from the active reference seed
 	// (GET /api/aerodromes)
 	ListAerodromes(ctx *echo.Context, params ListAerodromesParams) error
@@ -2676,6 +2756,15 @@ type ServerInterface interface {
 // ServerInterfaceWrapper converts echo contexts to parameters.
 type ServerInterfaceWrapper struct {
 	Handler ServerInterface
+}
+
+// GetAbout converts echo context to params.
+func (w *ServerInterfaceWrapper) GetAbout(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetAbout(ctx)
+	return err
 }
 
 // ListAerodromes converts echo context to params.
@@ -3333,6 +3422,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	}
 
 	router.GET(options.BaseURL+"/api/health", wrapper.GetHealth, options.OperationMiddlewares["getHealth"]...)
+	router.GET(options.BaseURL+"/api/about", wrapper.GetAbout, options.OperationMiddlewares["getAbout"]...)
 	router.GET(options.BaseURL+"/api/auth/login", wrapper.AuthLogin, options.OperationMiddlewares["authLogin"]...)
 	router.GET(options.BaseURL+"/api/auth/callback", wrapper.AuthCallback, options.OperationMiddlewares["authCallback"]...)
 	router.POST(options.BaseURL+"/api/auth/logout", wrapper.AuthLogout, options.OperationMiddlewares["authLogout"]...)
@@ -3408,6 +3498,60 @@ type TooManyRequestsResponseJSONResponse struct {
 }
 
 type ValidationErrorResponseJSONResponse ValidationError
+
+type GetAboutRequestObject struct {
+}
+
+type GetAboutResponseObject interface {
+	VisitGetAboutResponse(w http.ResponseWriter) error
+}
+
+type GetAbout200JSONResponse About
+
+func (response GetAbout200JSONResponse) VisitGetAboutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAbout422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response GetAbout422JSONResponse) VisitGetAboutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAboutdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetAboutdefaultJSONResponse) VisitGetAboutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListAerodromesRequestObject struct {
 	Params ListAerodromesParams
@@ -6915,6 +7059,9 @@ func (response GetSystemStatusdefaultJSONResponse) VisitGetSystemStatusResponse(
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetAbout Return the public details of this instance, without a session
+	// (GET /api/about)
+	GetAbout(ctx context.Context, request GetAboutRequestObject) (GetAboutResponseObject, error)
 	// ListAerodromes List aerodromes from the active reference seed
 	// (GET /api/aerodromes)
 	ListAerodromes(ctx context.Context, request ListAerodromesRequestObject) (ListAerodromesResponseObject, error)
@@ -7053,6 +7200,29 @@ func NewStrictHandler(ssi StrictServerInterface, middlewares []StrictMiddlewareF
 type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
+}
+
+// GetAbout operation middleware
+func (sh *strictHandler) GetAbout(ctx *echo.Context) error {
+	var request GetAboutRequestObject
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.GetAbout(ctx.Request().Context(), request.(GetAboutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAbout")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(GetAboutResponseObject); ok {
+		return validResponse.VisitGetAboutResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
 }
 
 // ListAerodromes operation middleware

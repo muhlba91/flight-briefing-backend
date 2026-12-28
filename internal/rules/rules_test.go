@@ -18,7 +18,7 @@ func TestLoad_EmbeddedLimits(t *testing.T) {
 	require.NotNil(t, loaded)
 
 	assert.Equal(t, 1, loaded.SchemaVersion)
-	assert.Equal(t, "1.1.0", loaded.Version)
+	assert.Equal(t, "1.1.1", loaded.Version)
 	assert.Equal(t, "AT", loaded.Jurisdiction)
 	assert.Len(t, loaded.SHA256, 64)
 

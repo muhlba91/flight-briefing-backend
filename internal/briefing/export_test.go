@@ -183,3 +183,15 @@ func ReportsForTest(
 	s.applyMetarFetchResult(context.Background(), rep, metar, metarErr, nowUTC)
 	s.applyTafFetchResult(context.Background(), rep, taf, tafErr, nowUTC)
 }
+
+// SnapshotSourcesForTest exposes snapshotSources to external tests.
+// inputs: Weather inputs of a snapshot.
+// refs: References of the snapshot.
+// aerodromes: Aerodromes of a route, empty for a quick check.
+func SnapshotSourcesForTest(
+	inputs []SnapshotInput,
+	refs []SnapshotReference,
+	aerodromes []AerodromeRating,
+) []DataSource {
+	return snapshotSources(inputs, refs, aerodromes)
+}
