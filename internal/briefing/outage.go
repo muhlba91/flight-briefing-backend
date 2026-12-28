@@ -75,7 +75,7 @@ func keepsBriefing(shown SnapshotDetail, run evaluatedFlight, in EvalInput) bool
 		switch {
 		case answer.fetchErr == nil:
 			before := shownInput(shown.Inputs, input)
-			if isNews(answer, input, before, isBaseline(shown.InputsStatus, before)) {
+			if isNews(answer, input, before, isBaseline(shown, before, in.Aerodromes)) {
 				return false
 			}
 		case isOutageError(answer.fetchErr):
@@ -91,24 +91,72 @@ func isStationInput(input SnapshotInput) bool {
 	return (input.Source == sourceMetar || input.Source == sourceTaf) && input.StationICAO != nil
 }
 
-// shownInput returns the input for the same aerodrome, station and report type, or nil.
+// shownInput returns the input for the same aerodrome, role, station and report type, or nil. A round trip has one
+// aerodrome in two roles.
 func shownInput(shown []SnapshotInput, of SnapshotInput) *SnapshotInput {
 	for _, input := range shown {
 		if isStationInput(input) && input.Source == of.Source && input.Subject == of.Subject &&
-			*input.StationICAO == *of.StationICAO {
+			deref(input.SubjectRole) == deref(of.SubjectRole) && *input.StationICAO == *of.StationICAO {
 			return &input
 		}
 	}
 	return nil
 }
 
-// isBaseline reports whether a different report can be called older than the input: it is current and the briefing
-// lists no gap for its station and report type. A report from the future, with unconfirmed dates, next to skipped
-// ones or short of the flight window is listed there.
-func isBaseline(status InputsStatus, input *SnapshotInput) bool {
-	return input != nil && input.Status == InputStatusOK &&
-		!slices.ContainsFunc(status.MissingInputs, func(m InputsStatusMissingItem) bool {
-			return m.Subject == *input.StationICAO && m.Source == input.Source
+// isBaseline reports whether a different report can be called older than the input: it is current, the briefing
+// lists no gap for its station and report type, all of it could be read and a TAF covers the window of its
+// aerodrome. A report from the future, with unconfirmed dates or next to skipped ones is listed as a gap. A TAF
+// short of the window is not, when the one of another station covers it.
+func isBaseline(shown SnapshotDetail, input *SnapshotInput, aerodromes []AerodromeEvalInput) bool {
+	if input == nil || input.Status != InputStatusOK {
+		return false
+	}
+	missing := slices.ContainsFunc(shown.InputsStatus.MissingInputs, func(m InputsStatusMissingItem) bool {
+		return m.Subject == *input.StationICAO && m.Source == input.Source
+	})
+	return !missing && readInFull(input) &&
+		(input.Source != sourceTaf || coversWindowOf(input, aerodromes))
+}
+
+// readInFull reports whether the report of an input has no unrecognized group and leaves out no value which the
+// checks rate. It reads the stored text again, as the briefing does not list every unreadable value.
+func readInFull(input *SnapshotInput) bool {
+	if input.Payload == nil {
+		return false
+	}
+	if input.Source == sourceMetar {
+		m, err := weather.ParseMetar(*input.Payload, input.FetchedAt)
+		return err == nil && len(m.UnrecognizedTokens) == 0 && m.SpreadC != nil && isComplete(m.Elements) &&
+			!slices.ContainsFunc(m.Trends, func(t weather.MetarTrend) bool { return !isReadable(t.Elements) })
+	}
+	t, err := weather.ParseTaf(*input.Payload, input.FetchedAt)
+	return err == nil && len(t.UnrecognizedTokens) == 0 && !t.HasCorruptGroup && !t.HasOutOfValidityGroup &&
+		!slices.ContainsFunc(t.Groups, func(g weather.TafGroup) bool {
+			// these replace the forecast before them, the other groups give only what changes
+			whole := g.Kind == weather.GroupKindBase || g.Kind == weather.GroupKindFM
+			return !isReadable(g.Elements) || whole && !isComplete(g.Elements)
+		})
+}
+
+// isReadable reports whether no value which the elements give is reported with slashes. A wind must have a
+// direction and a speed.
+func isReadable(e weather.Elements) bool {
+	wind := e.Wind == nil || e.Wind.SpeedKt != nil && !e.Wind.DirectionUnknown
+	return wind && !e.VisibilityUnknown && !e.CeilingUnknown && !e.WeatherUnknown
+}
+
+// isComplete reports whether readable elements also give wind, visibility and sky.
+func isComplete(e weather.Elements) bool {
+	return isReadable(e) && e.Wind != nil && e.VisibilityM != nil && (e.CAVOK || e.ClearClouds || len(e.Clouds) > 0)
+}
+
+// coversWindowOf reports whether a TAF input is valid for the whole window of the aerodrome it was rated for.
+func coversWindowOf(input *SnapshotInput, aerodromes []AerodromeEvalInput) bool {
+	return input.ValidFrom != nil && input.ValidTo != nil &&
+		slices.ContainsFunc(aerodromes, func(ad AerodromeEvalInput) bool {
+			return ad.Role == deref(input.SubjectRole) && ad.Aerodrome.ICAO == input.Subject &&
+				!input.ValidFrom.After(ad.WindowStart) && !input.ValidTo.Before(ad.WindowEnd) &&
+				input.ValidTo.After(ad.WindowStart)
 		})
 }
 
@@ -171,10 +219,8 @@ func basisOf(briefing SnapshotDetail) []string {
 			if input.StationCategory != nil {
 				category = *input.StationCategory
 			}
-			out = append(
-				out,
-				fmt.Sprint("input ", input.Subject, " ", *input.StationICAO, " ", input.Source, " ", category),
-			)
+			out = append(out, fmt.Sprint("input ", input.Subject, " ", deref(input.SubjectRole), " ",
+				*input.StationICAO, " ", input.Source, " ", category))
 		}
 	}
 	// a gap without an input comes from the flight, the pins or the reference data, not from a report

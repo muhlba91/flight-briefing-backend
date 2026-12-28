@@ -32,7 +32,8 @@ The app shows a stored `green` as `purple` `stale` in these cases:
 
 - The latest known time is at or past `Finding.stale_at`, or `stale_at` is missing or unreadable. It is the later of the device clock and the server's clock, which moves with the time passed since its last answer, so that a wrong device clock does not keep a `green` longer.
 - No end of the `green` is known: a `green` overall or aerodrome rating has no `green` check, or a `green` list entry has no `earliest_green_stale_at`.
-- A read of the briefing or of the flight list failed. Until [frontend issue #72](https://github.com/muhlba91/flight-briefing-frontend/issues/72) is merged, also a refresh which the server reports as failed in `refresh_failure`. A refresh request changes no rating by itself: it stays when the request is refused for a cooldown (`refresh_cooldown`), a full queue (`briefing_queue_full`) or missing reference data (`reference_data_missing`), or is not sent because the app is offline. A refused session makes it `stale`, and in every other case what the next read of the flight reports counts.
+- A read of the briefing or of the flight list failed.
+- A run failed, apart from a refresh whose failure the server confirms in `refresh_failure` or the activity list reports first: the `green` then stays until its normal end. A refresh request changes no rating by itself: it stays when the request is refused for a cooldown (`refresh_cooldown`), a full queue (`briefing_queue_full`) or missing reference data (`reference_data_missing`), or is not sent because the app is offline. A refused session makes it `stale`, and in every other case what the next read of the flight reports counts.
 - A run has not been confirmed by the server for 2 minutes, or should have ended: 30 s after its `expires_at`, or at `expires_at` while offline.
 - Another briefing than the reported one is shown.
 - The profiles or reference data changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again.
@@ -50,13 +51,13 @@ A refresh of a shown briefing fails with `weather_unavailable`, writes no snapsh
 - No answer of the run is news.
 - Nothing else the briefing was made with changed: departure time and window, also the window of the settings, aircraft and its data, minima, stations and their category, also a removed pin, reference data with its state and end date, and rules version. Since it was evaluated, the departure window did not end and the use of a METAR did not change with the time left to departure or arrival.
 
-Each answer, cached or not, is compared per aerodrome, station and report type with the input of the shown briefing. It is no news in these cases:
+Each answer, cached or not, is compared per aerodrome and its role, station and report type with the input of the shown briefing. It is no news in these cases:
 
 - It holds the same report text, or it is empty and the input has no text.
 - Its report differs and has an earlier issue time than a sound input.
 - It is empty, the input is sound and has a text, and the answer was fetched before it.
 
-An input is sound when its report was current, so neither stale nor `NIL` or `CNL`, and the briefing lists no missing input for its station and report type, as it does for a report from the future, with unconfirmed dates, next to a skipped one or short of the flight window.
+An input is sound when its report was current, so neither stale nor `NIL` or `CNL`, and the briefing lists no missing input for its station and report type, as it does for a report from the future, with unconfirmed dates or next to a skipped one. Its report must also be read in full: without an unrecognized group and without a rated value reported with slashes, such as `/////KT`, `////`, `BKN///` or present weather `//`. A METAR, the first group of a TAF and each `FM` group must give wind, visibility and sky, and a METAR also temperature and dew point. A TAF must cover the whole flight window of its aerodrome, also when the TAF of another station covers it.
 
 Everything else is news. So is every answer which cannot be compared: where the briefing has no input or a `failed` one, or with a report which cannot be read, is skipped or shares its issue time with another one. An input holds no text of a `NIL` or `CNL` report, so such an answer is news unless its issue time is earlier than the one of a sound input. Only the stations which a briefing holds inputs for count, so none of an aerodrome which is not rated.
 
