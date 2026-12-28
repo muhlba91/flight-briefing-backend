@@ -65,10 +65,12 @@ RETURNING id, snapshot_id, kind, ref_id, label, hash, unverified;
 
 -- name: ListSnapshotReferences :many
 SELECT
-    r.id, r.snapshot_id, r.kind, r.ref_id, r.label, r.hash, r.unverified
+    r.id, r.snapshot_id, r.kind, r.ref_id, r.label, r.hash, r.unverified,
+    v.attribution_name, v.attribution_url
 FROM app.snapshot_reference r
 JOIN app.briefing_snapshot s ON s.id = r.snapshot_id
 JOIN app.flight f ON f.id = s.flight_id
+LEFT JOIN reference.reference_version v ON r.kind = 'reference' AND v.id = r.ref_id
 WHERE r.snapshot_id = $1 AND f.user_id = $2
 ORDER BY r.id ASC;
 

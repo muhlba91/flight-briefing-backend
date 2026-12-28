@@ -36,6 +36,8 @@ const (
 	maxLonDeg = 180.0
 
 	zenithSunriseSunsetDeg = 90.833
+	// sun center 6 degrees below the horizon: night in SERA, Article 2(97), Regulation (EU) No 923/2012,
+	// https://eur-lex.europa.eu/eli/reg_impl/2012/923/oj, terms on the same page; checked: consolidated 2025-05-01
 	zenithCivilTwilightDeg = 96.0
 	ephemerisPasses        = 3
 	solarNoonMinutes       = 720.0
@@ -48,7 +50,9 @@ const (
 	radiansPerDegree       = 3.14159265358979323846 / 180.0
 	degreesPerRadian       = 180.0 / 3.14159265358979323846
 
-	// Meeus / NOAA solar ephemeris polynomial constants.
+	// Meeus / NOAA solar ephemeris polynomial constants. NOAA Solar Calculator, after Jean Meeus, Astronomical
+	// Algorithms: https://gml.noaa.gov/grad/solcalc/calcdetails.html, terms:
+	// https://gml.noaa.gov/about/disclaimer.html
 	jdJ2000                  = 2451545.0
 	daysPerJulianCentury     = 36525.0
 	jdYearOffset             = 4716

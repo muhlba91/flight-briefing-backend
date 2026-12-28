@@ -19,6 +19,9 @@ import (
 )
 
 // AWCConfig configures the NOAA Aviation Weather Center Data API HTTP client.
+//
+// Source of the METAR and TAF reports: NOAA Aviation Weather Center, https://aviationweather.gov/. Terms:
+// https://www.weather.gov/disclaimer and the API rules on https://aviationweather.gov/data/api/.
 type AWCConfig struct {
 	// BaseURL is the upstream API root URL, defaults to DefaultAWCBaseURL.
 	BaseURL string

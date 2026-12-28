@@ -33,7 +33,7 @@ func isPublicAPIRoute(method string, routePath string) bool {
 		return false
 	}
 	switch routePath {
-	case "/api/health", "/api/auth/login", "/api/auth/callback":
+	case "/api/about", "/api/health", "/api/auth/login", "/api/auth/callback":
 		return true
 	default:
 		return false

@@ -26,6 +26,22 @@ paths:
         default:
           $ref: "#/components/responses/ErrorResponse"
 
+  /api/about:
+    get:
+      operationId: getAbout
+      summary: Return the public details of this instance, without a session
+      responses:
+        "200":
+          description: the details of the instance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/About"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
   /api/auth/login:
     get:
       operationId: authLogin
@@ -1909,6 +1925,28 @@ components:
             an `https://` address with a host, without user info, spaces or control characters, of at most 2048 bytes;
             `null` or an empty text removes it, a missing field stays as it is
 
+    About:
+      type: object
+      required:
+        - operator_text
+      properties:
+        operator_text:
+          type: string
+          nullable: true
+          maxLength: 4000
+          description: plain text of the operator of the instance, `null` without one
+
+    SeedAttribution:
+      type: object
+      required:
+        - name
+        - url
+      properties:
+        name:
+          type: string
+        url:
+          type: string
+
     MeResponse:
       type: object
       required:
@@ -1937,6 +1975,11 @@ components:
         default_seed_edition:
           type: string
           nullable: true
+        default_seed_attribution:
+          allOf:
+            - $ref: "#/components/schemas/SeedAttribution"
+          nullable: true
+          description: origin of the reference data, `null` without one or with a disabled seed
         default_seed_valid_from:
           type: string
           format: date
@@ -3678,6 +3721,43 @@ components:
         subject:
           type: string
 
+    DataSource:
+      type: object
+      required:
+        - kind
+        - name
+        - url
+        - products
+        - fetched_at
+        - edition
+      properties:
+        kind:
+          type: string
+          enum: [weather, aerodromes]
+        name:
+          type: string
+        url:
+          type: string
+          nullable: true
+          description: official page of the source, `null` for reference data without an attribution
+        products:
+          type: array
+          description: >-
+            the kinds of report a weather source gave, empty for other sources. A `NIL` or `CNL` report stores no text,
+            so it is not listed although it can cap a rating
+          items:
+            type: string
+            enum: [metar, taf]
+        fetched_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: oldest fetch time of the weather reports, `null` for other sources
+        edition:
+          type: string
+          nullable: true
+          description: cited edition of the reference data, `null` for other sources
+
     BriefingSnapshotDetail:
       type: object
       required:
@@ -3691,6 +3771,7 @@ components:
         - findings
         - not_checked
         - references
+        - sources
       properties:
         id:
           type: string
@@ -3746,6 +3827,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SnapshotReference"
+        sources:
+          type: array
+          description: the external data the briefing used, computed when it is read, one entry per kind
+          items:
+            $ref: "#/components/schemas/DataSource"
 
     SnapshotChangeItem:
       type: object

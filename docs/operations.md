@@ -20,7 +20,7 @@ The initial schema migration fails if `flight_briefing_app` does not already exi
 
 | Port | Flag / Env | Endpoints | Exposure |
 | --- | --- | --- | --- |
-| `:8080` | `--api-address` / `API_ADDRESS` | `/api/health`, `/api/auth/*`, authenticated `/api/*` | Behind the gateway only |
+| `:8080` | `--api-address` / `API_ADDRESS` | `/api/health`, `/api/about`, `/api/auth/*`, authenticated `/api/*` | Behind the gateway only |
 | `:9090` | `--internal-address` / `INTERNAL_ADDRESS` | `/healthz`, `/readyz`, `/status`, `/metrics` | Cluster-internal only; **never expose externally** |
 
 Keep `:9090` unreachable from outside the cluster. Kubernetes liveness probes target `/healthz`, readiness probes target `/readyz` and Prometheus scrapes `/metrics`.
@@ -56,6 +56,7 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `SESSION_SLIDING_TTL` | `serve` | no | `720h` | Sliding session lifetime; positive and at most `SESSION_MAX_TTL` |
 | `SESSION_MAX_TTL` | `serve` | no | `2160h` | Hard maximum session lifetime; positive |
 | `AUTH_RATE_LIMIT` | `serve` | no | `20` | Requests per minute per client on `/api/auth/*`, a client being one IPv4 address or one IPv6 `/64` network; positive |
+| `OPERATOR_TEXT` | `serve` | no | none | Plain text about the operator, at most 4000 characters, else the start fails. `GET /api/about` answers it to anyone without a session, so put nothing private in it |
 | `TRUSTED_PROXIES` | `serve` | behind a proxy | loopback | Comma-separated CIDRs of the proxies whose `X-Forwarded-For` names the client, see [Gateway Contract](#gateway-contract) |
 | `JOB_WORKERS` | `serve` | no | `2` | Briefing jobs run at the same time per instance |
 | `JOB_POLL_INTERVAL` | `serve` | no | `1s` | Wait before an idle worker looks for a queued job again |

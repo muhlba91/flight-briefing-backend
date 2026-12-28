@@ -560,10 +560,12 @@ func (q *Queries) ListSnapshotNotCheckedItems(ctx context.Context, arg ListSnaps
 
 const listSnapshotReferences = `-- name: ListSnapshotReferences :many
 SELECT
-    r.id, r.snapshot_id, r.kind, r.ref_id, r.label, r.hash, r.unverified
+    r.id, r.snapshot_id, r.kind, r.ref_id, r.label, r.hash, r.unverified,
+    v.attribution_name, v.attribution_url
 FROM app.snapshot_reference r
 JOIN app.briefing_snapshot s ON s.id = r.snapshot_id
 JOIN app.flight f ON f.id = s.flight_id
+LEFT JOIN reference.reference_version v ON r.kind = 'reference' AND v.id = r.ref_id
 WHERE r.snapshot_id = $1 AND f.user_id = $2
 ORDER BY r.id ASC
 `
@@ -573,15 +575,27 @@ type ListSnapshotReferencesParams struct {
 	UserID     uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) ListSnapshotReferences(ctx context.Context, arg ListSnapshotReferencesParams) ([]AppSnapshotReference, error) {
+type ListSnapshotReferencesRow struct {
+	ID              uuid.UUID  `json:"id"`
+	SnapshotID      uuid.UUID  `json:"snapshot_id"`
+	Kind            string     `json:"kind"`
+	RefID           *uuid.UUID `json:"ref_id"`
+	Label           string     `json:"label"`
+	Hash            string     `json:"hash"`
+	Unverified      bool       `json:"unverified"`
+	AttributionName *string    `json:"attribution_name"`
+	AttributionUrl  *string    `json:"attribution_url"`
+}
+
+func (q *Queries) ListSnapshotReferences(ctx context.Context, arg ListSnapshotReferencesParams) ([]ListSnapshotReferencesRow, error) {
 	rows, err := q.db.Query(ctx, listSnapshotReferences, arg.SnapshotID, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AppSnapshotReference{}
+	items := []ListSnapshotReferencesRow{}
 	for rows.Next() {
-		var i AppSnapshotReference
+		var i ListSnapshotReferencesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.SnapshotID,
@@ -590,6 +604,8 @@ func (q *Queries) ListSnapshotReferences(ctx context.Context, arg ListSnapshotRe
 			&i.Label,
 			&i.Hash,
 			&i.Unverified,
+			&i.AttributionName,
+			&i.AttributionUrl,
 		); err != nil {
 			return nil, err
 		}

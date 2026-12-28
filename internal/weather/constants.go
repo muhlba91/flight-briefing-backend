@@ -76,7 +76,8 @@ const (
 	// FetchStatusEmpty indicates the upstream returned HTTP 204 or an empty HTTP 200 body.
 	FetchStatusEmpty FetchStatus = "empty"
 
-	// DefaultAWCBaseURL is the production NOAA Aviation Weather Center Data API root.
+	// DefaultAWCBaseURL is the production NOAA Aviation Weather Center Data API root. Terms:
+	// https://www.weather.gov/disclaimer and https://aviationweather.gov/data/api/.
 	DefaultAWCBaseURL = "https://aviationweather.gov"
 	// DefaultAWCTimeout is the per-request HTTP timeout for AWC requests.
 	DefaultAWCTimeout = 10 * time.Second

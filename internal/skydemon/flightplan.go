@@ -49,6 +49,8 @@ type Plan struct {
 }
 
 // ParseFlightPlan reads a .flightplan file, and rejects anything which could give a wrong route.
+// The user exports the file from SkyDemon (https://www.skydemon.aero/) and uploads it; nothing is fetched from
+// SkyDemon. Its subscription terms apply: https://www.skydemon.aero/Store/subscriptionterms_1.htm.
 // content: Text of the file, with or without a byte order mark.
 func ParseFlightPlan(content string) (Plan, error) {
 	plan, rejection := parseFlightPlan(content)

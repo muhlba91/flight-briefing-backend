@@ -1290,6 +1290,7 @@ func loadSnapshotDetail(
 		References:    refs,
 		Aerodromes:    aerodromes,
 		Deciding:      deciding,
+		Sources:       snapshotSources(inputs, refs, aerodromes),
 	}, nil
 }
 
@@ -1985,7 +1986,7 @@ func mapDBSnapshotInputs(rows []sqlc.AppSnapshotInput) []SnapshotInput {
 	return out
 }
 
-func mapDBSnapshotReferences(rows []sqlc.AppSnapshotReference, computed map[string]any) []SnapshotReference {
+func mapDBSnapshotReferences(rows []sqlc.ListSnapshotReferencesRow, computed map[string]any) []SnapshotReference {
 	out := make([]SnapshotReference, 0, len(rows))
 	for _, r := range rows {
 		ref := SnapshotReference{
@@ -1995,6 +1996,9 @@ func mapDBSnapshotReferences(rows []sqlc.AppSnapshotReference, computed map[stri
 			Label:      r.Label,
 			Hash:       r.Hash,
 			Unverified: r.Unverified,
+
+			AttributionName: r.AttributionName,
+			AttributionURL:  r.AttributionUrl,
 		}
 		if r.Kind == ReferenceKindReference {
 			enrichReferenceSeedMeta(&ref, computed)

@@ -30,7 +30,12 @@ const (
 	MinContingencyPct = 5.0
 	// MaxContingencyPct is the upper plausibility bound for contingency fuel percentage.
 	MaxContingencyPct = 100.0
-	// MinFinalReserveMin is the raise-only floor for day-VFR final reserve fuel in minutes.
+	// MinFinalReserveMin is the raise-only floor for day-VFR final reserve fuel in minutes. Source: EASA, Part-NCO,
+	// NCO.OP.125 (Regulation (EU) No 965/2012, https://eur-lex.europa.eu/eli/reg/2012/965/oj, checked: consolidated
+	// 2026-05-25) and AMC1 NCO.OP.125(b)(a)(2) (Annex VII to ED Decision 2022/005/R, Part-NCO Issue 2 Amendment 12,
+	// https://www.easa.europa.eu/en/document-library/easy-access-rules/easy-access-rules-air-operations), terms on
+	// the same pages. The AMC gives 30 min for aeroplanes by day, and 10 min only for a flight which stays within
+	// sight of its aerodrome.
 	MinFinalReserveMin = 30
 
 	// MaxCrosswindLimitKt is the upper hard bound for max demonstrated crosswind in knots.

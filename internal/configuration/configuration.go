@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/alecthomas/kong"
 
@@ -56,6 +57,7 @@ const (
 	defaultJobRefreshCooldown  = 15 * time.Second
 	defaultJobMaxQueuedPerUser = 5
 	defaultJobMaxQueued        = 50
+	maxOperatorTextLength      = 4000
 )
 
 // TimeoutBudget holds the weather fetch deadline and the AWC retry budget checked at startup.
@@ -165,6 +167,9 @@ type Config struct {
 	JobMaxQueuedPerUser int `default:"${job_max_queued_per_user}" env:"JOB_MAX_QUEUED_PER_USER" help:"Queued jobs one user may have."`
 	// JobMaxQueued is the number of queued jobs of all users, defaults to 50.
 	JobMaxQueued int `default:"${job_max_queued}" env:"JOB_MAX_QUEUED" help:"Queued jobs of all users."`
+	// OperatorText is the plain text about the operator which anyone can read without a session, empty by default and
+	// at most 4000 characters.
+	OperatorText string `env:"OPERATOR_TEXT" help:"Public plain text about the operator, shown without sign-in."`
 }
 
 // ProxyNetworks returns the networks of TrustedProxies.
@@ -259,6 +264,7 @@ func Parse(args []string) (*CLI, error) {
 	serve.APIAddress = cmp.Or(strings.TrimSpace(serve.APIAddress), defaultAPIAddress)
 	serve.InternalAddress = cmp.Or(strings.TrimSpace(serve.InternalAddress), defaultInternalAddress)
 	serve.AWCBaseURL = cmp.Or(strings.TrimSpace(serve.AWCBaseURL), defaultAWCBaseURL)
+	serve.OperatorText = strings.TrimSpace(serve.OperatorText)
 	serve.OIDCAllowedSubs = cleanStrings(serve.OIDCAllowedSubs)
 	serve.TrustedProxies = cleanStrings(serve.TrustedProxies)
 
@@ -318,6 +324,9 @@ func validateServeConfig(cfg Config) error {
 	}
 	if cfg.BriefingMaxStations < minBriefingStations {
 		return fmt.Errorf("%w: briefing_max_stations must be at least %d", errInvalidConfig, minBriefingStations)
+	}
+	if utf8.RuneCountInString(cfg.OperatorText) > maxOperatorTextLength {
+		return fmt.Errorf("%w: operator_text must be at most %d characters", errInvalidConfig, maxOperatorTextLength)
 	}
 	return validateJobConfig(cfg)
 }

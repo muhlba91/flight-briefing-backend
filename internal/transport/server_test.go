@@ -619,6 +619,39 @@ func TestNew_SecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestNew_AboutNeedsNoSessionAndNoDatabase(t *testing.T) {
+	t.Parallel()
+
+	authSvc := auth.NewService(
+		auth.Config{AuthRateLimit: 100},
+		auth.NewPGStore(nil),
+		logging.New(io.Discard),
+		prometheus.NewRegistry(),
+	)
+
+	for name, tc := range map[string]struct {
+		text string
+		want string
+	}{
+		"without text":     {text: "", want: `{"operator_text":null}`},
+		"markup and lines": {text: "Run by the test club.\n<b>Second line</b>", want: `{"operator_text":"Run by the test club.\n<b>Second line</b>"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			servers := transport.New(
+				logging.New(io.Discard),
+				api.NewHandler(nil, logging.New(io.Discard)).WithOperatorText(tc.text),
+				transport.WithAuth(authSvc),
+			)
+			w := request(servers.API, http.MethodGet, "/api/about", nil)
+			assert.Equal(t, http.StatusOK, w.Code)
+			assert.JSONEq(t, tc.want, w.Body.String())
+			assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		})
+	}
+}
+
 func TestNew_DefaultDenyRouteCoverage(t *testing.T) {
 	t.Parallel()
 
@@ -635,6 +668,7 @@ func TestNew_DefaultDenyRouteCoverage(t *testing.T) {
 	)
 
 	publicRoutes := map[string]bool{
+		"GET /api/about":         true,
 		"GET /api/health":        true,
 		"GET /api/auth/login":    true,
 		"GET /api/auth/callback": true,

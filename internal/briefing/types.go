@@ -155,6 +155,26 @@ type SnapshotReference struct {
 	ValidFrom *time.Time `json:"valid_from,omitempty"`
 	// ValidTo is the inclusive validity end date when Kind is reference.
 	ValidTo *time.Time `json:"valid_to,omitempty"`
+	// AttributionName is the origin of the reference data as its edition names it now, or nil.
+	AttributionName *string `json:"-"`
+	// AttributionURL is the official page of that origin, or nil.
+	AttributionURL *string `json:"-"`
+}
+
+// DataSource is one external source of the data which a briefing used.
+type DataSource struct {
+	// Kind is sources.KindWeather or sources.KindAerodromes.
+	Kind string
+	// Name names the source.
+	Name string
+	// URL is the official page of the source, or nil.
+	URL *string
+	// Products are metar and taf for the weather reports which were used, empty for other kinds.
+	Products []string
+	// FetchedAt is the oldest fetch time of the weather reports, or nil for other kinds.
+	FetchedAt *time.Time
+	// Edition is the cited edition of the reference data, or nil for other kinds.
+	Edition *string
 }
 
 // SeedInfo supplies active reference seed metadata for evaluation and staleness checks.
@@ -413,6 +433,8 @@ type SnapshotDetail struct {
 	NotChecked []NotCheckedItem
 	// References lists the snapshot's pinned references.
 	References []SnapshotReference
+	// Sources lists the external sources of the data which the snapshot used.
+	Sources []DataSource
 }
 
 // SnapshotChangeItem describes one change between the marked snapshot and the latest snapshot.

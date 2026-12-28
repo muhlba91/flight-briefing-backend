@@ -73,6 +73,12 @@ func (h Handler) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 		resp.DefaultSeedValidFrom = toDatePtr(manifest.ValidFrom)
 		resp.DefaultSeedValidTo = toDatePtr(manifest.ValidTo)
 		resp.DefaultSeedStatus = seedStatusFromRow(manifest, h.nowUTC())
+		if manifest.Enabled && manifest.AttributionName != nil && manifest.AttributionUrl != nil {
+			resp.DefaultSeedAttribution = &SeedAttribution{
+				Name: *manifest.AttributionName,
+				Url:  *manifest.AttributionUrl,
+			}
+		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		h.log().ErrorContext(ctx, "failed to load seed manifest", slog.Any(logging.KeyError, err))
 		return GetMedefaultJSONResponse{

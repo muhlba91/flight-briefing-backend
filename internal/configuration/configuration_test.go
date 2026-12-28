@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,7 @@ func clearEnv(t *testing.T) {
 		"JOB_REFRESH_COOLDOWN",
 		"JOB_MAX_QUEUED_PER_USER",
 		"JOB_MAX_QUEUED",
+		"OPERATOR_TEXT",
 	} {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
@@ -443,6 +445,34 @@ func TestParse_RequestAndStationLimits(t *testing.T) {
 				return
 			}
 			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+func TestParse_OperatorText(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		want string
+		fail bool
+	}{
+		"empty":      {},
+		"blank":      {text: " \n "},
+		"multi line": {text: "Test club\n\nTest Street 1\n", want: "Test club\n\nTest Street 1"},
+		"at limit":   {text: strings.Repeat("ä", 4000), want: strings.Repeat("ä", 4000)},
+		"too long":   {text: strings.Repeat("a", 4001), fail: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("OPERATOR_TEXT", tc.text)
+
+			got, err := configuration.Parse([]string{"serve"})
+
+			if tc.fail {
+				require.ErrorContains(t, err, "operator_text must be at most 4000 characters")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Serve.OperatorText)
 		})
 	}
 }
