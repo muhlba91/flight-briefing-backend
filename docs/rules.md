@@ -24,7 +24,7 @@ Single-check merging (across stations, METAR and TAF groups, and candidate runwa
 
 `AMBER (exceeds_red=true)` represents a reading with steady wind `>= personal` and gust `>= red` on the same reading; it stays above `PURPLE judgement (exceeds_red=true)` (steady `< personal`, gust `>= red`) as the safer direction.
 
-Across checks, `auto_direction` and `overall` use the same 7-tier order with `UNKNOWN` placed between `AMBER (exceeds_red=true)` and `RED`. Awareness notes and planned (`later_phase`) unchecked items are excluded from overall aggregation. Findings sort in display order: `red`, `amber` (`exceeds_red: true`), `purple` `judgement` (`exceeds_red: true`), `unknown`, `amber`, `purple` `judgement`, `purple` `incomplete`, `green`, then `note`.
+Across checks, `auto_direction` and `overall` use the same 7-tier order with `UNKNOWN` placed between `AMBER (exceeds_red=true)` and `RED`. Awareness notes and planned (`later_phase`) unchecked items are excluded from overall aggregation. Findings sort in display order: `red`, `amber` (`exceeds_red: true`), `purple` `judgement` (`exceeds_red: true`), `unknown`, `amber`, `purple` `judgement`, `purple` `incomplete`, `green`, then `note`. Of equal rating, thunderstorm and freezing precipitation come first.
 
 ## Stale in the App
 
@@ -191,7 +191,7 @@ Runway wind evaluation filters the aerodrome's seed runways to `status: open` an
 
 The reason of that check also names the latest takeoff, in `values` as `latest_takeoff_utc`: the earliest of ECET at the departure and ECET at destination and alternate minus the time of flight there, all on the solar day of the departure. It is left out when destination or alternate have no arrival time or no data, and when no takeoff of that day reaches them between BCMT and ECET. A latest takeoff before `etd_utc` is named as before the departure time.
 
-Destination and alternate are checked at their arrival time alone, not over the hour either side, and against the departure point at `etd_utc`, with or without data of the departure. Display strings round conservatively (`ceil` to whole minute for BCMT and sunrise, `floor` for sunset and ECET).
+Destination and alternate are checked at their arrival time alone, not over the hour either side, and against the departure point at `etd_utc`, with or without data of the departure. Each daylight reason names its aerodrome. Display strings round conservatively (`ceil` to whole minute for BCMT and sunrise, `floor` for sunset and ECET).
 
 ## Staleness and Reference Seed Validity
 

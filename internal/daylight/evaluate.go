@@ -93,17 +93,22 @@ type EvalResult struct {
 // in: The deterministic flight times, aerodrome coordinates, and margin configuration.
 func Evaluate(in EvalInput) EvalResult {
 	staleAt := seedStaleAt(in.SeedValidTo)
+	// the aerodrome which is rated, named when nothing can be said about it
+	rated := in.Dep.ICAO
+	if in.FlightKind == FlightKindRoute && in.Arr != nil {
+		rated = in.Arr.ICAO
+	}
 	if in.SunsetGreenMarginMin <= 0 {
-		return unknownResult("missing or non-positive sunset green margin", staleAt)
+		return unknownResult(rated, "missing or non-positive sunset green margin", staleAt)
 	}
 
 	if in.ETD.IsZero() {
-		return unknownResult("missing ETD", staleAt)
+		return unknownResult(rated, "missing ETD", staleAt)
 	}
 
 	depTime, arrTime, arrAD, errReason := resolveCheckedTimes(in)
 	if errReason != "" {
-		return unknownResult(errReason, staleAt)
+		return unknownResult(rated, errReason, staleAt)
 	}
 
 	return evaluatePair(in, arrAD, depTime, arrTime, staleAt)
@@ -139,15 +144,15 @@ func evaluatePair(
 	staleAt *time.Time,
 ) EvalResult {
 	if arrTime.Before(depTime) {
-		return unknownResult("arrival time precedes departure time", staleAt)
+		return unknownResult(arrAD.ICAO, "arrival time precedes departure time", staleAt)
 	}
 	depSun, err := solarDay(in.Dep, depTime)
 	if err != nil {
-		return unknownResult(err.Error(), staleAt)
+		return unknownResult(arrAD.ICAO, err.Error(), staleAt)
 	}
 	arrSun, err := solarDay(arrAD, arrTime)
 	if err != nil {
-		return unknownResult(err.Error(), staleAt)
+		return unknownResult(arrAD.ICAO, err.Error(), staleAt)
 	}
 
 	sunsetMarginRaw := arrSun.Sunset.Sub(arrTime).Minutes()
@@ -244,12 +249,13 @@ func classifyDaylightWindow(res *EvalResult, in EvalInput, arrICAO string) {
 		res.Basis = BasisPersonal
 		res.InCivilTwilight = true
 		res.Reason = fmt.Sprintf(
-			"%s %d min after sunset (%s), %d min before ECET (%s); civil twilight",
+			"%s %d min after sunset (%s), %d min before ECET (%s); civil twilight at %s",
 			end,
 			afterSunsetMin,
 			sunsetDisp,
 			res.MarginBeforeECETMin,
 			ecetDisp,
+			arrICAO,
 		)
 		return
 	}
@@ -257,17 +263,18 @@ func classifyDaylightWindow(res *EvalResult, in EvalInput, arrICAO string) {
 		res.Rating = RatingAmber
 		res.Basis = BasisPersonal
 		res.Reason = fmt.Sprintf(
-			"%s %d min before sunset (%s)",
+			"%s %d min before sunset (%s) at %s",
 			end,
 			res.MarginBeforeSunsetMin,
 			sunsetDisp,
+			arrICAO,
 		)
 		return
 	}
 
 	res.Rating = RatingGreen
 	res.Basis = BasisPersonal
-	res.Reason = fmt.Sprintf("%s %s (%s)", end, res.MarginDisplay, sunsetDisp)
+	res.Reason = fmt.Sprintf("%s %s (%s) at %s", end, res.MarginDisplay, sunsetDisp, arrICAO)
 }
 
 // classifyTakeoff rates the takeoff of a route at the ETD. The sunset margin of a landing does not apply to it.
@@ -342,10 +349,10 @@ func seedStaleAt(validTo *time.Time) *time.Time {
 	return &stale
 }
 
-func unknownResult(reason string, staleAt *time.Time) EvalResult {
+func unknownResult(icao, reason string, staleAt *time.Time) EvalResult {
 	return EvalResult{
 		Rating:        RatingUnknown,
-		Reason:        fmt.Sprintf("Daylight unavailable: %s", reason),
+		Reason:        fmt.Sprintf("Daylight unavailable at %s: %s", icao, reason),
 		StaleAt:       staleAt,
 		MissingReason: reason,
 	}
