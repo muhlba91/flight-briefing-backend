@@ -1978,7 +1978,11 @@ func formatHazardReason(name, icao string, m *mergedWeatherCheck, wctx *aerodrom
 	case RatingRed:
 		return fmt.Sprintf("%s active at %s (%s)%s", name, icao, src, calloutSuffix)
 	case RatingAmber:
-		return fmt.Sprintf("%s forecast at %s (%s)%s", name, icao, src, calloutSuffix)
+		verb := "forecast"
+		if m.callout == weather.CalloutRecentWeather {
+			verb = "reported"
+		}
+		return fmt.Sprintf("%s %s at %s (%s)%s", name, verb, icao, src, calloutSuffix)
 	case RatingPurple:
 		gapReason := resolveWeatherCapReason(m, wctx)
 		if gapReason == "" {

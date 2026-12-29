@@ -1,6 +1,7 @@
 package briefing_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
@@ -53,4 +55,41 @@ func TestEvaluate_UnknownGroupsOfATafWhichMissesTheWindowPreventGreen(t *testing
 			}
 		})
 	}
+}
+
+func TestEvaluate_RecentThunderstormAndFreezingPrecipitationRateAmber(t *testing.T) {
+	t.Parallel()
+
+	soon := utcTime(2026, time.December, 26, 9, 45)
+	for code, check := range map[string]string{
+		"RETS":   rules.CheckThunderstorm,
+		"RETSRA": rules.CheckThunderstorm,
+		"REFZRA": rules.CheckFreezingPrecip,
+		"REFZDZ": rules.CheckFreezingPrecip,
+		"REFZUP": rules.CheckFreezingPrecip,
+	} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+
+			res := evaluateHazards(t, soon, hazardMetar+" "+code, hazardTaf)
+			finding := findCheck(t, res.Findings, "LZA1", check)
+			assert.Equal(t, briefing.RatingAmber, *finding.Rating, code)
+			assert.Equal(t, "recent weather", finding.Values["callout"], code)
+			assert.Contains(t, finding.Reason, "reported at LZA1 (LZA1 METAR) (recent weather)", code)
+			// no other check is capped by it
+			assert.Empty(t, unratedHazards(res), code)
+			ceiling := findCheck(t, res.Findings, "LZA1", rules.CheckCeiling)
+			assert.Equal(t, briefing.RatingGreen, *ceiling.Rating, code)
+		})
+	}
+
+	res := evaluateHazards(t, soon, hazardMetar+" RETSGR", hazardTaf)
+	assert.Equal(t, briefing.RatingAmber, *findCheck(t, res.Findings, "LZA1", rules.CheckThunderstorm).Rating)
+	assert.Equal(t, []string{"LZA1 METAR: RETSGR"}, unratedHazards(res))
+	assert.Empty(t, greenWeatherChecks(res))
+
+	// a thunderstorm which lasts stays red
+	lasting := strings.Replace(hazardMetar, "9999", "9999 TSRA", 1) + " RETS"
+	res = evaluateHazards(t, soon, lasting, hazardTaf)
+	assert.Equal(t, briefing.RatingRed, *findCheck(t, res.Findings, "LZA1", rules.CheckThunderstorm).Rating)
 }

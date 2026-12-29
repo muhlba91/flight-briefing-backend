@@ -10,7 +10,7 @@ Each active safety check produces one finding per evaluated aerodrome with a rat
 | --- | --- | --- |
 | `red` | none | Value breaches a fixed legal, aircraft or safety boundary |
 | `unknown` | none | All critical weather or geometry inputs for the check are absent or failed |
-| `amber` | none or `incomplete` | Value breaches a personal minimum, triggers a transition/probability callout or carries an unverified-aircraft gap |
+| `amber` | none or `incomplete` | Value breaches a personal minimum, triggers a transition/probability callout, rests on recent thunderstorm or freezing precipitation or carries an unverified-aircraft gap |
 | `purple` | `judgement` | Steady wind is within limits while gusts meet or exceed a personal or red boundary (`exceeds_red: true` when gusts reach a red boundary) |
 | `purple` | `incomplete` | Data looks clear (`green`) but a gap, unknown token, [hazard without a check](#hazards-without-a-check), distant proxy, missing aircraft limit, unverified aircraft or expired seed prevents a clear rating |
 | `green` | none | All contributing inputs meet personal and fixed boundaries |
@@ -80,8 +80,8 @@ All numeric checks evaluate raw unrounded values.
 | `surface_wind` | `kt` | `max(mean, gust) < 15.0` | `personal <= max(mean, gust) <= 25.0` | `max(mean, gust) > 25.0` | `safety` |
 | `gust_spread` | `kt` | `gust - mean <= 10.0` | `personal < spread <= 15.0` | `spread > 15.0` | `safety` |
 | `dewpoint_spread` | `C` | `>= 3.0` | `< personal` | none | none |
-| `thunderstorm` | categorical | no `TS`, `VCTS`, `CB` | `VCTS`, `PROB30`/`PROB40`, outer `TEMPO` | active `TS` or `CB` in prevailing or core `TEMPO` | `safety` |
-| `freezing_precip` | categorical | no `FZRA`, `FZDZ`, `FZUP` | `PROB30`/`PROB40` | active `FZRA`, `FZDZ` or `FZUP` | `aircraft` / `safety` |
+| `thunderstorm` | categorical | no `TS`, `VCTS`, `CB` | `VCTS`, recent `RETS`, `PROB30`/`PROB40`, outer `TEMPO` | active `TS` or `CB` in prevailing or core `TEMPO` | `safety` |
+| `freezing_precip` | categorical | no `FZRA`, `FZDZ`, `FZUP` | recent `REFZRA`, `REFZDZ`, `REFZUP`, `PROB30`/`PROB40` | active `FZRA`, `FZDZ` or `FZUP` | `aircraft` / `safety` |
 | `daylight` | `min` | landing `<= sunset - 30 min` and takeoff `>= BCMT` | `sunset - 30 min < landing <= ECET` and takeoff `>= BCMT` | takeoff `< BCMT` or landing `> ECET` | `legal` |
 
 `TCU` alone does not trigger `thunderstorm`. Freezing fog (`FZFG`) does not trigger `freezing_precip`; it is evaluated under visibility and ceiling. When no METAR is rated, `dewpoint_spread` emits a `not_provided` entry in `not_checked` with the label `TAF has no T/Td` and no `green` finding row. Whenever at least one rated METAR exists and none provides both temperature and dewpoint, `dewpoint_spread` emits a `purple` `incomplete` finding stating `METAR missing temperature/dewpoint` plus a `missing` entry in `not_checked`, so the briefing cannot rate `green`.
@@ -97,12 +97,13 @@ No check rates these reported hazards. Each one is listed in `not_checked` with 
 | Volcanic ash | `VA` |
 | Dust or sand whirls, sandstorm, dust storm | `PO`, `SS`, `DS` |
 | Wind shear | `WS` groups, such as `WS R29`, `WS ALL RWY` and `WS020/24045KT` |
-| Recent weather in a METAR | `REGR`, `REGS`, `REPL`, `RESQ`, `REFC`, `REVA`, `REPO`, `RESS`, `REDS`, `RETS`, `REFZRA`, `REFZDZ`, `REFZUP`, also with further descriptors or weather, such as `RETSRA` |
+| Recent weather in a METAR | `REGR`, `REGS`, `REPL`, `RESQ`, `REFC`, `REVA`, `REPO`, `RESS`, `REDS`, also with further descriptors or weather, such as `RETSGR` |
 
 - A code counts with any intensity or descriptor and beside other weather, such as `+FC`, `VCFC`, `SHGR` or `-RAPL`.
 - A METAR counts while it is used for the rating, its trends when they overlap the window.
 - A TAF counts with the conditions and change groups which overlap the window. Wind shear stays until the next `FM` group.
 - Rain and snow of any intensity are not in the list: the visibility and ceiling checks rate their effect.
+- Recent thunderstorm and freezing precipitation in a METAR, such as `RETS`, `RETSRA` or `REFZRA`, are not in the list: while the METAR counts, the thunderstorm or freezing precipitation check rates them `amber` ("recent weather").
 
 ## METAR and TAF Evaluation
 

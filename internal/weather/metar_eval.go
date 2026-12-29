@@ -77,6 +77,13 @@ func EvaluateMetarWithTrendsAt(in MetarEvalInput) (MetarEvalResult, error) {
 		FreezingPrecip: rateFreezingPrecip(baseEl, ReportKindMetar),
 	}
 
+	if in.Metar.hasRecentWeather(isThunderstorm) {
+		res.Thunderstorm = mergeCheck(res.Thunderstorm, recentWeatherRating())
+	}
+	if in.Metar.hasRecentWeather(isFreezingPrecip) {
+		res.FreezingPrecip = mergeCheck(res.FreezingPrecip, recentWeatherRating())
+	}
+
 	obs := in.Metar.IssuedAtUTC.UTC()
 	trendEnd := obs.Add(metarTrendValidityH * time.Hour)
 	coreStart, coreEnd := normalizeCoreWindow(in.WindowStartUTC, in.WindowEndUTC, in.CoreStartUTC, in.CoreEndUTC)
@@ -91,6 +98,13 @@ func EvaluateMetarWithTrendsAt(in MetarEvalInput) (MetarEvalResult, error) {
 	}
 
 	return res, nil
+}
+
+// recentWeatherRating rates a thunderstorm or freezing precipitation which has ended since the last report.
+func recentWeatherRating() CheckRating {
+	return CheckRating{
+		Rating: RatingAmber, Basis: BasisPersonal, Callout: CalloutRecentWeather, SourceGroup: ReportKindMetar,
+	}
 }
 
 // OverlappingMetarTrendWinds returns every individual wind reading from TEMPO and BECMG trends
