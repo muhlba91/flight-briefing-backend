@@ -68,8 +68,8 @@ func (wctx *aerodromeWeatherContext) gapCapReason(check string) string {
 // setViaStation names the station pinned for its TAF which decides a finding, with its distance and elevation
 // difference. The reason does not change.
 func setViaStation(f *Finding, wctx *aerodromeWeatherContext, icao string) {
-	// a later pass can give the check to another station, while the values still name the one of the window. Without
-	// via_station, an elevation difference is one of the check itself and stays.
+	// a later pass can give the check to another station, while the values still name the one of the window; without
+	// via_station, an elevation difference is one of the check itself and stays
 	if _, named := f.Values[valKeyViaStation]; named {
 		for _, key := range []string{valKeyViaStation, valKeyDistanceNM, valKeyElevDiffFt} {
 			delete(f.Values, key)

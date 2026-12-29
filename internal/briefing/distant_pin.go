@@ -18,7 +18,6 @@ func isDistantCategory(cat string) bool {
 	return cat == weather.StationCategoryDistantProxy || cat == weather.StationCategoryDistantPin
 }
 
-// distantName is what a distant station of the category is called.
 func distantName(cat string) string {
 	if cat == weather.StationCategoryDistantPin {
 		return "distant pin"
@@ -26,7 +25,6 @@ func distantName(cat string) string {
 	return "distant proxy"
 }
 
-// distantNameOf is what the distant station with the code is called.
 func distantNameOf(wctx *aerodromeWeatherContext, icao string) string {
 	i := slices.IndexFunc(wctx.aerodrome.Stations, func(sr StationReportInput) bool {
 		return sr.Selected.Station.ICAO == icao

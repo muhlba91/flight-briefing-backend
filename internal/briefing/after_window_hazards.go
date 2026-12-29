@@ -72,11 +72,13 @@ func reportAfterWindowHazards(wctx *aerodromeWeatherContext, in EvalInput) []Fin
 
 	var after namedHazards
 	var sources []hazardSource
-	collect := func(source hazardSource, elements []weather.Elements) {
+	collect := func(source hazardSource, elements []weather.Elements, showsFog bool) {
 		var found namedHazards
 		for _, el := range elements {
 			found.addUnrated(el.UnratedHazards())
-			found.addUnratedFog(el, redM)
+			if showsFog {
+				found.addUnratedFog(el, redM)
+			}
 		}
 		added := false
 		for _, name := range found.names {
@@ -94,11 +96,11 @@ func reportAfterWindowHazards(wctx *aerodromeWeatherContext, in EvalInput) []Fin
 	}
 	for _, pm := range wctx.afterMetars {
 		collect(hazardSource{pm.inputID, pm.selected.Station.ICAO, sourceMetar, pm.metar.IssuedAtUTC.UTC()},
-			trendElements(pm.eval.OverlappingTrends))
+			trendElements(pm.eval.OverlappingTrends), metarUse(wctx, pm, rules.CheckVisibility) != metarNote)
 	}
 	for _, pt := range wctx.afterTafs {
 		collect(hazardSource{pt.inputID, pt.selected.Station.ICAO, sourceTaf, pt.taf.IssuedAtUTC.UTC()},
-			tafElements(pt.eval))
+			tafElements(pt.eval), true)
 	}
 	if len(sources) == 0 {
 		return nil

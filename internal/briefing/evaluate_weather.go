@@ -559,11 +559,12 @@ func recordRatedMetar(
 	recordUnratedHazards(wctx, stICAO, sourceMetar, hazards)
 
 	if metarHasWeatherUnknown(metar, evalRes.OverlappingTrends) {
-		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{
-			ID:     mustUUIDv7(),
-			Item:   reasonWeatherSensorInop,
-			Reason: ReasonMissing,
-		})
+		item := reasonWeatherSensorInop
+		// without its station it would read as the sensor of the aerodrome
+		if cat != weather.StationCategoryOwn {
+			item = stICAO + " METAR without present weather"
+		}
+		wctx.notChecked = append(wctx.notChecked, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonMissing})
 	}
 
 	// a station pinned for its TAF is no local observation
@@ -1659,48 +1660,58 @@ func rateTafCategorical(pt preparedTaf, cr weather.CheckRating) mergedWeatherChe
 	return cand
 }
 
+// dewpointReports are the dewpoint spread of the METARs and, of those which rate it, what a finding without any
+// spread names.
+type dewpointReports struct {
+	merged     *mergedWeatherCheck
+	rates      bool
+	listedOnly bool
+	ids        []uuid.UUID
+	staleAt    *time.Time
+	station    string
+	category   string
+}
+
+func collectDewpoint(wctx *aerodromeWeatherContext, minSpread float64) dewpointReports {
+	var out dewpointReports
+	for _, pm := range wctx.ratedMetars {
+		use := metarUse(wctx, pm, rules.CheckDewpointSpread)
+		if use == metarNote {
+			continue
+		}
+		// a METAR which may only worsen lacks nothing for the aerodrome
+		if use == metarRates {
+			out.rates = true
+			// an unrecognized group may be the temperature group, which then is not just missing
+			out.listedOnly = out.listedOnly ||
+				isLocal(pm.selected) && pm.mode == metarModePrimary && !pm.hasUnknownToks
+		}
+		if pm.metar.SpreadC != nil {
+			cand := rateMetarDewpoint(pm, minSpread)
+			cand.limitTo(wctx, pm, rules.CheckDewpointSpread)
+			out.merged = mergeWeatherCandidate(out.merged, cand)
+			continue
+		}
+		if use == metarRates {
+			out.ids = append(out.ids, pm.inputID)
+			stale := pm.staleAt
+			out.staleAt = minTimePtr(out.staleAt, &stale)
+			if out.station == "" {
+				out.station, out.category = pm.selected.Station.ICAO, pm.selected.Category
+			}
+		}
+	}
+	return out
+}
+
 func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Finding, *NotCheckedItem) {
 	icao := wctx.aerodrome.Aerodrome.ICAO
 	minSpread := in.Minima.Data.TempDewpointSpreadGreenMinC
-	var (
-		merged             *mergedWeatherCheck
-		hasAnyMetarSpread  bool
-		metarInputIDs      []uuid.UUID
-		earliestMetarStale *time.Time
-		firstMetarStation  string
-		firstMetarCategory string
-		hasLocalMetar      bool
-	)
-
-	for _, pm := range wctx.ratedMetars {
-		if metarUse(wctx, pm, rules.CheckDewpointSpread) == metarNote {
-			continue
-		}
-		metarInputIDs = append(metarInputIDs, pm.inputID)
-		stale := pm.staleAt
-		earliestMetarStale = minTimePtr(earliestMetarStale, &stale)
-		if firstMetarStation == "" {
-			firstMetarStation = pm.selected.Station.ICAO
-			firstMetarCategory = pm.selected.Category
-		}
-		// an unrecognized group may be the temperature group, which then is not just missing
-		hasLocalMetar = hasLocalMetar || isLocal(pm.selected) && pm.mode == metarModePrimary && !pm.hasUnknownToks
-		if pm.metar.SpreadC == nil {
-			continue
-		}
-		// the spread of a station which never gives green does not stand in for another one
-		hasAnyMetarSpread = hasAnyMetarSpread || !isNeverGreen(pm.selected)
-		cand := rateMetarDewpoint(pm, minSpread)
-		cand.limitTo(wctx, pm, rules.CheckDewpointSpread)
-		merged = mergeWeatherCandidate(merged, cand)
-	}
+	found := collectDewpoint(wctx, minSpread)
+	merged := found.merged
 
 	if merged == nil {
-		// a METAR which can only make worse lacks nothing for the aerodrome
-		onlyWorse := !slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool {
-			return !isNeverGreen(pm.selected)
-		})
-		if onlyWorse || hasAnyMetarSpread {
+		if !found.rates {
 			gap := "TAF has no T/Td"
 			if len(wctx.ratedMetars) > 0 {
 				gap = "no METAR which can give green"
@@ -1713,17 +1724,17 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 			return nil, &nc
 		}
 		// under 2 h the missing values of the local METARs are only listed
-		if hasLocalMetar {
+		if found.listedOnly {
 			_, listed := missingMetarDewpointResult(icao, minSpread, "", "", nil, nil)
 			return nil, listed
 		}
 		return missingMetarDewpointResult(
 			icao,
 			minSpread,
-			firstMetarStation,
-			firstMetarCategory,
-			earliestMetarStale,
-			metarInputIDs,
+			found.station,
+			found.category,
+			found.staleAt,
+			found.ids,
 		)
 	}
 
@@ -1858,6 +1869,16 @@ func isEscalatingWeatherRating(rating string) bool {
 // limitTo sets what the candidate of a METAR may do for a check.
 func (c *mergedWeatherCheck) limitTo(wctx *aerodromeWeatherContext, pm preparedMetar, check string) {
 	c.use, c.sensorMissing = metarUse(wctx, pm, check), sensorMissing(pm, check)
+	// a METAR which may only worsen must not turn an unknown check into an incomplete one
+	if c.use != metarRates && isIncomplete(c.rating, deref(c.subType)) && !hasRatingReport(wctx, check) {
+		c.use = metarNote
+	}
+}
+
+func hasRatingReport(wctx *aerodromeWeatherContext, check string) bool {
+	return len(wctx.overlappingTafs) > 0 || slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool {
+		return metarUse(wctx, pm, check) == metarRates
+	})
 }
 
 func mergeWeatherCandidate(curr *mergedWeatherCheck, cand mergedWeatherCheck) *mergedWeatherCheck {

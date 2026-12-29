@@ -84,7 +84,7 @@ func TestEvaluate_AMissingSensorTwoToThreeHoursAheadIsListedBesideATaf(t *testin
 		listed string
 	}{
 		"visibility":      {"31006KT //// FEW040 10/02", "LZA1 METAR without visibility"},
-		"present weather": {"31006KT 9999 // FEW040 10/02", "LZA1 METAR without present weather"},
+		"present weather": {"31006KT 9999 // FEW040 10/02", "present weather sensor inoperative (//)"},
 		"wind":            {"/////KT 9999 FEW040 10/02", "LZA1 METAR without wind"},
 	} {
 		t.Run(name, func(t *testing.T) {

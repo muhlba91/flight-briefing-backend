@@ -1939,7 +1939,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 			assert.Equal(t, briefing.RatingGreen, *findCheck(t, res.Findings, "LZA1", code).Rating, code)
 		}
 		assert.Contains(t, notCheckedText(res), "LZA1 METAR without visibility")
-		assert.Contains(t, notCheckedText(res), "LZA1 METAR without present weather")
+		assert.Contains(t, notCheckedText(res), "present weather sensor inoperative (//)")
 	})
 
 	t.Run("green escalation METAR does not shorten TAF stale_at", func(t *testing.T) {
