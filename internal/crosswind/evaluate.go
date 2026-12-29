@@ -12,7 +12,8 @@ type windCaseState struct {
 	chosenRunway     Runway
 	chosenComponents ComponentValues
 	chosenAssumed    string
-	chosenEvals      []RunwayEvaluation
+	// worstEvals holds for each runway end its worst rating and components across all winds
+	worstEvals       []RunwayEvaluation
 	governingWind    *WindInput
 	governingTWDesig string
 	governingTWComp  ComponentValues
@@ -145,7 +146,7 @@ func evaluateWindCases(
 		GoverningTailwindComponents: st.governingTWComp,
 		GoverningSurfaceWindKt:      st.governingSWKt,
 		GoverningGustSpreadKt:       st.governingGSKt,
-		RunwayEvaluations:           st.chosenEvals,
+		RunwayEvaluations:           applyUnverifiedToRunwayEvals(st.worstEvals, unverified),
 		Crosswind:                   st.mergedXW,
 		Tailwind:                    st.mergedTW,
 		SurfaceWind:                 st.mergedSW,
@@ -168,6 +169,7 @@ func foldWindCase(
 	st.earliestStale = minTimePtr(st.earliestStale, wc.StaleAt)
 	readings := allGroupReadings(wc)
 	evals := evaluateAllRunways(eligible, readings, aircraft, fixed, personal)
+	st.worstEvals = mergeRunwayEvals(st.worstEvals, evals)
 	best, assumed := selectBestRunway(evals, wc)
 
 	xw := applyWindowModifier(best.Crosswind, wc.SourceKind)
@@ -189,7 +191,6 @@ func foldWindCase(
 		st.chosenRunway = best.Runway
 		st.chosenComponents = best.Components
 		st.chosenAssumed = assumed
-		st.chosenEvals = applyUnverifiedToRunwayEvals(evals, unverified)
 		cp := wc
 		st.governingWind = &cp
 	}
@@ -203,6 +204,19 @@ func foldWindCase(
 	if gsWon {
 		st.governingGSKt = gsVal
 	}
+}
+
+// mergeRunwayEvals keeps for each runway end the worse of two evaluations of the same runways in the same order.
+func mergeRunwayEvals(worst, evals []RunwayEvaluation) []RunwayEvaluation {
+	if worst == nil {
+		return slices.Clone(evals)
+	}
+	for i := range worst {
+		worst[i].Crosswind, _ = mergeCheckResult(worst[i].Crosswind, evals[i].Crosswind)
+		worst[i].Tailwind, _ = mergeCheckResult(worst[i].Tailwind, evals[i].Tailwind)
+		worst[i].Components = mergeComponentValues(worst[i].Components, evals[i].Components, true)
+	}
+	return worst
 }
 
 func applyPostMergeCaps(

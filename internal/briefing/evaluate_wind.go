@@ -387,6 +387,15 @@ func appendNeverGreenWinds(
 	return err
 }
 
+// capUnratedRunwayEnds takes green from the ends which only a station which never gives green rates.
+func capUnratedRunwayEnds(evals []crosswind.RunwayEvaluation) {
+	for i := range evals {
+		if evals[i].Crosswind.Rating == RatingGreen {
+			evals[i].Crosswind.Rating, evals[i].Crosswind.SubType = RatingPurple, SubTypeIncomplete
+		}
+	}
+}
+
 // keepUnratedUnknown leaves a check unknown which only a station which never gives green would rate as clear.
 func keepUnratedUnknown(res, before *crosswind.EvalResult) {
 	unknown := crosswind.CheckResult{Rating: RatingUnknown, Reason: "wind unavailable; check manually"}
@@ -399,6 +408,8 @@ func keepUnratedUnknown(res, before *crosswind.EvalResult) {
 	}
 	if keep(&res.Crosswind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.Crosswind }) {
 		res.RunwayEvaluations, res.ChosenDesignator = nil, ""
+	} else if before == nil || before.Crosswind.Rating == RatingUnknown {
+		capUnratedRunwayEnds(res.RunwayEvaluations)
 	}
 	keep(&res.Tailwind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.Tailwind })
 	keep(&res.SurfaceWind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.SurfaceWind })
