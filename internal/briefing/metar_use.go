@@ -164,10 +164,18 @@ func sensorMissing(pm preparedMetar, check string) bool {
 // listMissingSensors lists the values which a METAR lacks and which make no check worse for that reason.
 func listMissingSensors(wctx *aerodromeWeatherContext) []NotCheckedItem {
 	var items []NotCheckedItem
+	// without any spread the dewpoint check says so itself
+	hasSpread := slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool { return pm.metar.SpreadC != nil })
+	list := func(item string) {
+		items = append(items, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonMissing})
+	}
 	for _, pm := range wctx.ratedMetars {
 		// for a station pinned for its TAF its note says it
 		if isTafStation(pm.selected) {
 			continue
+		}
+		if hasSpread && pm.metar.SpreadC == nil && metarUse(wctx, pm, rules.CheckDewpointSpread) != metarNote {
+			list(pm.selected.Station.ICAO + " METAR without dewpoint")
 		}
 		for _, value := range []struct{ check, name string }{
 			{rules.CheckVisibility, "visibility"},
@@ -184,7 +192,7 @@ func listMissingSensors(wctx *aerodromeWeatherContext) []NotCheckedItem {
 			if value.check == rules.CheckVisibility && len(pm.metar.Elements.Weather) > 0 {
 				item += " (reports " + rawWeather(pm.metar.Elements) + ")"
 			}
-			items = append(items, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonMissing})
+			list(item)
 		}
 	}
 	return items
