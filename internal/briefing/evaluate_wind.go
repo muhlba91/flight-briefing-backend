@@ -3,6 +3,8 @@ package briefing
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,10 +48,12 @@ func evaluateWindChecks(
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to evaluate crosswind for %s: %w", icao, err)
 	}
+	var without map[string]bool
 	if wind.neverGreen {
-		keepUnratedUnknown(&cwRes, wind.before)
+		without = keepWithoutNeverGreen(&cwRes, wind.before)
 	}
-	if err = worsenRunwayEnds(&cwRes, wctx, acLimits, fixedLimits, personal); err != nil {
+	endIDs, err := worsenRunwayEnds(&cwRes, wctx, acLimits, fixedLimits, personal)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -58,19 +62,29 @@ func evaluateWindChecks(
 		missingMetarWindReason = "no current own or reference METAR wind available"
 	}
 
-	dedupIDs := dedupUUIDs(wind.ids)
 	base := cwRes
 	if wind.baseRes != nil {
 		base = *wind.baseRes
 	}
-	staleAt := wind.baseStaleAt
-	xwStale := minTimePtr(
-		windStaleAt(cwRes.Crosswind, base.Crosswind, cwRes.StaleAt, base.StaleAt, staleAt),
-		seedStaleAt,
-	)
-	twStale := minTimePtr(windStaleAt(cwRes.Tailwind, base.Tailwind, cwRes.StaleAt, base.StaleAt, staleAt), seedStaleAt)
-	swStale := windStaleAt(cwRes.SurfaceWind, base.SurfaceWind, cwRes.StaleAt, base.StaleAt, staleAt)
-	gsStale := windStaleAt(cwRes.GustSpread, base.GustSpread, cwRes.StaleAt, base.StaleAt, staleAt)
+	// inputsOf gives the inputs and the staleness of a check, without the stations which never give green when
+	// they do not make it worse
+	inputsOf := func(
+		code string,
+		check func(crosswind.EvalResult) crosswind.CheckResult,
+	) ([]uuid.UUID, *time.Time) {
+		ids, withStaleAt := wind.ids, cwRes.StaleAt
+		if without[code] && wind.before != nil {
+			ids, withStaleAt = wind.beforeIDs, wind.before.StaleAt
+		}
+		stale := windStaleAt(check(cwRes), check(base), withStaleAt, base.StaleAt, wind.baseStaleAt)
+		return dedupUUIDs(ids), stale
+	}
+	xwIDs, xwStale := inputsOf(rules.CheckCrosswind, crosswindOf)
+	twIDs, twStale := inputsOf(rules.CheckTailwind, tailwindOf)
+	swIDs, swStale := inputsOf(rules.CheckSurfaceWind, surfaceWindOf)
+	gsIDs, gsStale := inputsOf(rules.CheckGustSpread, gustSpreadOf)
+	xwIDs = dedupUUIDs(append(xwIDs, endIDs...))
+	xwStale, twStale = minTimePtr(xwStale, seedStaleAt), minTimePtr(twStale, seedStaleAt)
 
 	after, err := addAfterWindowWind(&cwRes, wctx, acLimits, fixedLimits, personal)
 	if err != nil {
@@ -79,16 +93,16 @@ func evaluateWindChecks(
 
 	hasOwnOrRefWind, hasOwnOrRefSteady := windOwnOrRefCoverage(wind.coverage)
 	xwFinding := buildCrosswindFinding(
-		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, xwStale, dedupIDs,
+		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, xwStale, xwIDs,
 	)
 	twFinding := buildTailwindFinding(
-		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, twStale, dedupIDs,
+		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, twStale, twIDs,
 	)
 	swFinding := buildSurfaceWindFinding(
-		icao, cwRes, in, wctx, missingMetarWindReason, hasOwnOrRefWind, swStale, dedupIDs,
+		icao, cwRes, in, wctx, missingMetarWindReason, hasOwnOrRefWind, swStale, swIDs,
 	)
 	gsFinding := buildGustSpreadFinding(
-		icao, cwRes, in, wctx, missingMetarWindReason, hasOwnOrRefSteady, gsStale, dedupIDs,
+		icao, cwRes, in, wctx, missingMetarWindReason, hasOwnOrRefSteady, gsStale, gsIDs,
 	)
 
 	findings := []Finding{xwFinding, twFinding, swFinding, gsFinding}
@@ -209,6 +223,8 @@ type windInputs struct {
 	// neverGreen is set when a case of such a station is among cases, before rates the others, or is nil
 	neverGreen bool
 	before     *crosswind.EvalResult
+	// beforeIDs are the inputs of before
+	beforeIDs []uuid.UUID
 	// baseRes rates them without the METARs which only escalate, or is nil when there is no such METAR or nothing else
 	baseRes     *crosswind.EvalResult
 	baseStaleAt *time.Time
@@ -290,6 +306,7 @@ func extractWindInputs(
 	if err = evaluate(&out.before); err != nil {
 		return windInputs{}, err
 	}
+	out.beforeIDs = slices.Clone(out.ids)
 	for _, pm := range neverGreen {
 		if err = appendNeverGreenWinds(&out, wctx, pm, acLimits, fixedLimits, personal); err != nil {
 			return windInputs{}, err
@@ -391,32 +408,55 @@ func appendNeverGreenWinds(
 }
 
 // worsenRunwayEnds shows on each runway end the wind of every METAR which counts for the rating, also of one which
-// makes no check worse. The TAFs are all rated, and the METAR of a station which is only a note stays out.
+// makes no check worse. The TAFs are all rated, and the METAR of a station which is only a note stays out. It returns
+// the inputs of the METARs which worsen an end.
 func worsenRunwayEnds(
 	res *crosswind.EvalResult,
 	wctx *aerodromeWeatherContext,
 	aircraft *crosswind.AircraftLimits,
 	fixed crosswind.FixedLimits,
 	personal crosswind.PersonalMinima,
-) error {
-	var cases []crosswind.WindInput
+) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	rated := slices.Clone(res.RunwayEvaluations)
 	for _, pm := range wctx.ratedMetars {
-		if metarUse(wctx, pm, rules.CheckSurfaceWind) != metarNote {
-			stale := pm.staleAt
-			cases = append(cases, metarToCrosswindInputs(pm, wctx.aerodrome, &stale)...)
+		if metarUse(wctx, pm, rules.CheckSurfaceWind) == metarNote {
+			continue
+		}
+		stale := pm.staleAt
+		in := crosswind.EvalInput{
+			AerodromeICAO: wctx.aerodrome.Aerodrome.ICAO,
+			Runways:       wctx.aerodrome.Runways,
+			WindCases:     metarToCrosswindInputs(pm, wctx.aerodrome, &stale),
+			Aircraft:      aircraft,
+			Fixed:         fixed,
+			Personal:      personal,
+		}
+		// against the rated ends alone, so that the order of the reports does not matter
+		probe := crosswind.EvalResult{RunwayEvaluations: rated}
+		err := crosswind.WorsenRunwayEnds(&probe, in)
+		if err == nil {
+			err = crosswind.WorsenRunwayEnds(res, in)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to evaluate the runway ends for %q: %w", in.AerodromeICAO, err)
+		}
+		if !reflect.DeepEqual(shownEnds(probe.RunwayEvaluations), shownEnds(rated)) {
+			ids = append(ids, pm.inputID)
 		}
 	}
-	if err := crosswind.WorsenRunwayEnds(res, crosswind.EvalInput{
-		AerodromeICAO: wctx.aerodrome.Aerodrome.ICAO,
-		Runways:       wctx.aerodrome.Runways,
-		WindCases:     cases,
-		Aircraft:      aircraft,
-		Fixed:         fixed,
-		Personal:      personal,
-	}); err != nil {
-		return fmt.Errorf("failed to evaluate the runway ends for %q: %w", wctx.aerodrome.Aerodrome.ICAO, err)
+	return ids, nil
+}
+
+// shownEnds is what the runway ends show of the winds which count against a runway. A lower headwind alone does not
+// count: a calm report would else be an input of the check.
+func shownEnds(evals []crosswind.RunwayEvaluation) []map[string]any {
+	ends := buildRunwayEndsPayload(evals)
+	for _, end := range ends {
+		delete(end, "steady_headwind_kt")
+		delete(end, "steady_headwind_display_kt")
 	}
-	return nil
+	return ends
 }
 
 // capUnratedRunwayEnds takes green from the ends which only a station which never gives green rates.
@@ -428,24 +468,45 @@ func capUnratedRunwayEnds(evals []crosswind.RunwayEvaluation) {
 	}
 }
 
-// keepUnratedUnknown leaves a check unknown which only a station which never gives green would rate as clear.
-func keepUnratedUnknown(res, before *crosswind.EvalResult) {
+func crosswindOf(r crosswind.EvalResult) crosswind.CheckResult   { return r.Crosswind }
+func tailwindOf(r crosswind.EvalResult) crosswind.CheckResult    { return r.Tailwind }
+func surfaceWindOf(r crosswind.EvalResult) crosswind.CheckResult { return r.SurfaceWind }
+func gustSpreadOf(r crosswind.EvalResult) crosswind.CheckResult  { return r.GustSpread }
+
+// keepWithoutNeverGreen gives every check which the stations which never give green do not make worse the result
+// without them, with what governs it, and returns these checks. Without any other report such a check is unknown.
+func keepWithoutNeverGreen(res, before *crosswind.EvalResult) map[string]bool {
 	unknown := crosswind.CheckResult{Rating: RatingUnknown, Reason: "wind unavailable; check manually"}
-	keep := func(cur *crosswind.CheckResult, rated func(crosswind.EvalResult) crosswind.CheckResult) bool {
-		if (before != nil && rated(*before).Rating != RatingUnknown) || isEscalatingWindCheck(*cur) {
-			return false
-		}
-		*cur = unknown
-		return true
+	base := crosswind.EvalResult{Crosswind: unknown, Tailwind: unknown, SurfaceWind: unknown, GustSpread: unknown}
+	if before != nil {
+		base = *before
 	}
-	if keep(&res.Crosswind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.Crosswind }) {
-		res.RunwayEvaluations, res.ChosenDesignator = nil, ""
-	} else if before == nil || before.Crosswind.Rating == RatingUnknown {
+	kept := map[string]bool{}
+	keep := func(code string, check func(crosswind.EvalResult) crosswind.CheckResult) bool {
+		cur := check(*res)
+		kept[code] = !isEscalatingWindCheck(cur) || !metarWorsensWind(cur, check(base))
+		return kept[code]
+	}
+	if keep(rules.CheckCrosswind, crosswindOf) {
+		res.Crosswind, res.Components, res.GoverningWind = base.Crosswind, base.Components, base.GoverningWind
+		res.ChosenDesignator, res.AssumedReason = base.ChosenDesignator, base.AssumedReason
+		res.HeadingTrueDeg, res.HeadingSource = base.HeadingTrueDeg, base.HeadingSource
+		res.RunwayEvaluations = slices.Clone(base.RunwayEvaluations)
+	} else if base.Crosswind.Rating == RatingUnknown {
 		capUnratedRunwayEnds(res.RunwayEvaluations)
 	}
-	keep(&res.Tailwind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.Tailwind })
-	keep(&res.SurfaceWind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.SurfaceWind })
-	keep(&res.GustSpread, func(r crosswind.EvalResult) crosswind.CheckResult { return r.GustSpread })
+	if keep(rules.CheckTailwind, tailwindOf) {
+		res.Tailwind = base.Tailwind
+		res.GoverningTailwindDesignator = base.GoverningTailwindDesignator
+		res.GoverningTailwindComponents = base.GoverningTailwindComponents
+	}
+	if keep(rules.CheckSurfaceWind, surfaceWindOf) {
+		res.SurfaceWind, res.GoverningSurfaceWindKt = base.SurfaceWind, base.GoverningSurfaceWindKt
+	}
+	if keep(rules.CheckGustSpread, gustSpreadOf) {
+		res.GustSpread, res.GoverningGustSpreadKt = base.GustSpread, base.GoverningGustSpreadKt
+	}
+	return kept
 }
 
 func metarToCrosswindInputs(

@@ -1278,7 +1278,7 @@ func evaluateCeilingCheck(
 		"red_limit_ft":        ceilingRedFt,
 		valKeyStationICAO:     merged.stationICAO,
 		valKeyStationCategory: merged.stationCategory,
-		"elev_diff_ft":        merged.elevDiffFt,
+		valKeyElevDiffFt:      merged.elevDiffFt,
 		"source_label":        formatSourceLabel(merged.stationICAO, merged.sourceKind),
 	}
 	if merged.adjustedCeilFt != nil {

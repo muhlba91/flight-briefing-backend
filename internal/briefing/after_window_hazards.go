@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/daylight"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
@@ -110,9 +111,23 @@ func reportAfterWindowHazards(wctx *aerodromeWeatherContext, in EvalInput) []Fin
 func windowHazards(wctx *aerodromeWeatherContext, greenMinM int) namedHazards {
 	var elements []weather.Elements
 	var window namedHazards
+	addFog := func(el weather.Elements) {
+		if el.VisibilityM != nil && *el.VisibilityM >= greenMinM && !el.VisibilityUnknown {
+			return
+		}
+		for _, group := range el.FogGroups() {
+			window.add(hazardFog, group)
+		}
+	}
 	for _, pm := range wctx.ratedMetars {
-		elements = append(elements, pm.metar.Elements)
-		elements = append(elements, trendElements(pm.eval.OverlappingTrends)...)
+		// the visibility check does not show the fog of a METAR which is only a note
+		shown := metarUse(wctx, pm, rules.CheckVisibility) != metarNote
+		for _, el := range append([]weather.Elements{pm.metar.Elements}, trendElements(pm.eval.OverlappingTrends)...) {
+			window.addUnrated(el.UnratedHazards())
+			if shown {
+				addFog(el)
+			}
+		}
 		window.addUnrated(pm.metar.RecentHazards())
 	}
 	for _, pt := range wctx.overlappingTafs {
@@ -120,12 +135,7 @@ func windowHazards(wctx *aerodromeWeatherContext, greenMinM int) namedHazards {
 	}
 	for _, el := range elements {
 		window.addUnrated(el.UnratedHazards())
-		if el.VisibilityM != nil && *el.VisibilityM >= greenMinM && !el.VisibilityUnknown {
-			continue
-		}
-		for _, group := range el.FogGroups() {
-			window.add(hazardFog, group)
-		}
+		addFog(el)
 	}
 	return window
 }
