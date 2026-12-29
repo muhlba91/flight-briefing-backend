@@ -1,0 +1,56 @@
+package briefing_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
+)
+
+// referenceTafReport is the TAF of an invented station next to the aerodrome.
+func referenceTafReport(now time.Time, raw string) briefing.StationReportInput {
+	station := ownStation()
+	station.ICAO = "LZA9"
+	rep := briefing.StationReportInput{
+		Selected: weather.SelectedStation{
+			Station: station, DistanceNM: 8, BearingDeg: 90, Category: weather.StationCategoryReference,
+		},
+	}
+	briefing.TafReportForTest(&rep, raw, now)
+	return rep
+}
+
+func TestEvaluate_UnknownGroupsOfATafWhichMissesTheWindowPreventGreen(t *testing.T) {
+	t.Parallel()
+
+	now, etd := utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 14, 0)
+	const later = "TAF LZA9 260800Z 2618/2718 31006KT CAVOK"
+
+	for name, tc := range map[string]struct {
+		taf   string
+		green bool
+	}{
+		"unrecognized group":                   {later + " QQQ", false},
+		"unrecognized group in a change group": {later + " TEMPO 2620/2622 QQQ", false},
+		"corrupt change group":                 {later + " BECMG", false},
+		"read in full":                         {later, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res, err := evaluateChecked(t, quickCheckAt(t, now, etd,
+				tafReport(now, hazardTaf), referenceTafReport(now, tc.taf)))
+			require.NoError(t, err, name)
+			if tc.green {
+				assert.NotEmpty(t, greenWeatherChecks(res), name)
+			} else {
+				assert.Empty(t, greenWeatherChecks(res), name)
+				assert.Contains(t, notCheckedText(res), "LZA9 TAF unrecognized group", name)
+			}
+		})
+	}
+}

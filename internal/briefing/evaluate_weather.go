@@ -789,6 +789,10 @@ func rateStationTaf(
 	case validFrom.After(ad.WindowStart.UTC()) || validTo.Before(ad.WindowEnd.UTC()) || !inValidity:
 		recordUncoveredTaf(wctx, st, ad, inValidity, nowUTC)
 	}
+	// such a group can hold any hazard, also in a TAF which misses the window
+	if hasUnknown {
+		wctx.hasUnknownTokens = true
+	}
 	if !inValidity && !taf.HasOutOfValidityGroup {
 		return
 	}
