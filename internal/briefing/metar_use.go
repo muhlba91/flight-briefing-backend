@@ -60,7 +60,7 @@ func stationMetarUse(role string, st weather.SelectedStation, mode metarEvalMode
 	switch {
 	case mode == metarModeContextOnly:
 		return metarNote
-	// destination and alternate use own and reference stations only
+	// destination and alternate leave out only the automatically chosen distant stations
 	case !departing && st.Category == weather.StationCategoryDistantProxy:
 		return metarNote
 	case mode == metarModeEscalation:

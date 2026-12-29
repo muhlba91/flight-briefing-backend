@@ -69,7 +69,7 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 		})
 	}
 
-	distantOnly := allDistantProxy(validCases)
+	distantOnly := allDistant(validCases)
 	distantName := distantStationName(validCases)
 	if distantOnly {
 		notChecked = append(notChecked, NotCheckedItem{
@@ -230,10 +230,10 @@ func applyPostMergeCaps(
 		st.mergedXW = applyUnverifiedAircraftCap(st.mergedXW)
 	}
 	if distantOnly {
-		st.mergedXW = applyDistantProxyCap(st.mergedXW, distantName, aerodromeICAO)
-		st.mergedTW = applyDistantProxyCap(st.mergedTW, distantName, aerodromeICAO)
-		st.mergedSW = applyDistantProxyCap(st.mergedSW, distantName, aerodromeICAO)
-		st.mergedGS = applyDistantProxyCap(st.mergedGS, distantName, aerodromeICAO)
+		st.mergedXW = applyDistantCap(st.mergedXW, distantName, aerodromeICAO)
+		st.mergedTW = applyDistantCap(st.mergedTW, distantName, aerodromeICAO)
+		st.mergedSW = applyDistantCap(st.mergedSW, distantName, aerodromeICAO)
+		st.mergedGS = applyDistantCap(st.mergedGS, distantName, aerodromeICAO)
 	}
 	if missingWind {
 		st.mergedXW = applyPartialWindGapCap(st.mergedXW)
@@ -1152,7 +1152,7 @@ func mergePrecedence(c CheckResult) int {
 	}
 }
 
-func allDistantProxy(cases []WindInput) bool {
+func allDistant(cases []WindInput) bool {
 	if len(cases) == 0 {
 		return false
 	}
@@ -1173,7 +1173,7 @@ func distantStationName(cases []WindInput) string {
 	return "distant proxy"
 }
 
-func applyDistantProxyCap(res CheckResult, distantName, aerodromeICAO string) CheckResult {
+func applyDistantCap(res CheckResult, distantName, aerodromeICAO string) CheckResult {
 	if res.Rating != RatingGreen {
 		return res
 	}

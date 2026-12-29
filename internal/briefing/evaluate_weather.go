@@ -83,7 +83,7 @@ type aerodromeWeatherContext struct {
 	metarSubstitute       string
 	requiresCurrentMetar  bool
 	hasCurrentOwnOrRefMet bool
-	distantProxyOnly      bool
+	distantOnly           bool
 	hasUnknownTokens      bool
 	hasUnratedHazards     bool
 	hasUsableWeather      bool
@@ -1006,7 +1006,7 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 	applyTafSubstituteLabel(wctx)
 
 	switch {
-	case wctx.distantProxyOnly:
+	case wctx.distantOnly:
 		wctx.weatherGapCapReason = "only distant proxy station available"
 		if slices.ContainsFunc(wctx.aerodrome.Stations, func(sr StationReportInput) bool {
 			return isDistantPin(sr.Selected)
@@ -1121,7 +1121,7 @@ func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
 		}
 	}
 	wctx.hasUsableWeather = usableCount > 0
-	wctx.distantProxyOnly = usableCount > 0 && allDistant
+	wctx.distantOnly = usableCount > 0 && allDistant
 }
 
 func applyTafSubstituteLabel(wctx *aerodromeWeatherContext) {
@@ -1670,7 +1670,6 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 		firstMetarStation  string
 		firstMetarCategory string
 		hasLocalMetar      bool
-		hasRatingMetar     bool
 	)
 
 	for _, pm := range wctx.ratedMetars {
@@ -1684,7 +1683,6 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 			firstMetarStation = pm.selected.Station.ICAO
 			firstMetarCategory = pm.selected.Category
 		}
-		hasRatingMetar = hasRatingMetar || !isNeverGreen(pm.selected)
 		// an unrecognized group may be the temperature group, which then is not just missing
 		hasLocalMetar = hasLocalMetar || isLocal(pm.selected) && pm.mode == metarModePrimary && !pm.hasUnknownToks
 		if pm.metar.SpreadC == nil {
@@ -1699,10 +1697,17 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 
 	if merged == nil {
 		// a METAR which can only make worse lacks nothing for the aerodrome
-		if !hasRatingMetar || hasAnyMetarSpread {
+		onlyWorse := !slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool {
+			return !isNeverGreen(pm.selected)
+		})
+		if onlyWorse || hasAnyMetarSpread {
+			gap := "TAF has no T/Td"
+			if len(wctx.ratedMetars) > 0 {
+				gap = "no METAR which can give green"
+			}
 			nc := NotCheckedItem{
 				ID:     mustUUIDv7(),
-				Item:   fmt.Sprintf("%s temp/dewpoint spread (TAF has no T/Td)", icao),
+				Item:   fmt.Sprintf("%s temp/dewpoint spread (%s)", icao, gap),
 				Reason: ReasonNotProvided,
 			}
 			return nil, &nc
