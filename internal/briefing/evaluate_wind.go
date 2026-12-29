@@ -417,7 +417,10 @@ func worsenRunwayEnds(
 	fixed crosswind.FixedLimits,
 	personal crosswind.PersonalMinima,
 ) ([]uuid.UUID, error) {
-	var ids []uuid.UUID
+	ids, err := endsOfNeverGreen(res, wctx, aircraft, fixed, personal)
+	if err != nil {
+		return nil, err
+	}
 	rated := slices.Clone(res.RunwayEvaluations)
 	for _, pm := range wctx.ratedMetars {
 		if metarUse(wctx, pm, rules.CheckSurfaceWind) == metarNote {
@@ -434,17 +437,62 @@ func worsenRunwayEnds(
 		}
 		// against the rated ends alone, so that the order of the reports does not matter
 		probe := crosswind.EvalResult{RunwayEvaluations: rated}
-		err := crosswind.WorsenRunwayEnds(&probe, in)
-		if err == nil {
-			err = crosswind.WorsenRunwayEnds(res, in)
+		failed := crosswind.WorsenRunwayEnds(&probe, in)
+		if failed == nil {
+			failed = crosswind.WorsenRunwayEnds(res, in)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to evaluate the runway ends for %q: %w", in.AerodromeICAO, err)
+		if failed != nil {
+			return nil, fmt.Errorf("failed to evaluate the runway ends for %q: %w", in.AerodromeICAO, failed)
 		}
 		if !reflect.DeepEqual(shownEnds(probe.RunwayEvaluations), shownEnds(rated)) {
 			ids = append(ids, pm.inputID)
 		}
 	}
+	return ids, nil
+}
+
+// endsOfNeverGreen gives a crosswind check without any runway end, as no other report has a readable wind, the ends
+// of the METARs of the stations which never give green, without a green one. The check stays unknown. It returns the
+// inputs of these METARs.
+func endsOfNeverGreen(
+	res *crosswind.EvalResult,
+	wctx *aerodromeWeatherContext,
+	aircraft *crosswind.AircraftLimits,
+	fixed crosswind.FixedLimits,
+	personal crosswind.PersonalMinima,
+) ([]uuid.UUID, error) {
+	if len(res.RunwayEvaluations) > 0 {
+		return nil, nil
+	}
+	var cases []crosswind.WindInput
+	var ids []uuid.UUID
+	for _, pm := range wctx.ratedMetars {
+		if !isNeverGreen(pm.selected) || metarUse(wctx, pm, rules.CheckSurfaceWind) == metarNote {
+			continue
+		}
+		stale := pm.staleAt
+		cases = append(cases, metarToCrosswindInputs(pm, wctx.aerodrome, &stale)...)
+		ids = append(ids, pm.inputID)
+	}
+	if len(cases) == 0 {
+		return nil, nil
+	}
+	further, err := crosswind.Evaluate(crosswind.EvalInput{
+		AerodromeICAO: wctx.aerodrome.Aerodrome.ICAO,
+		Runways:       wctx.aerodrome.Runways,
+		WindCases:     cases,
+		Aircraft:      aircraft,
+		Fixed:         fixed,
+		Personal:      personal,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to evaluate the runway ends for %q: %w", wctx.aerodrome.Aerodrome.ICAO, err)
+	}
+	if len(further.RunwayEvaluations) == 0 {
+		return nil, nil
+	}
+	res.RunwayEvaluations = further.RunwayEvaluations
+	capUnratedRunwayEnds(res.RunwayEvaluations)
 	return ids, nil
 }
 
@@ -474,7 +522,8 @@ func surfaceWindOf(r crosswind.EvalResult) crosswind.CheckResult { return r.Surf
 func gustSpreadOf(r crosswind.EvalResult) crosswind.CheckResult  { return r.GustSpread }
 
 // keepWithoutNeverGreen gives every check which the stations which never give green do not make worse the result
-// without them, with what governs it, and returns these checks. Without any other report such a check is unknown.
+// without them, with what governs it, and returns these checks. A check which no other report rates stays unknown
+// unless such a station makes it more than incomplete: a cap alone says nothing about the wind.
 func keepWithoutNeverGreen(res, before *crosswind.EvalResult) map[string]bool {
 	unknown := crosswind.CheckResult{Rating: RatingUnknown, Reason: "wind unavailable; check manually"}
 	base := crosswind.EvalResult{Crosswind: unknown, Tailwind: unknown, SurfaceWind: unknown, GustSpread: unknown}
@@ -484,7 +533,8 @@ func keepWithoutNeverGreen(res, before *crosswind.EvalResult) map[string]bool {
 	kept := map[string]bool{}
 	keep := func(code string, check func(crosswind.EvalResult) crosswind.CheckResult) bool {
 		cur := check(*res)
-		kept[code] = !isEscalatingWindCheck(cur) || !metarWorsensWind(cur, check(base))
+		kept[code] = !isEscalatingWindCheck(cur) || !metarWorsensWind(cur, check(base)) ||
+			check(base).Rating == RatingUnknown && isIncomplete(cur.Rating, cur.SubType)
 		return kept[code]
 	}
 	if keep(rules.CheckCrosswind, crosswindOf) {
@@ -599,7 +649,8 @@ func escalationWindApplies(
 		if baseRes == nil {
 			return isEscalatingWindCheck(esc)
 		}
-		return windCheckEscalatesBase(esc, base)
+		// also a stronger wind of the same rating is to be shown
+		return isEscalatingWindCheck(esc) && metarWorsensWind(esc, base)
 	}
 	base := crosswind.EvalResult{}
 	if baseRes != nil {
@@ -611,13 +662,6 @@ func escalationWindApplies(
 
 func isEscalatingWindCheck(c crosswind.CheckResult) bool {
 	return c.Rating == RatingRed || c.Rating == RatingAmber || c.Rating == RatingPurple
-}
-
-func windCheckEscalatesBase(esc, base crosswind.CheckResult) bool {
-	if !isEscalatingWindCheck(esc) {
-		return false
-	}
-	return windCheckSeverityRank(esc) > windCheckSeverityRank(base)
 }
 
 func windCheckSeverityRank(c crosswind.CheckResult) int {
