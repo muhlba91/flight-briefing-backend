@@ -2,6 +2,7 @@ package briefing_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,4 +294,53 @@ func TestEvaluate_AnUnreadableGroupOfATafStationBarsAnIncompleteOwnCheck(t *test
 	assert.Equal(t, briefing.RatingPurple, *visibility.Rating)
 	assert.Contains(t, visibility.Reason, "unrecognized group in weather report")
 	assert.Empty(t, greenWeatherChecks(res))
+}
+
+func TestEvaluate_TheNoteOfATafStationCoversTrendsAndObscurations(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		groups string
+		want   []string
+	}{
+		"a trend with wind, fog and low ceiling": {
+			calmGroups + " TEMPO 31030G45KT 0300 FG OVC002",
+			[]string{"fog", "ceiling 200 ft", "over the red limit"},
+		},
+		"fog without a visibility":            {"31006KT //// FG FEW040 10/02 Q1013", []string{"Fog"}},
+		"mist without a visibility":           {"31006KT //// BR FEW040 10/02 Q1013", []string{"BR"}},
+		"haze without a visibility":           {"31006KT //// HZ FEW040 10/02 Q1013", []string{"HZ"}},
+		"fog in a trend without a visibility": {calmGroups + " TEMPO FG", []string{"Fog"}},
+		"rain in a trend":                     {calmGroups + " TEMPO 4000 +RA", []string{"isibility 4.0 km", "+ra"}},
+		"an unreadable cloud base":            {"31006KT 0800 FG VV/// 02/02 Q1013", []string{"cloud base not readable"}},
+		"a trend wind only":                   {calmGroups + " BECMG 31030KT", []string{"over the red limit"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := evaluateWithTafStation(t, calmMetar, tafHead+tc.groups)
+
+			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
+			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			require.Len(t, notes, 1, name)
+			for _, want := range tc.want {
+				assert.Contains(t, strings.ToLower(notes[0].Reason), strings.ToLower(want), name)
+			}
+		})
+	}
+}
+
+func TestEvaluate_TheAfterWindowPassTakesTheTafStationValuesOff(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	res := evaluateDeparting(t,
+		reportsAt(t, now, calmMetar, calmTaf+" TEMPO 2611/2612 22040KT"),
+		pinnedReport(t, now, "LZT1", "taf", "", "TAF LZT1 260800Z 2609/2712 22011KT 9999 FEW040"))
+
+	wind := findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind)
+	require.Contains(t, wind.Reason, "after the window")
+	for _, key := range []string{"via_station", "distance_nm", "elev_diff_ft"} {
+		assert.NotContains(t, wind.Values, key, wind.Reason)
+	}
 }
