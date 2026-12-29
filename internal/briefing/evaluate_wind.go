@@ -361,7 +361,8 @@ func collectWindCases(wctx *aerodromeWeatherContext, out *windInputs) ([]prepare
 // onlyWorsens reports whether the wind of a METAR gives green to no check and leaves an unknown one unknown, as also
 // an automatically chosen distant station does from 2 h ahead.
 func onlyWorsens(pm preparedMetar, use metarUsage) bool {
-	return isNeverGreen(pm.selected) || use == metarWorsens
+	return isNeverGreen(pm.selected) || use == metarWorsens ||
+		(pm.selected.Category == weather.StationCategoryDistantProxy && use != metarRates)
 }
 
 // appendWorseWinds adds the winds of a METAR where they make a check worse than base, and reports whether it did.
@@ -462,7 +463,7 @@ func worsenRunwayEnds(
 }
 
 // endsOfNeverGreen gives a crosswind check without any runway end, as no other report has a readable wind, the ends
-// of the METARs which only worsen, without a green one, and their wind with the runway it favours. The check stays
+// of the METARs which only worsen, without a green one, and their wind with the runway it favors. The check stays
 // unknown. Ends which are no worse than incomplete say nothing and stay out. It returns the inputs of these METARs.
 func endsOfNeverGreen(
 	res *crosswind.EvalResult,

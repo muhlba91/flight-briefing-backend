@@ -203,3 +203,21 @@ func TestEvaluate_PresentWeatherWhichIsNotReportedIsListedOncePerStation(t *test
 		assert.Equal(t, []string{"LZT1 METAR without present weather"}, listed(res), name)
 	}
 }
+
+func TestEvaluate_AProxyWhichWorsensOneWindCheckChangesNoOther(t *testing.T) {
+	t.Parallel()
+
+	const stillTaf = "TAF LZA1 260800Z 2609/2712 00000KT 9999 FEW040"
+	now := atClock(9, 15)
+	without := evaluateAhead(t, reportsAt(t, now, calmMetar, stillTaf))
+	res := evaluateAhead(t, reportsAt(t, now, calmMetar, stillTaf),
+		proxyMetar(t, tafHead+"11016KT 9999 FEW040 10/02 Q1013"))
+
+	assert.Equal(t, briefing.RatingAmber, ratingOf(t, res, rules.CheckSurfaceWind))
+	crosswindCheck := findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind)
+	assert.Equal(t, "LZA1", crosswindCheck.Values["station_icao"])
+	for _, check := range []string{rules.CheckTailwind, rules.CheckGustSpread} {
+		assert.Len(t, findCheck(t, res.Findings, "LZA1", check).InputIDs,
+			len(findCheck(t, without.Findings, "LZA1", check).InputIDs), check)
+	}
+}
