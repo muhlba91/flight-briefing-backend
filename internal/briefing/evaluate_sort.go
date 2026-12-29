@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 )
 
 const (
@@ -16,7 +18,8 @@ const (
 // SortFindings sorts findings in place according to display priority:
 // red, amber(exceeds_red), purple(judgement, exceeds_red), unknown,
 // amber, purple(judgement), purple(incomplete), green, then note.
-// Equal-priority findings preserve their original flight and check order.
+// Of equal priority, thunderstorm and freezing precipitation come first. The others preserve their original flight and
+// check order.
 // findings: The slice of findings to sort in place.
 func SortFindings(findings []Finding) {
 	slices.SortStableFunc(findings, func(a, b Finding) int {
@@ -28,8 +31,16 @@ func SortFindings(findings []Finding) {
 		if pa > pb {
 			return 1
 		}
-		return 0
+		return hazardOrder(a) - hazardOrder(b)
 	})
+}
+
+// hazardOrder puts the checks of hazards to flee before the others of their rating.
+func hazardOrder(f Finding) int {
+	if f.CheckCode != nil && (*f.CheckCode == rules.CheckThunderstorm || *f.CheckCode == rules.CheckFreezingPrecip) {
+		return 0
+	}
+	return 1
 }
 
 // AggregateDirection computes the overall automated direction across check findings.

@@ -651,15 +651,15 @@ func assertGoldenQuickCheck(t *testing.T, snapshot briefing.SnapshotDetail) {
 	}
 	assert.Equal(t, []string{
 		"crosswind purple XW 1 kt RWY 27 within personal limit; aircraft crosswind limit not provided (LZZ1 TAF)",
-		"ceiling green CIG FEW045 at LZZ1 (LZZ1 METAR)",
-		"visibility green VIS >= 10 km at LZZ1 (LZZ1 METAR)",
 		"thunderstorm green No thunderstorm/cb at LZZ1 (LZZ1 METAR)",
 		"freezing_precip green No freezing precipitation at LZZ1 (LZZ1 METAR)",
+		"ceiling green CIG FEW045 at LZZ1 (LZZ1 METAR)",
+		"visibility green VIS >= 10 km at LZZ1 (LZZ1 METAR)",
 		"dewpoint_spread green Temp/dewpoint spread 6.0 C (LZZ1 METAR)",
 		"tailwind green TW 0 kt RWY 27 within limits (LZZ1 METAR)",
 		"surface_wind green Surface wind 7 kt within limits (LZZ1 TAF)",
 		"gust_spread green Gust spread 0 kt within limits (LZZ1 METAR)",
-		"daylight green Landing 1115Z is 4 h 21 min before sunset (1536Z)",
+		"daylight green Landing 1115Z is 4 h 21 min before sunset (1536Z) at LZZ1",
 	}, findings)
 
 	notChecked := make([]string, 0, len(snapshot.NotChecked))

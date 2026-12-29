@@ -213,7 +213,7 @@ func TestEvaluate_GoldenCases(t *testing.T) {
 		assert.Equal(t, 23, res.MarginBeforeECETMin)
 		assert.Equal(
 			t,
-			"Landing 1527Z is 12 min after sunset (1514Z), 23 min before ECET (1550Z); civil twilight",
+			"Landing 1527Z is 12 min after sunset (1514Z), 23 min before ECET (1550Z); civil twilight at LZA3",
 			res.Reason,
 		)
 	})
@@ -243,7 +243,7 @@ func TestEvaluate_GoldenCases(t *testing.T) {
 		})
 		assert.Equal(t, daylight.RatingAmber, resAmber.Rating)
 		assert.Equal(t, 29, resAmber.MarginBeforeSunsetMin)
-		assert.Equal(t, "Landing 1442Z is 29 min before sunset (1511Z)", resAmber.Reason)
+		assert.Equal(t, "Landing 1442Z is 29 min before sunset (1511Z) at LZA1", resAmber.Reason)
 	})
 
 	t.Run("route daylight and seed stale_at", func(t *testing.T) {
