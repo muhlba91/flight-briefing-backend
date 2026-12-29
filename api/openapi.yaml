@@ -3678,7 +3678,8 @@ components:
           description: >-
             Check-specific structured values. Ceiling check findings include `ceiling_state`. The `daylight` check of
             the departure of a route has no sunset margin (`margin_before_sunset_min`, `margin_before_sunset_min_raw`
-            and `margin_display` are absent).
+            and `margin_display` are absent). It names the latest takeoff with which the departure, destination and
+            alternate are reached in civil daylight in `latest_takeoff_utc` (date-time), when one can be given.
           properties:
             ceiling_state:
               $ref: "#/components/schemas/CeilingState"

@@ -466,6 +466,9 @@ func evaluateAerodromeDaylight(
 		vals["margin_before_sunset_min_raw"] = dlRes.MarginBeforeSunsetMinRaw
 		vals["margin_display"] = dlRes.MarginDisplay
 	}
+	if dlRes.LatestTakeoff != nil {
+		vals["latest_takeoff_utc"] = dlRes.LatestTakeoff.UTC().Format(time.RFC3339)
+	}
 	if !dlRes.ArrSun.BCMT.IsZero() {
 		vals["bcmt_utc"] = dlRes.ArrSun.BCMT.UTC().Format(time.RFC3339)
 		vals["sunrise_utc"] = dlRes.ArrSun.Sunrise.UTC().Format(time.RFC3339)
@@ -514,6 +517,7 @@ func buildDaylightEvalInput(
 		dlIn.Dep = curAD
 		if ad.Role == RoleDeparture {
 			dlIn.FlightKind = daylight.FlightKindDeparture
+			dlIn.Arrivals = takeoffArrivals(in)
 		} else {
 			dlIn.FlightKind = daylight.FlightKindQuickCheck
 			dlIn.ETDBeforeMin = in.ETDBeforeMin
@@ -531,6 +535,25 @@ func buildDaylightEvalInput(
 		dlIn.ETA = &target
 	}
 	return dlIn
+}
+
+// takeoffArrivals returns the destination and alternate which bound the latest takeoff. It returns none when one of
+// them has no arrival time or no data, as the takeoff would be bound without it.
+func takeoffArrivals(in EvalInput) []daylight.Arrival {
+	var arrivals []daylight.Arrival
+	for _, ad := range in.Aerodromes {
+		if (ad.Role != RoleDestination && ad.Role != RoleAlternate) || ad.SameAsDestination {
+			continue
+		}
+		if ad.OutOfSeed || ad.NoArrivalTime {
+			return nil
+		}
+		arrivals = append(arrivals, daylight.Arrival{
+			Aerodrome: daylight.Aerodrome{ICAO: ad.Aerodrome.ICAO, Lat: ad.Aerodrome.Lat, Lon: ad.Aerodrome.Lon},
+			AirTime:   ad.TargetTime.Sub(in.ETD),
+		})
+	}
+	return arrivals
 }
 
 func computeOldestInputAt(inputs []SnapshotInput) *time.Time {

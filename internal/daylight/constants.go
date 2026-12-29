@@ -102,5 +102,6 @@ const (
 	tripleAngleFactor        = 3.0
 	quadAngleFactor          = 4.0
 	halfAngleFactor          = 0.5
+	daylightHalves           = 2
 	solarMinuteCeilingOffset = 1
 )

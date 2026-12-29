@@ -16,6 +16,14 @@ type Aerodrome struct {
 	Lon float64
 }
 
+// Arrival is an aerodrome which a flight from the departure has to reach in daylight.
+type Arrival struct {
+	// Aerodrome is where the flight lands.
+	Aerodrome Aerodrome
+	// AirTime is the time from the takeoff to the landing there.
+	AirTime time.Duration
+}
+
 // EvalInput supplies all deterministic inputs for evaluating daylight margins.
 type EvalInput struct {
 	// FlightKind is FlightKindRoute, FlightKindQuickCheck or FlightKindDeparture.
@@ -28,6 +36,8 @@ type EvalInput struct {
 	ETD time.Time
 	// ETA is the planned destination arrival timestamp in UTC for route flights.
 	ETA *time.Time
+	// Arrivals are the aerodromes which bound the latest takeoff of a departure. Without one, none is named.
+	Arrivals []Arrival
 	// ETDBeforeMin is the minutes before ETD checked in quick-check mode.
 	ETDBeforeMin int
 	// ETDAfterMin is the minutes after ETD checked in quick-check mode.
@@ -71,6 +81,8 @@ type EvalResult struct {
 	// InCivilTwilight is true when the arrival, or the takeoff of a departure, falls after sunset and on or before
 	// ECET.
 	InCivilTwilight bool
+	// LatestTakeoff is the latest takeoff of a departure with every landing before ECET, or nil.
+	LatestTakeoff *time.Time
 	// StaleAt is seed ValidTo at 23:59:59Z when SeedValidTo is provided.
 	StaleAt *time.Time
 	// MissingReason is non-empty when Rating is unknown due to missing or invalid inputs.
@@ -158,6 +170,13 @@ func evaluatePair(
 
 	if in.FlightKind == FlightKindDeparture {
 		classifyTakeoff(&res, in)
+		if latest, ok := latestTakeoff(res.DepSun, in.Arrivals); ok {
+			res.LatestTakeoff = &latest
+			res.Reason += "; latest takeoff " + FormatDisplay(latest, in.TimeDisplay, in.LocalLocation)
+			if latest.Before(FloorMinute(res.DepTime)) {
+				res.Reason += ", before the departure time"
+			}
+		}
 		return res
 	}
 	classifyDaylightWindow(&res, in, arrAD.ICAO)
@@ -275,6 +294,38 @@ func classifyTakeoff(res *EvalResult, in EvalInput) {
 		res.Rating, res.Basis = RatingGreen, BasisPersonal
 		res.Reason = fmt.Sprintf("%s is in daylight at %s", takeoff, in.Dep.ICAO)
 	}
+}
+
+// latestTakeoff returns the latest takeoff on the solar day of the departure with which the takeoff and every
+// landing are before ECET. It returns false without arrivals and when no takeoff of that day allows it.
+func latestTakeoff(dep SunTimes, arrivals []Arrival) (time.Time, bool) {
+	if len(arrivals) == 0 {
+		return time.Time{}, false
+	}
+	// the middle of the daylight lies on the date of the solar day, also far from Greenwich
+	day := dep.Sunrise.Add(dep.Sunset.Sub(dep.Sunrise) / daylightHalves)
+	latest := dep.ECET
+	suns := make([]SunTimes, len(arrivals))
+	for i, arrival := range arrivals {
+		sun, err := ComputeSunTimes(arrival.Aerodrome.Lat, arrival.Aerodrome.Lon, day)
+		if err != nil {
+			return time.Time{}, false
+		}
+		suns[i] = sun
+		if bound := sun.ECET.Add(-arrival.AirTime); bound.Before(latest) {
+			latest = bound
+		}
+	}
+	latest = FloorMinute(latest)
+	if latest.Before(dep.BCMT) {
+		return time.Time{}, false
+	}
+	for i, arrival := range arrivals {
+		if latest.Add(arrival.AirTime).Before(suns[i].BCMT) {
+			return time.Time{}, false
+		}
+	}
+	return latest, true
 }
 
 // spansNight reports whether a night lies between departure and arrival, both of which are in daylight.

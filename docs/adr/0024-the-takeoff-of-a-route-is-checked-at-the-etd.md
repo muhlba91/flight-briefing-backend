@@ -10,7 +10,9 @@ Accepted, 2026-12-29
 
 The daylight check of the departure of a route rates the takeoff at the ETD: before BCMT or after ECET `red`, after sunset and up to ECET `amber`, else `green`, without a margin before sunset. Destination and alternate stay at their arrival, and a quick check keeps its window.
 
-This changes [ADR 15](0015-the-worst-aerodrome-sets-the-rating.md) in one point: the daylight of the departure.
+The reason also names the latest takeoff: the latest ETD with which the takeoff and the landing at destination and alternate are before ECET of the day of departure. It is left out when an arrival time or aerodrome data is missing, and when no takeoff of that day fits.
+
+This changes ADR 15 in one point: the daylight of the departure.
 
 ## Alternatives
 
@@ -19,5 +21,5 @@ This changes [ADR 15](0015-the-worst-aerodrome-sets-the-rating.md) in one point:
 
 ## Consequences
 
-- A takeoff later than the ETD is not rated.
+- A takeoff later than the ETD is covered only by the latest takeoff, which the pilot has to read.
 - A route departure and a quick check of the same aerodrome and time can differ in daylight.
