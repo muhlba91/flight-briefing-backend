@@ -243,6 +243,31 @@ func applyPostMergeCaps(
 	}
 }
 
+// WorsenRunwayEnds folds further winds into the runway ends of res, which only worsens an end. The checks and the
+// chosen runway stay, and an incomplete rating of an end counts for nothing.
+// res: The result whose runway ends take the further winds.
+// in: The aerodrome runways and limits which gave res, with the further wind cases.
+func WorsenRunwayEnds(res *EvalResult, in EvalInput) error {
+	if len(res.RunwayEvaluations) == 0 || len(in.WindCases) == 0 {
+		return nil
+	}
+	further, err := Evaluate(in)
+	if err != nil {
+		return err
+	}
+	if len(further.RunwayEvaluations) == 0 {
+		return nil
+	}
+	for i := range further.RunwayEvaluations {
+		rating := &further.RunwayEvaluations[i].Crosswind
+		if rating.Rating == RatingPurple && rating.SubType == SubTypeIncomplete {
+			*rating = res.RunwayEvaluations[i].Crosswind
+		}
+	}
+	res.RunwayEvaluations = mergeRunwayEvals(slices.Clone(res.RunwayEvaluations), further.RunwayEvaluations)
+	return nil
+}
+
 func applyUnverifiedToRunwayEvals(evals []RunwayEvaluation, unverified bool) []RunwayEvaluation {
 	if !unverified {
 		return evals
