@@ -1,6 +1,6 @@
 ---
 schema_version: 1
-version: "1.1.1"
+version: "1.2.0"
 jurisdiction: AT
 
 defaults:
@@ -12,6 +12,7 @@ defaults:
   reference_max_elev_diff_ft: 1500
   aircraft_crosswind_red_margin_kt: 3.0
   metar_stale_after_min: 90
+  shortly_after_window_min: 30
 
 # sources of the legal limits, with their terms on the same pages:
 # SERA: Regulation (EU) No 923/2012, https://eur-lex.europa.eu/eli/reg_impl/2012/923/oj, checked: consolidated

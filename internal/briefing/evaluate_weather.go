@@ -60,12 +60,18 @@ type preparedTaf struct {
 }
 
 type aerodromeWeatherContext struct {
-	aerodrome             AerodromeEvalInput
-	inputs                []SnapshotInput
-	notChecked            []NotCheckedItem
-	missingItems          []InputsStatusMissingItem
-	ratedMetars           []preparedMetar
-	overlappingTafs       []preparedTaf
+	aerodrome       AerodromeEvalInput
+	inputs          []SnapshotInput
+	notChecked      []NotCheckedItem
+	missingItems    []InputsStatusMissingItem
+	ratedMetars     []preparedMetar
+	overlappingTafs []preparedTaf
+	// afterStart and afterEnd bound the time shortly after the window of a departure or quick check, zero elsewhere.
+	// Only red conditions of afterMetars and afterTafs count.
+	afterStart            time.Time
+	afterEnd              time.Time
+	afterMetars           []preparedMetar
+	afterTafs             []preparedTaf
 	hasCoveringTaf        bool
 	tafSubstitute         string
 	metarSubstitute       string
@@ -175,6 +181,13 @@ func prepareAerodromeWeather(
 		VisibilityRedM:      in.Rules.VisibilityLegalRedM(),
 		CeilingGreenMinFt:   in.Minima.Data.CeilingAALGreenMinFt,
 		VisibilityGreenMinM: int(math.Round(in.Minima.Data.VisibilityGreenMinKm * metersPerKilometer)),
+	}
+
+	if ad.Role == RoleQuickCheck || ad.Role == RoleDeparture {
+		wctx.afterStart = ad.WindowEnd.UTC()
+		// the end of a span is exclusive, and a condition which starts in the last minute counts
+		margin := time.Duration(in.Rules.ShortlyAfterWindowMin()) * time.Minute
+		wctx.afterEnd = wctx.afterStart.Add(margin + time.Nanosecond)
 	}
 
 	for _, sr := range ad.Stations {
@@ -514,6 +527,7 @@ func recordRatedMetar(
 		}
 	}
 
+	rememberAfterMetar(wctx, inputID, st, metar, ad, staleAt, mode, thresholds)
 	wctx.ratedMetars = append(wctx.ratedMetars, preparedMetar{
 		inputID:        inputID,
 		selected:       st,
@@ -793,6 +807,8 @@ func rateStationTaf(
 	if hasUnknown {
 		wctx.hasUnknownTokens = true
 	}
+	// also a TAF which misses the window can hold a condition shortly after it
+	rememberAfterTaf(wctx, inputID, st, taf, ad, thresholds)
 	if !inValidity && !taf.HasOutOfValidityGroup {
 		return
 	}
@@ -1174,6 +1190,9 @@ func evaluateCeilingCheck(
 		return f
 	}
 
+	merged = mergeAfterWindow(merged, wctx, rateMetarCeiling, func(pt preparedTaf) mergedWeatherCheck {
+		return rateTafCeiling(pt, wctx.hasCoveringTaf)
+	})
 	applyWeatherGapCap(merged, wctx)
 	// the elevation of another station comes from the reference data
 	if merged.stationCategory != weather.StationCategoryOwn {
@@ -1327,6 +1346,9 @@ func evaluateVisibilityCheck(wctx *aerodromeWeatherContext, in EvalInput) Findin
 		return unknownCheckFinding(rules.CheckVisibility, icao, "Visibility unavailable")
 	}
 
+	merged = mergeAfterWindow(merged, wctx, rateMetarVisibility, func(pt preparedTaf) mergedWeatherCheck {
+		return rateTafVisibility(pt, wctx.hasCoveringTaf)
+	})
 	applyWeatherGapCap(merged, wctx)
 	vals := map[string]any{
 		valKeyUnit:            rules.UnitKilometers,
@@ -1454,6 +1476,9 @@ func evaluateHazardCheck(
 	if merged == nil {
 		return unknownCheckFinding(checkCode, icao, unavailableReason)
 	}
+	merged = mergeAfterWindow(merged, wctx, rateMetar, func(pt preparedTaf) mergedWeatherCheck {
+		return rateTafCategorical(pt, selectTaf(pt.eval))
+	})
 	applyWeatherGapCap(merged, wctx)
 
 	code := checkCode

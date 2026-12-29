@@ -18,7 +18,7 @@ func TestLoad_EmbeddedLimits(t *testing.T) {
 	require.NotNil(t, loaded)
 
 	assert.Equal(t, 1, loaded.SchemaVersion)
-	assert.Equal(t, "1.1.1", loaded.Version)
+	assert.Equal(t, "1.2.0", loaded.Version)
 	assert.Equal(t, "AT", loaded.Jurisdiction)
 	assert.Len(t, loaded.SHA256, 64)
 
@@ -29,6 +29,7 @@ func TestLoad_EmbeddedLimits(t *testing.T) {
 	assert.InDelta(t, 3.0, loaded.AircraftCrosswindRedMarginKt(), 1e-9)
 	assert.Equal(t, 30, loaded.DaylightSunsetMarginMin())
 	assert.Equal(t, 90, loaded.MetarStaleAfterMin())
+	assert.Equal(t, 30, loaded.ShortlyAfterWindowMin())
 
 	assert.Equal(t, 1500, loaded.CeilingLegalRedFt())
 	assert.Equal(t, 5000, loaded.VisibilityLegalRedM())
@@ -234,6 +235,11 @@ func TestParse_RejectsInvalidDocuments(t *testing.T) {
 			wantErr: rules.ErrInvalidRules,
 		},
 		{
+			name:    "zero shortly_after_window_min rejected",
+			payload: strings.Replace(validBase, "shortly_after_window_min: 30", "shortly_after_window_min: 0", 1),
+			wantErr: rules.ErrInvalidRules,
+		},
+		{
 			name:    "nonsensical visibility red_limit 0.001 rejected",
 			payload: strings.Replace(validBase, "red_limit: 5.0", "red_limit: 0.001", 1),
 			wantErr: rules.ErrInvalidRules,
@@ -386,6 +392,7 @@ defaults:
   reference_max_elev_diff_ft: 1500
   aircraft_crosswind_red_margin_kt: 3.0
   metar_stale_after_min: 90
+  shortly_after_window_min: 30
 
 checks:
   - code: ceiling

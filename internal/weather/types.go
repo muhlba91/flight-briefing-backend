@@ -339,6 +339,8 @@ type TafEvalInput struct {
 	IsOwnStation bool
 	// Thresholds holds required fixed red and personal green minima sourced from rules and user profile.
 	Thresholds TafThresholds
+	// FullBecmg rates a BECMG in transition with its new values in full.
+	FullBecmg bool
 }
 
 // CheckRating holds the evaluated rating, basis, callout, and values for one weather check.
@@ -416,6 +418,8 @@ type MetarEvalInput struct {
 	IsOwnStation bool
 	// Thresholds holds required fixed red and personal green minima sourced from rules and user profile.
 	Thresholds TafThresholds
+	// TrendsAfterWindow rates only the trends, not the observation, and a BECMG with its new values in full.
+	TrendsAfterWindow bool
 }
 
 // MetarEvalResult holds combined base-plus-trend check ratings and overlapping trend details.
