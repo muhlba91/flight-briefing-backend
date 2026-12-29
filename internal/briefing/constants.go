@@ -7,6 +7,9 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 )
 
+// pinRoleTaf is the role of a station pinned for its TAF.
+const pinRoleTaf = "taf"
+
 const (
 	// RatingGreen indicates values meet personal and fixed safety/legal/aircraft limits.
 	RatingGreen = "green"
@@ -55,8 +58,6 @@ const (
 	NoteIDTafStationMetar = "taf_station_metar"
 	// NoteIDDistantForecast is the awareness note that the forecast is the one of a distant pinned station.
 	NoteIDDistantForecast = "distant_forecast"
-	// pinRoleTaf is the role of a station pinned for its TAF.
-	pinRoleTaf = "taf"
 
 	// TriggerCreate identifies the initial snapshot created with a flight.
 	TriggerCreate = "create"

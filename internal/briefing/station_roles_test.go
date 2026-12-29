@@ -344,3 +344,35 @@ func TestEvaluate_TheAfterWindowPassTakesTheTafStationValuesOff(t *testing.T) {
 		assert.NotContains(t, wind.Values, key, wind.Reason)
 	}
 }
+
+func TestEvaluate_TheFogOfATafStationNoteIsNoFogOfTheWindow(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	res := evaluateDeparting(t,
+		reportsAt(t, now, ownHead+"31006KT 9999 FEW040 10/02 Q1013", calmTaf+" TEMPO 2611/2612 FG"),
+		tafStationReport(t, now, tafHead+"31006KT 0300 FG OVC002 02/02 Q1013"))
+
+	notes := notesOf(res, briefing.NoteIDAfterWindowHazard)
+	require.Len(t, notes, 1)
+	assert.Contains(t, strings.ToLower(notes[0].Reason), "fog")
+}
+
+func TestEvaluate_ACeilingKeepsItsElevationDifference(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	for name, report := range map[string]briefing.StationReportInput{
+		"own": reportsAt(t, now, calmMetar, calmTaf),
+		"reference": pinnedReport(t, now, "LZT2", "reference", "METAR LZT2 260900Z "+calmGroups,
+			"TAF LZT2 260800Z 2609/2712 31006KT 9999 FEW040"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := evaluateDeparting(t, report)
+
+			assert.Contains(t, findCheck(t, res.Findings, "LZA1", rules.CheckCeiling).Values, "elev_diff_ft", name)
+		})
+	}
+}

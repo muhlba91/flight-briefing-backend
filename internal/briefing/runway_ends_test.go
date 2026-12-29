@@ -63,7 +63,9 @@ func TestEvaluate_ARunwayEndShowsAWindWhichMakesNoCheckWorse(t *testing.T) {
 		// the check and its runway stay those of the reports which rate them
 		assert.Equal(t, "31", crosswindCheck.Values["chosen_designator"])
 		assert.Equal(t, briefing.RatingGreen, *crosswindCheck.Rating)
-		assert.Len(t, crosswindCheck.InputIDs, 1)
+		// the METAR which worsens end 31 is named beside the TAF
+		assert.Len(t, crosswindCheck.InputIDs, 2)
+		assert.Equal(t, "LZA1", crosswindCheck.Values["station_icao"])
 	})
 	t.Run("an older reference METAR", func(t *testing.T) {
 		t.Parallel()
