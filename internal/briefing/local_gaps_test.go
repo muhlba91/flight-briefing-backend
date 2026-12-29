@@ -189,7 +189,7 @@ func TestEvaluate_AReferenceGapBesideACompleteOwnMetarNeitherCapsNorEnds(t *test
 		"no wind group":          {"260900Z", "9999 FEW040 10/02", "LZT2 METAR without wind"},
 		"80 min old":             {"260755Z", "31006KT 9999 FEW040 10/02", ""},
 		"old without visibility": {"260755Z", "31006KT //// FEW040 10/02", "LZT2 METAR without visibility"},
-		"old without weather":    {"260755Z", "31006KT 9999 // FEW040 10/02", ""},
+		"old without weather":    {"260755Z", "31006KT 9999 // FEW040 10/02", "LZT2 METAR without present weather"},
 		"old without dewpoint":   {"260755Z", "31006KT 9999 FEW040 10///", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -208,7 +208,11 @@ func TestEvaluate_AReferenceGapBesideACompleteOwnMetarNeitherCapsNorEnds(t *test
 				got := findCheck(t, res.Findings, "LZA1", *f.CheckCode)
 				assert.Equal(t, *f.StaleAt, *got.StaleAt, "%s %s", name, *f.CheckCode)
 			}
-			assert.Contains(t, notCheckedText(res), tc.listed, name)
+			if tc.listed == "" {
+				assert.NotContains(t, notCheckedText(res), "LZT2 METAR without", name)
+			} else {
+				assert.Contains(t, notCheckedText(res), tc.listed, name)
+			}
 		})
 	}
 }
@@ -238,6 +242,26 @@ func TestEvaluate_AReferenceMetarStillMakesACompleteOwnCheckWorse(t *testing.T) 
 				pinnedReport(t, now, "LZT2", "reference", "METAR LZT2 "+tc.issued+" "+tc.groups+" Q1013", ""))
 
 			assert.Equal(t, tc.want, ratingOf(t, res, tc.check), name)
+		})
+	}
+}
+
+func TestEvaluate_WeatherBesideAMissingVisibilityTwoToThreeHoursAheadIsNamed(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	for name, weatherGroups := range map[string]string{
+		"heavy snow": "+SN", "mist": "BR", "rain showers": "+SHRA", "haze": "HZ", "smoke": "FU", "two": "-RA BR",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := evaluateAhead(t,
+				reportsAt(t, now, ownHead+"31006KT //// "+weatherGroups+" FEW040 10/09 Q1013", calmTaf))
+
+			assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, rules.CheckVisibility), name)
+			assert.Contains(t, notCheckedText(res),
+				"LZA1 METAR without visibility (reports "+weatherGroups+")", name)
 		})
 	}
 }

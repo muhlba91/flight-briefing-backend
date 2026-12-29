@@ -3,6 +3,7 @@ package briefing
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/crosswind"
 	"github.com/muhlba91/flight-briefing-backend/internal/rules"
@@ -179,10 +180,22 @@ func listMissingSensors(wctx *aerodromeWeatherContext) []NotCheckedItem {
 				continue
 			}
 			item := fmt.Sprintf("%s METAR without %s", pm.selected.Station.ICAO, value.name)
+			// no check rates this weather by itself, so it is named with the gap
+			if value.check == rules.CheckVisibility && len(pm.metar.Elements.Weather) > 0 {
+				item += " (reports " + rawWeather(pm.metar.Elements) + ")"
+			}
 			items = append(items, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonMissing})
 		}
 	}
 	return items
+}
+
+func rawWeather(el weather.Elements) string {
+	groups := make([]string, 0, len(el.Weather))
+	for _, w := range el.Weather {
+		groups = append(groups, w.Raw)
+	}
+	return strings.Join(groups, " ")
 }
 
 // isReferenceGap reports whether the METAR of a reference station has nothing to add to a complete own one unless it
