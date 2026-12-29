@@ -333,7 +333,8 @@ func TestEvaluate_AllClearGreen(t *testing.T) {
 	xw := findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind)
 	assert.Equal(t, "31", xw.Values["chosen_designator"])
 	require.NotNil(t, xw.StaleAt)
-	assert.Equal(t, utcTime(2026, time.December, 26, 10, 20), *xw.StaleAt)
+	// the older METAR of the reference station adds nothing to the complete own one, so it does not end the check
+	assert.Equal(t, utcTime(2026, time.December, 26, 10, 30), *xw.StaleAt)
 
 	dl := findCheck(t, res.Findings, "LZA1", rules.CheckDaylight)
 	assert.Equal(t, briefing.RatingGreen, *dl.Rating)
