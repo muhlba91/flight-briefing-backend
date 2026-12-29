@@ -54,6 +54,9 @@ flowchart TD
     main --> auth["internal/auth"]
     main --> api["internal/api"]
     main --> transport["internal/transport"]
+    configuration --> briefing
+    configuration --> logging
+    configuration --> weather
     transport --> api
     transport --> auth
     transport --> logging
@@ -134,7 +137,7 @@ erDiagram
     app_user ||--o{ route : "user_id"
     route ||--o{ route_waypoint : "route_id"
     app_user ||--o{ flight : "user_id"
-    flight }o--o| route : "route_id"
+    flight |o--o| route : "route_id"
     flight }o--o| registration : "registration_id"
     flight ||--o{ briefing_snapshot : "flight_id"
     briefing_snapshot ||--o{ snapshot_input : "snapshot_id"
