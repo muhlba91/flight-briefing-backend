@@ -190,7 +190,8 @@ func TestEvaluate_AReferenceGapBesideACompleteOwnMetarNeitherCapsNorEnds(t *test
 		"80 min old":             {"260755Z", "31006KT 9999 FEW040 10/02", ""},
 		"old without visibility": {"260755Z", "31006KT //// FEW040 10/02", "LZT2 METAR without visibility"},
 		"old without weather":    {"260755Z", "31006KT 9999 // FEW040 10/02", "LZT2 METAR without present weather"},
-		"old without dewpoint":   {"260755Z", "31006KT 9999 FEW040 10///", ""},
+		"old without dewpoint":   {"260755Z", "31006KT 9999 FEW040 10///", "LZT2 METAR without dewpoint"},
+		"no dewpoint":            {"260900Z", "31006KT 9999 FEW040 10///", "LZT2 METAR without dewpoint"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
