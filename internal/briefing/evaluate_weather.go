@@ -48,6 +48,7 @@ type preparedMetar struct {
 	staleAt        time.Time
 	hasUnknownToks bool
 	use            metarUsage
+	mode           metarEvalMode
 }
 
 type preparedTaf struct {
@@ -128,6 +129,7 @@ type mergedWeatherCheck struct {
 	tafTrendRating  string
 	// use limits what a METAR candidate may do, the zero value rates
 	use               metarUsage
+	sensorMissing     bool
 	hasOwnOrRefSource bool
 }
 
@@ -476,7 +478,7 @@ func processStationMetar(
 	for _, metar := range reports {
 		hasUnknown := recordUnknownMetarTokens(wctx, stICAO, metar)
 		if counts {
-			recordRatedMetar(wctx, inputID, st, metar, ad, staleAt, hasUnknown, use, thresholds)
+			recordRatedMetar(wctx, inputID, st, metar, ad, staleAt, hasUnknown, use, mode, thresholds)
 		}
 	}
 	return inputID
@@ -525,6 +527,7 @@ func recordRatedMetar(
 	staleAt time.Time,
 	hasUnknown bool,
 	use metarUsage,
+	mode metarEvalMode,
 	thresholds weather.TafThresholds,
 ) {
 	stICAO := st.Station.ICAO
@@ -567,7 +570,7 @@ func recordRatedMetar(
 		}
 	}
 
-	rememberAfterMetar(wctx, inputID, st, metar, ad, staleAt, use, thresholds)
+	rememberAfterMetar(wctx, inputID, st, metar, ad, staleAt, use, mode, thresholds)
 	wctx.ratedMetars = append(wctx.ratedMetars, preparedMetar{
 		inputID:        inputID,
 		selected:       st,
@@ -576,6 +579,7 @@ func recordRatedMetar(
 		staleAt:        staleAt,
 		hasUnknownToks: hasUnknown,
 		use:            use,
+		mode:           mode,
 	})
 }
 
@@ -1211,7 +1215,7 @@ func evaluateCeilingCheck(
 
 	for _, pm := range wctx.ratedMetars {
 		cand := rateMetarCeiling(pm)
-		cand.use = metarUse(wctx, pm, rules.CheckCeiling)
+		cand.limitTo(wctx, pm, rules.CheckCeiling)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
@@ -1375,7 +1379,7 @@ func evaluateVisibilityCheck(wctx *aerodromeWeatherContext, in EvalInput) Findin
 
 	for _, pm := range wctx.ratedMetars {
 		cand := rateMetarVisibility(pm)
-		cand.use = metarUse(wctx, pm, rules.CheckVisibility)
+		cand.limitTo(wctx, pm, rules.CheckVisibility)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
@@ -1512,7 +1516,7 @@ func evaluateHazardCheck(
 
 	for _, pm := range wctx.ratedMetars {
 		cand := rateMetar(pm)
-		cand.use = metarUse(wctx, pm, checkCode)
+		cand.limitTo(wctx, pm, checkCode)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
@@ -1647,6 +1651,7 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 		earliestMetarStale *time.Time
 		firstMetarStation  string
 		firstMetarCategory string
+		hasLocalMetar      bool
 	)
 
 	for _, pm := range wctx.ratedMetars {
@@ -1660,13 +1665,15 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 			firstMetarStation = pm.selected.Station.ICAO
 			firstMetarCategory = pm.selected.Category
 		}
+		// an unrecognized group may be the temperature group, which then is not just missing
+		hasLocalMetar = hasLocalMetar || isLocal(pm.selected) && pm.mode == metarModePrimary && !pm.hasUnknownToks
 		if pm.metar.SpreadC == nil {
 			continue
 		}
 		// the spread of a station pinned for its TAF does not stand in for a local one
 		hasAnyMetarSpread = hasAnyMetarSpread || !isTafStation(pm.selected)
 		cand := rateMetarDewpoint(pm, minSpread)
-		cand.use = metarUse(wctx, pm, rules.CheckDewpointSpread)
+		cand.limitTo(wctx, pm, rules.CheckDewpointSpread)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 
@@ -1678,6 +1685,11 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 				Reason: ReasonNotProvided,
 			}
 			return nil, &nc
+		}
+		// under 2 h the missing values of the local METARs are only listed
+		if hasLocalMetar {
+			_, listed := missingMetarDewpointResult(icao, minSpread, "", "", nil, nil)
+			return nil, listed
 		}
 		return missingMetarDewpointResult(
 			icao,
@@ -1817,16 +1829,21 @@ func isEscalatingWeatherRating(rating string) bool {
 	return rating == RatingRed || rating == RatingAmber || rating == RatingPurple
 }
 
+// limitTo sets what the candidate of a METAR may do for a check.
+func (c *mergedWeatherCheck) limitTo(wctx *aerodromeWeatherContext, pm preparedMetar, check string) {
+	c.use, c.sensorMissing = metarUse(wctx, pm, check), sensorMissing(pm, check)
+}
+
 func mergeWeatherCandidate(curr *mergedWeatherCheck, cand mergedWeatherCheck) *mergedWeatherCheck {
 	if curr == nil {
-		if !cand.use.admits(cand.rating, cand.subType) {
+		if !cand.use.admits(cand.rating, cand.subType, cand.sensorMissing) {
 			return nil
 		}
 		cp := cand
 		return &cp
 	}
 
-	if !cand.use.admits(cand.rating, cand.subType) {
+	if !cand.use.admits(cand.rating, cand.subType, cand.sensorMissing) {
 		return curr
 	}
 

@@ -293,6 +293,7 @@ func evaluateAerodrome(
 		return nil, nil, nil, nil, stationNotesErr
 	}
 	notes = append(notes, stationNotes...)
+	notChecked = append(notChecked, listMissingSensors(&wctx)...)
 
 	endGreenAtDeparturePhase(findings, ad, in)
 
