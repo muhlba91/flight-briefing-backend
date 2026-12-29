@@ -475,6 +475,20 @@ func validateTypeSpeeds(vSpeeds map[string]any) []Message {
 	return msgs
 }
 
+// checkDefaultCruiseProfile warns about a default profile which is none of the tables, as no flight can take it.
+func checkDefaultCruiseProfile(cd AircraftTypeCruiseDefault, cp *AircraftTypeCruiseProfiles) []Message {
+	if cd.Profile == nil {
+		return nil
+	}
+	if cp != nil {
+		if _, ok := cp.Profiles[*cd.Profile]; ok {
+			return nil
+		}
+	}
+	return []Message{warnMsg("unknown_default_cruise_profile", "cruise_default.profile",
+		fmt.Sprintf("cruise_profiles.profiles has no %q", *cd.Profile))}
+}
+
 func validateTypeCruise(cd AircraftTypeCruiseDefault, cp *AircraftTypeCruiseProfiles) []Message {
 	msgs := make([]Message, 0)
 	if !isFinite(cd.TASKt) || cd.TASKt <= 0 {
@@ -492,6 +506,7 @@ func validateTypeCruise(cd AircraftTypeCruiseDefault, cp *AircraftTypeCruiseProf
 	msgs = append(msgs, checkOptPositiveFloat(cd.FuelFlowGPH, "cruise_default.fuel_flow_gph")...)
 	msgs = append(msgs, checkOptPositiveFloat(cd.RPM, "cruise_default.rpm")...)
 	msgs = append(msgs, checkOptPositiveFloat(cd.MPInHg, "cruise_default.mp_in_hg")...)
+	msgs = append(msgs, checkDefaultCruiseProfile(cd, cp)...)
 
 	if cp == nil {
 		return msgs

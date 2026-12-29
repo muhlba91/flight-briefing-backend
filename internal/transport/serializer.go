@@ -136,7 +136,15 @@ func classifyJSONDecodeError(err error, raw []byte) error {
 	return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 }
 
+// wrapper is a field type which holds a value of another type, as a patch does.
+type wrapper interface{ Wrapped() reflect.Type }
+
 func validateRequiredJSONFields(raw []byte, targetType reflect.Type, prefix string) []api.PlausibilityMessage {
+	if targetType != nil {
+		if patch, ok := reflect.Zero(targetType).Interface().(wrapper); ok {
+			targetType = patch.Wrapped()
+		}
+	}
 	for targetType != nil && targetType.Kind() == reflect.Pointer {
 		targetType = targetType.Elem()
 	}

@@ -31,6 +31,8 @@ type RoutePreviewParams struct {
 	ETDUTC *time.Time
 	// AlternateICAO is the chosen alternate, empty for none, or nil for the one of the file.
 	AlternateICAO *string
+	// PerfOptions are the chosen cruise settings, or nil for those of the aircraft.
+	PerfOptions *PerfOptions
 }
 
 // RoutePoint is a point of a route.
@@ -146,8 +148,8 @@ type RoutePreview struct {
 	FileETDUTC *time.Time
 	// FileRegistration is the aircraft of the file, or nil.
 	FileRegistration *string
-	// FileCruiseSetting is the cruise setting of the file, or nil.
-	FileCruiseSetting *string
+	// PerfOptions are the cruise settings of the times, or nil.
+	PerfOptions *PerfOptions
 	// Aircraft is the aircraft of the times, or nil.
 	Aircraft *RouteAircraft
 	// Warnings lists what has to be checked.
@@ -199,6 +201,9 @@ func (s *Service) PreviewRoute(ctx context.Context, userID uuid.UUID, params Rou
 	b.alternate(params.AlternateICAO)
 	b.name()
 	b.aircraft(data, params.RegistrationID != nil)
+	if err = b.perfOptions(data.aircraft, params.PerfOptions); err != nil {
+		return RoutePreview{}, err
+	}
 	b.legs(data.aircraft)
 	b.totals(etd)
 
@@ -593,11 +598,32 @@ func (b *routeBuilder) aircraft(data routeData, requested bool) {
 	}
 }
 
+// perfOptions gives the route the chosen cruise settings, else those of the aircraft. Without an aircraft it has
+// none.
+func (b *routeBuilder) perfOptions(aircraft *AircraftInput, chosen *PerfOptions) error {
+	if aircraft == nil {
+		return nil
+	}
+	if chosen = SelectedPerfOptions(chosen); chosen != nil {
+		settings, msgs := CheckPerfOptions(*chosen, aircraft.CruiseProfiles)
+		if len(msgs) > 0 {
+			return &ValidationError{Messages: msgs}
+		}
+		b.preview.PerfOptions = &settings
+		return nil
+	}
+	settings, lost := resolvePerfOptions(aircraft)
+	if lost {
+		b.warn("cruise_setting_unavailable", "the aircraft type no longer has a preferred cruise setting")
+	}
+	b.preview.PerfOptions = settings
+	return nil
+}
+
 func (b *routeBuilder) legs(aircraft *AircraftInput) {
-	b.preview.FileCruiseSetting = b.text(b.plan.CruiseProfile, "the cruise setting in the .flightplan file")
 	var table []tablePoint
-	if aircraft != nil && b.preview.FileCruiseSetting != nil {
-		table = cruiseTable(aircraft, *b.preview.FileCruiseSetting)
+	if settings := b.preview.PerfOptions; aircraft != nil && settings != nil {
+		table = cruiseTable(aircraft, settings.Default)
 	}
 	for i, level := range b.plan.Levels {
 		from, to := b.plan.Points[i], b.plan.Points[i+1]
@@ -609,21 +635,24 @@ func (b *routeBuilder) legs(aircraft *AircraftInput) {
 			CourseDeg:   weather.InitialBearingDeg(from.Lat, from.Lon, to.Lat, to.Lon),
 		}
 		if aircraft != nil {
-			b.legTime(&leg, cruiseSpeed(table, aircraft.CruiseDefault.TASKt, leg.AltitudeFt))
+			b.legTime(&leg, aircraft, cruiseSpeed(table, aircraft.CruiseDefault.TASKt, leg.AltitudeFt))
 		}
 		b.preview.Legs = append(b.preview.Legs, leg)
 	}
 }
 
-func (b *routeBuilder) legTime(leg *RouteLeg, speed legSpeed) {
+func (b *routeBuilder) legTime(leg *RouteLeg, aircraft *AircraftInput, speed legSpeed) {
 	if speed.tasKt < minCruiseKt {
 		b.warn("no_cruise_speed", "the aircraft has no usable cruise speed, so no times are computed")
 		return
 	}
 	if speed.source == TASSourceDefault {
-		reason := "the file names no usable cruise setting"
-		if b.preview.FileCruiseSetting != nil {
-			reason = fmt.Sprintf("the aircraft has no usable cruise table for %q", *b.preview.FileCruiseSetting)
+		reason := "no cruise setting is chosen"
+		if key := aircraft.CruiseDefault.Profile; key != nil && !hasProfile(aircraft.CruiseProfiles, *key) {
+			reason = fmt.Sprintf("the default cruise profile %q of the aircraft type is not one of its tables", *key)
+		}
+		if settings := b.preview.PerfOptions; settings != nil {
+			reason = fmt.Sprintf("the aircraft has no usable cruise table for %q", settings.Default)
 		}
 		b.warn("cruise_profile_fallback", reason+", so the default cruise speed of the aircraft is used")
 	}

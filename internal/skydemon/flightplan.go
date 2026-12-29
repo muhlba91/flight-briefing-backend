@@ -36,8 +36,6 @@ type Level struct {
 type Plan struct {
 	// Registration is the aircraft of the file as written, or empty.
 	Registration string
-	// CruiseProfile is the cruise setting of the route as written, or empty.
-	CruiseProfile string
 	// ETD is the departure time of the file, or nil.
 	ETD *time.Time
 	// Points holds the departure, the points along the route and the destination.
@@ -91,7 +89,6 @@ func (f file) route(route *element, plan *Plan) *Error {
 	if rules, ok := route.attrs["Rules"]; ok && !strings.EqualFold(rules, "Vfr") {
 		return f.reject(codeUnsupportedRules, "is not planned under VFR; only VFR routes are supported")
 	}
-	plan.CruiseProfile = route.attrs["CruiseProfile"]
 	if raw, ok := route.attrs["Time"]; ok {
 		etd, rejection := f.filetime(raw)
 		if rejection != nil {

@@ -39,7 +39,6 @@ type CreateRouteFlightParams struct {
 
 // routeMeta is what of a route has no column of its own.
 type routeMeta struct {
-	CruiseSetting *string   `json:"cruise_setting,omitempty"`
 	Codes         []*string `json:"codes,omitempty"`
 	AlternateName *string   `json:"alternate_name,omitempty"`
 }
@@ -91,6 +90,9 @@ func (w *JobWorker) CreateRouteFlight(
 	b.points()
 	b.alternate(params.Route.AlternateICAO)
 	b.name()
+	if err = b.perfOptions(data.aircraft, params.Route.PerfOptions); err != nil {
+		return FlightDetail{}, err
+	}
 	b.legs(data.aircraft)
 	b.totals(&params.ETDUTC)
 	// with a time for the destination an alternate has one too, except one of which only the code is known
@@ -99,6 +101,9 @@ func (w *JobWorker) CreateRouteFlight(
 	}
 	stored := storedFromPreview(b.preview)
 	flight := newRouteFlight(userID, params, b.preview, stored.name)
+	if flight.PerfOptions, err = encodePerfOptions(b.preview.PerfOptions); err != nil {
+		return FlightDetail{}, err
+	}
 
 	var detail FlightDetail
 	var sequence int64
@@ -126,6 +131,7 @@ func (w *JobWorker) CreateRouteFlight(
 			AlternateIcao:  flight.AlternateIcao,
 			AlternateLat:   flight.AlternateLat,
 			AlternateLon:   flight.AlternateLon,
+			PerfOptions:    flight.PerfOptions,
 		})
 		if createErr != nil {
 			return fmt.Errorf("failed to create route flight: %w", createErr)
@@ -204,7 +210,6 @@ func newRouteFlight(
 func storedFromPreview(preview RoutePreview) storedRoute {
 	stored := storedRoute{
 		name: preview.Name,
-		meta: routeMeta{CruiseSetting: preview.FileCruiseSetting},
 	}
 	for i, p := range preview.Points {
 		waypoint := sqlc.ListRouteWaypointsRow{
@@ -354,11 +359,14 @@ func resolveStoredRoute(
 	flight sqlc.AppFlight,
 	aerodromes []sqlc.ListCurrentSeedAerodromesRow,
 	aircraft *AircraftInput,
-) RoutePreview {
-	b := &routeBuilder{aerodromes: aerodromes, preview: RoutePreview{Name: stored.name}}
-	if stored.meta.CruiseSetting != nil {
-		b.plan.CruiseProfile = *stored.meta.CruiseSetting
+) (RoutePreview, error) {
+	settings, err := DecodePerfOptions(flight.PerfOptions)
+	if err != nil {
+		return RoutePreview{}, err
 	}
+	b := &routeBuilder{aerodromes: aerodromes, preview: RoutePreview{
+		Name: stored.name, PerfOptions: settings, Warnings: []RouteWarning{},
+	}}
 	for i, w := range stored.waypoints {
 		b.plan.Points = append(b.plan.Points, skydemon.Point{Lat: w.Lat, Lon: w.Lon, Kind: w.Kind})
 		if i > 0 {
@@ -372,11 +380,19 @@ func resolveStoredRoute(
 		b.preview.Points = append(b.preview.Points, point)
 	}
 	b.preview.Alternate = b.storedAlternate(stored.meta.AlternateName, flight)
+	if settings != nil && aircraft != nil {
+		var lost []string
+		b.preview.PerfOptions, lost = effectivePerfOptions(*settings, aircraft)
+		for _, key := range lost {
+			b.warn("cruise_setting_unavailable",
+				fmt.Sprintf("the aircraft type no longer has the cruise setting %q", key))
+		}
+	}
 	b.legs(aircraft)
 	etd := flight.EtdUtc.UTC()
 	b.preview.ETDUTC = &etd
 	b.totals(&etd)
-	return b.preview
+	return b.preview, nil
 }
 
 // routeAerodrome is a departure, destination or alternate before its data is loaded.
@@ -445,7 +461,10 @@ func (s *Service) loadRouteInputs(
 		return loadedEvalInputs{}, err
 	}
 
-	route := resolveStoredRoute(stored, flight, aerodromes, inputs.aircraft)
+	route, err := resolveStoredRoute(stored, flight, aerodromes, inputs.aircraft)
+	if err != nil {
+		return loadedEvalInputs{}, err
+	}
 	inputs.route = &route
 	for _, ra := range routeAerodromes(route) {
 		ad, loadErr := s.loadRouteAerodrome(ctx, q, loadBundle, flight.UserID, ra)
@@ -555,7 +574,7 @@ func loadDetailRoute(
 			return RoutePreview{}, err
 		}
 	}
-	return resolveStoredRoute(stored, flight, aerodromes, aircraft), nil
+	return resolveStoredRoute(stored, flight, aerodromes, aircraft)
 }
 
 func routeEnd(icao, name *string, lat, lon *float64) *RouteEnd {

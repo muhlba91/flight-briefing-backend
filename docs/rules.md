@@ -36,11 +36,11 @@ The app shows a stored `green` as `purple` `stale` in these cases:
 - A run failed, apart from a refresh whose failure the server confirms in `refresh_failure` or the activity list reports first: the `green` then stays until its normal end. A refresh request changes no rating by itself: it stays when the request is refused for a cooldown (`refresh_cooldown`), a full queue (`briefing_queue_full`) or missing reference data (`reference_data_missing`), or is not sent because the app is offline. A refused session makes it `stale`, and in every other case what the next read of the flight reports counts.
 - A run has not been confirmed by the server for 2 minutes, or should have ended: 30 s after its `expires_at`, or at `expires_at` while offline.
 - Another briefing than the reported one is shown.
-- The profiles or reference data changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again.
-- A change of the departure time, aircraft or alternate got no answer and the flight has not been read since.
+- The profiles, cruise settings or reference data changed: `changed_profiles` is not empty, or minima or aircraft data were saved and the flight has not been read again.
+- A change of the departure time, aircraft, alternate or cruise settings got no answer and the flight has not been read since.
 - The device clock is skewed, or the session has expired.
 
-A briefing from before an answered change of the departure time, aircraft or alternate is removed, not shown as `stale`.
+A briefing from before an answered change of the departure time, aircraft, alternate or cruise settings is removed, not shown as `stale`.
 
 ## Refresh During a Weather Outage
 
@@ -49,7 +49,7 @@ A refresh of a shown briefing fails with `weather_unavailable`, writes no snapsh
 - At least one report fetch failed with an outage error, also a remembered one: the weather service could not be reached, answered with an error status or asked to wait, no request could start in time, or the fetch deadline passed.
 - No fetch failed with another error, such as unreadable text, another station or an answer above the size cap.
 - No answer of the run is news.
-- Nothing else the briefing was made with changed: departure time and window, also the window of the settings, aircraft and its data, minima, stations and their category, also a removed pin, reference data with its state and end date, and rules version. Since it was evaluated, the departure window did not end and the use of a METAR did not change with the time left to departure or arrival.
+- Nothing else the briefing was made with changed: departure time and window, also the window of the settings, aircraft and its data, cruise settings, also a briefing which records none, minima, stations and their category, also a removed pin, reference data with its state and end date, and rules version. Since it was evaluated, the departure window did not end and the use of a METAR did not change with the time left to departure or arrival.
 
 Each answer, cached or not, is compared per aerodrome and its role, station and report type with the input of the shown briefing. It is no news in these cases:
 
@@ -197,22 +197,35 @@ When a departure window has already ended (`etd_utc + etd_after_min < now_utc`),
 
 ## Changed Profiles
 
-A snapshot is rated with the personal minima, aircraft data and reference data of its time. Flight list and detail name in `changed_profiles` what differs from the latest snapshot ([`adr/0014-flight-answers-report-changed-profiles.md`](adr/0014-flight-answers-report-changed-profiles.md), [`adr/0018-changed-reference-data-counts-as-a-change.md`](adr/0018-changed-reference-data-counts-as-a-change.md)), and clients do not show a `green` while the list is not empty.
+A snapshot is rated with the personal minima, aircraft data, reference data and, for a route, cruise settings of its time. Flight list and detail name in `changed_profiles` what differs from the latest snapshot ([`adr/0014-flight-answers-report-changed-profiles.md`](adr/0014-flight-answers-report-changed-profiles.md), [`adr/0018-changed-reference-data-counts-as-a-change.md`](adr/0018-changed-reference-data-counts-as-a-change.md), [`adr/0022-flights-keep-their-own-cruise-settings.md`](adr/0022-flights-keep-their-own-cruise-settings.md)), and clients do not show a `green` while the list is not empty.
 
 - `personal_minima`: the hash of the current minima differs from the one in the snapshot, or minima exist now and the snapshot used the default values.
 - `aircraft`: the hash or the `unverified` state of the current aircraft type or registration revision differs from the snapshot. It is never set without a registration. Deleted registrations and types are resolved as in a refresh.
 - `reference_data`: the snapshot does not cite the current version of an enabled seed with its hash, or that version now ends before the date the snapshot used. A missing citation or date counts too. An extended end date is not reported.
+- `cruise_settings`: only for a route flight. The snapshot records no cruise settings, as one of an earlier version, or other ones than the flight has, or the flight of an earlier version has none stored yet, or it has one which the type of its registration no longer has.
 
 Without a snapshot the list is empty.
 
 ## Changing a Flight
 
-`PATCH /api/flights/{id}` changes the departure time, the aircraft and the alternate, besides name and description. Aerodrome, route files and departure window stay.
+`PATCH /api/flights/{id}` changes the departure time, the aircraft, the alternate and the [cruise settings](#cruise-settings), besides name and description. Aerodrome, route files and departure window stay.
 
-- A change is another departure time as an instant, another aircraft or another alternate code. `alternate_icao` of `null` or empty removes an alternate, also one of which only the position is known. The same values again change nothing.
+- A change is another departure time as an instant, another aircraft, another alternate code or other cruise settings. `alternate_icao` of `null` or empty removes an alternate, also one of which only the position is known. The same values again change nothing.
 - A change is checked like a new flight: the departure window has not ended, a route has an aircraft with a usable cruise speed, a quick check has no alternate, its aerodrome is in the reference data, and a newly chosen aircraft is active. An aircraft which stays may have been deleted since, as for a refresh. Without reference data the change is refused.
 - A new alternate gets its position and name as on creation of a route. Another code does not keep the name of the alternate before it.
 - A change queues a run by itself and cancels an active one. It removes the mark and hides every earlier snapshot, so no rating is shown until a run succeeds, also after a failed or canceled run and also when the old values are set again ([`adr/0016-a-changed-flight-hides-its-earlier-briefings.md`](adr/0016-a-changed-flight-hides-its-earlier-briefings.md)).
+
+## Cruise Settings
+
+A cruise setting is a key of `cruise_profiles.profiles` of the aircraft type, matched exactly. A route flight and an aircraft can hold 1 to 3 of them, one as the default, which sets all speeds and times ([`adr/0022-flights-keep-their-own-cruise-settings.md`](adr/0022-flights-keep-their-own-cruise-settings.md)). A quick check has none.
+
+- A new route flight copies the settings of the request, else the preferred ones of the registration, else `cruise_default.profile` of the type, else it has none, also when the type has tables. Settings with empty `options` and an empty `default` count like `null` in every request. The `.flightplan` file is not read for them.
+- A flight of an earlier version has no settings until its next refresh or edit which queues a run, which copies those of its aircraft. Until then `changed_profiles` lists `cruise_settings`. A flight which has none for another reason stays so until the pilot chooses.
+- A setting of the flight which the type no longer has is left out with a warning, and without the default one the flight uses the settings of its aircraft. The next refresh or edit which queues a run stores them, hides the earlier briefings as any changed setting and warns in its answer.
+- Saving a type, also by an import, removes preferred settings which it does not have from its registrations, and so does moving a registration to another type. Without the preferred default one, the whole preference is removed. The answer to the save warns.
+- `PUT /api/aircraft/registrations/{id}/perf-options` saves or removes the preferred settings. It adds no revision and changes no flight.
+- `PATCH /api/flights/{id}` with `perf_options` sets those, and `null` takes those of the aircraft again. Another aircraft of the same type keeps the settings. One of another type replaces them with its own, and the answer warns, unless the request sends settings.
+- Saving or importing a type warns when `cruise_default.profile` is not one of its cruise profiles.
 
 ## Route Briefing
 
@@ -226,19 +239,19 @@ A route flight rates its departure, destination and alternate, not the way betwe
 - Without an alternate nothing changes. An alternate which is the destination (same code or within 0.1 NM) is not rated again and is listed in `not_checked` without any effect on the rating.
 - A round trip rates its aerodrome twice, with findings, inputs and unchecked items of their own, told apart by `subject_role`. Stations are selected per aerodrome, `BRIEFING_MAX_STATIONS` applies to all of them together, and a shared station is fetched once.
 - After the departure window has ended, every `green` of all aerodromes is capped as for a quick check, also while the arrival is still ahead.
-- Changes since the mark compare by aerodrome, role and check.
+- Changes since the mark compare by aerodrome, role and check, and also name another cruise setting.
 
 ## Route Preview
 
 A preview of a SkyDemon route rates nothing. It gives distances and times, and says in `warnings` what it could not determine.
 
-- The `.flightplan` file alone decides positions, legs and levels. Aircraft, departure time and alternate of the request replace those of the file. A file with invalid XML, a DTD, another root element, no route, a duplicate element, a missing or invalid position, level or point type, an unknown leg type, no leg, more than 500 legs, 10,000 elements, 32 levels of nesting or 100 attributes on an element, rules other than VFR or a departure time before 2000-01-01 or after 2100-01-01 00:00 UTC is rejected with HTTP 422 and a code for the reason, as is a file above 2 MiB. Rejections name no content of the file.
+- The `.flightplan` file alone decides positions, legs and levels. Aircraft, departure time and alternate of the request replace those of the file, and the [cruise settings](#cruise-settings) those of the aircraft. A file with invalid XML, a DTD, another root element, no route, a duplicate element, a missing or invalid position, level or point type, an unknown leg type, no leg, more than 500 legs, 10,000 elements, 32 levels of nesting or 100 attributes on an element, rules other than VFR or a departure time before 2000-01-01 or after 2100-01-01 00:00 UTC is rejected with HTTP 422 and a code for the reason, as is a file above 2 MiB. Rejections name no content of the file.
 - The `.gpx` file adds names and codes only. Its points must be within 0.002 degrees of latitude and longitude of those of the `.flightplan` file. It may have one more point for the alternate, which is not a leg. A file with other points or another number of them is rejected with HTTP 422, and the limits on XML and size apply to it as well.
 - Departure, destination, alternate and the aerodromes along the route are taken from the reference data within 0.5 NM, and the one which the `.gpx` file names goes first. Aerodromes along the route are not landings.
 - A departure, destination or alternate without data keeps the code which the `.gpx` file gives an aerodrome, or else its coordinates, with a warning. When the reference data has that code at another place, the code is not used, also with a warning. An alternate chosen by its code takes the position of the reference data. Without data it takes the one of the file when the `.gpx` file gives that code to an aerodrome and the reference data has no aerodrome there. Otherwise only its code is known, without distance and time.
 - Warnings also cover a code which differs from the aerodrome at the point, more than one aerodrome within 0.5 NM of a departure, destination or alternate for which the `.gpx` file gives no aerodrome code, an alternate with the code of the destination or within 0.1 NM of it, and reference data which is not current at the departure time, or now when that time is missing or in the past.
-- Names, codes, the registration and the cruise setting of the files follow the rules of a flight title; others are left out with a warning.
+- Names, codes and the registration of the files follow the rules of a flight title; others are left out with a warning.
 - The aircraft is the requested one, else the active one which the file names, the preferred or the last used one, with a warning when the file names none of the user's. An unverified profile gives a warning, as does a preview without any aircraft, which has no times.
-- The speed of a leg comes from the cruise table of the cruise setting of the file, interpolated by the level of the leg, with the level taken as pressure altitude. Above the table the speed of its highest point is used with a warning, below it the one of its lowest point. Without a single usable table the default cruise speed applies, with a warning. Speeds below 10 kt are not used; without any other speed there are no times, with a warning.
+- The speed of a leg comes from the cruise table of the default cruise setting, never of another chosen one, interpolated by the level of the leg, with the level taken as pressure altitude. Above the table the speed of its highest point is used with a warning, below it the one of its lowest point. Without a usable table the default cruise speed applies, with a warning. Speeds below 10 kt are not used; without any other speed there are no times, with a warning.
 - Distances are great circles and courses are initial true courses. Times assume still air: wind is not included. The total and the alternate time round up to whole minutes; the alternate is flown at the speed of the last leg.
 - A departure time which is missing or in the past gives a warning and no arrival times.

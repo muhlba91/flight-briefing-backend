@@ -226,6 +226,22 @@ FROM app.registration r
 JOIN app.aircraft_type t ON t.id = r.type_id
 WHERE r.id = $1 AND r.user_id = $2 AND r.deleted_at IS NULL AND t.deleted_at IS NULL;
 
+-- name: GetRegistrationPerfOptions :one
+SELECT preferred_perf_options
+FROM app.registration
+WHERE id = $1 AND user_id = $2;
+
+-- name: SetRegistrationPerfOptions :exec
+UPDATE app.registration
+SET preferred_perf_options = sqlc.narg('preferred_perf_options')
+WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL;
+
+-- name: ListPreferredPerfOptionsByType :many
+SELECT id, registration, preferred_perf_options
+FROM app.registration
+WHERE type_id = $1 AND user_id = $2 AND deleted_at IS NULL AND preferred_perf_options IS NOT NULL
+ORDER BY registration;
+
 -- name: GetRegistrationByIDForUpdate :one
 SELECT id, user_id, registration, type_id, active, created_at
 FROM app.registration

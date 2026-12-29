@@ -8,14 +8,14 @@ RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor;
+    alternate_lat, alternate_lon, version_floor, perf_options;
 
 -- name: GetFlightByID :one
 SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 FROM app.flight
 WHERE id = $1 AND user_id = $2;
 
@@ -24,13 +24,13 @@ SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 FOR UPDATE;
 
 -- name: ListFlightsByUser :many
--- the detail of a flight reads the three changed flags here too, so that list and detail cannot differ
+-- the detail of a flight reads the four changed flags here too, so that list and detail cannot differ
 SELECT
     f.id,
     f.user_id,
@@ -147,7 +147,25 @@ SELECT
         JOIN reference.reference_version rv ON rv.id = sm.current_version_id AND rv.hash = sr.hash
             AND rv.valid_to >= (latest.computed ->> 'seed_valid_to')::date
         WHERE sr.snapshot_id = latest.id AND sr.kind = 'reference'
-    ))::boolean AS reference_data_changed
+    ))::boolean AS reference_data_changed,
+    -- a route briefing records the settings it used, also none; a missing record, other settings than the flight
+    -- has and a setting which the current type does not have count as a change
+    (latest.id IS NOT NULL AND f.route_id IS NOT NULL AND (
+        f.perf_options IS NULL
+        OR latest.flight_params -> 'perf_options' IS DISTINCT FROM f.perf_options
+        OR EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements_text(f.perf_options -> 'options') AS chosen(key)
+            WHERE NOT COALESCE((
+                SELECT jsonb_exists(tr.data -> 'cruise_profiles' -> 'profiles', chosen.key)
+                FROM app.registration r
+                JOIN app.aircraft_type_revision tr ON tr.type_id = r.type_id
+                WHERE r.id = f.registration_id AND r.user_id = f.user_id
+                ORDER BY tr.rev_no DESC
+                LIMIT 1
+            ), false)
+        )
+    ))::boolean AS cruise_settings_changed
 FROM app.flight f
 LEFT JOIN app.briefing_snapshot latest
     ON latest.flight_id = f.id
@@ -260,7 +278,7 @@ RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor;
+    alternate_lat, alternate_lon, version_floor, perf_options;
 
 -- name: UnmarkFlightBriefed :one
 UPDATE app.flight
@@ -272,7 +290,7 @@ RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor;
+    alternate_lat, alternate_lon, version_floor, perf_options;
 
 -- name: UpdateFlight :one
 -- changed removes the mark and hides every snapshot which the flight has, without comparing times
@@ -284,6 +302,7 @@ SET title = sqlc.narg('title'),
     alternate_icao = sqlc.narg('alternate_icao'),
     alternate_lat = sqlc.narg('alternate_lat'),
     alternate_lon = sqlc.narg('alternate_lon'),
+    perf_options = sqlc.narg('perf_options'),
     briefed_snapshot_id = CASE WHEN sqlc.arg('changed')::boolean THEN NULL ELSE f.briefed_snapshot_id END,
     briefed_at = CASE WHEN sqlc.arg('changed')::boolean THEN NULL ELSE f.briefed_at END,
     version_floor = CASE
@@ -300,7 +319,29 @@ RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor;
+    alternate_lat, alternate_lon, version_floor, perf_options;
+
+-- name: SetFlightPerfOptions :one
+-- changed removes the mark and hides every snapshot which the flight has, as for any changed flight
+UPDATE app.flight AS f
+SET perf_options = sqlc.narg('perf_options'),
+    briefed_snapshot_id = CASE WHEN sqlc.arg('changed')::boolean THEN NULL ELSE f.briefed_snapshot_id END,
+    briefed_at = CASE WHEN sqlc.arg('changed')::boolean THEN NULL ELSE f.briefed_at END,
+    version_floor = CASE
+        WHEN sqlc.arg('changed')::boolean
+        THEN COALESCE(
+            (SELECT MAX(bs.version_no) FROM app.briefing_snapshot bs WHERE bs.flight_id = f.id),
+            f.version_floor
+        )
+        ELSE f.version_floor
+    END,
+    updated_at = now()
+WHERE f.id = sqlc.arg('id') AND f.user_id = sqlc.arg('user_id')
+RETURNING
+    id, user_id, title, route_id, target_aerodrome, etd_utc,
+    etd_before_min, etd_after_min, alternate_icao, registration_id,
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor, perf_options;
 
 -- name: DeleteFlightByID :execrows
 DELETE FROM app.flight
@@ -319,14 +360,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
 -- name: CreateRouteFlight :one
 INSERT INTO app.flight (
     id, user_id, title, route_id, etd_utc, etd_before_min, etd_after_min, registration_id,
-    description, alternate_icao, alternate_lat, alternate_lon
+    description, alternate_icao, alternate_lat, alternate_lon, perf_options
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor;
+    alternate_lat, alternate_lon, version_floor, perf_options;
 
 -- name: GetRoute :one
 -- the files are not read: no answer and no briefing needs their content

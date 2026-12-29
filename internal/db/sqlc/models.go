@@ -125,6 +125,7 @@ type AppFlight struct {
 	AlternateLat      *float64   `json:"alternate_lat"`
 	AlternateLon      *float64   `json:"alternate_lon"`
 	VersionFloor      *int32     `json:"version_floor"`
+	PerfOptions       []byte     `json:"perf_options"`
 }
 
 type AppFlightBriefingSequence struct {
@@ -174,13 +175,14 @@ type AppPilotProfileRevision struct {
 }
 
 type AppRegistration struct {
-	ID           uuid.UUID  `json:"id"`
-	UserID       uuid.UUID  `json:"user_id"`
-	Registration string     `json:"registration"`
-	TypeID       uuid.UUID  `json:"type_id"`
-	Active       bool       `json:"active"`
-	CreatedAt    time.Time  `json:"created_at"`
-	DeletedAt    *time.Time `json:"deleted_at"`
+	ID                   uuid.UUID  `json:"id"`
+	UserID               uuid.UUID  `json:"user_id"`
+	Registration         string     `json:"registration"`
+	TypeID               uuid.UUID  `json:"type_id"`
+	Active               bool       `json:"active"`
+	CreatedAt            time.Time  `json:"created_at"`
+	DeletedAt            *time.Time `json:"deleted_at"`
+	PreferredPerfOptions []byte     `json:"preferred_perf_options"`
 }
 
 type AppRegistrationRevision struct {

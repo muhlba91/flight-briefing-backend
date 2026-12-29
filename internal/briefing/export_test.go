@@ -71,7 +71,7 @@ func EndGreenAtDeparturePhaseForTest(findings []Finding, ad AerodromeEvalInput, 
 
 // CruiseSpeedForTest exposes cruiseTable and cruiseSpeed for tests.
 // aircraft: Cruise data of the type.
-// setting: Cruise setting of a route file.
+// setting: Key of a cruise profile.
 // altitudeFt: Level of a leg in feet.
 func CruiseSpeedForTest(aircraft *AircraftInput, setting string, altitudeFt int) (float64, string, bool) {
 	speed := cruiseSpeed(cruiseTable(aircraft, setting), aircraft.CruiseDefault.TASKt, altitudeFt)

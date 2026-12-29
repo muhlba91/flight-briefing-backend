@@ -124,6 +124,10 @@ func (s *Service) evaluateLoaded(
 		inputs.effectiveAfter,
 		inputs.aircraft,
 	)
+	// also without any, so that a briefing which records none is known as an older one
+	if inputs.route != nil {
+		flightParams[fieldPerfOptions] = inputs.route.PerfOptions
+	}
 	return evaluatedFlight{
 		evalRes:      evalRes,
 		flightParams: flightParams,
@@ -153,6 +157,7 @@ func flightBriefingInputsEqual(a, b sqlc.AppFlight) bool {
 		strPtrEqual(a.TargetAerodrome, b.TargetAerodrome) &&
 		uuidPtrEqual(a.RouteID, b.RouteID) &&
 		strPtrEqual(a.AlternateIcao, b.AlternateIcao) &&
+		samePerfOptions(a.PerfOptions, b.PerfOptions) &&
 		float64PtrEqual(a.AlternateLat, b.AlternateLat) &&
 		float64PtrEqual(a.AlternateLon, b.AlternateLon)
 }
@@ -264,12 +269,13 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		Refreshing:              isRefreshing(r.LatestSnapshotID, job),
 		RefreshFailed:           failure != nil,
 		RefreshFailure:          failure,
-		ChangedProfiles:         changedProfiles(r.MinimaChanged, r.AircraftChanged, r.ReferenceDataChanged),
+		ChangedProfiles: changedProfiles(
+			r.MinimaChanged, r.AircraftChanged, r.ReferenceDataChanged, r.CruiseSettingsChanged),
 	}
 }
 
 // changedProfiles is never nil, so that the answer carries an empty list.
-func changedProfiles(minima, aircraft, referenceData bool) []string {
+func changedProfiles(minima, aircraft, referenceData, cruiseSettings bool) []string {
 	changed := []string{}
 	if minima {
 		changed = append(changed, ChangedProfilePersonalMinima)
@@ -279,6 +285,9 @@ func changedProfiles(minima, aircraft, referenceData bool) []string {
 	}
 	if referenceData {
 		changed = append(changed, ChangedProfileReferenceData)
+	}
+	if cruiseSettings {
+		changed = append(changed, ChangedProfileCruiseSettings)
 	}
 	return changed
 }
@@ -1160,7 +1169,7 @@ func loadFlightDetailInTx(
 		return FlightDetail{}, ErrFlightNotFound
 	}
 	summary.ChangedProfiles = changedProfiles(
-		rows[0].MinimaChanged, rows[0].AircraftChanged, rows[0].ReferenceDataChanged)
+		rows[0].MinimaChanged, rows[0].AircraftChanged, rows[0].ReferenceDataChanged, rows[0].CruiseSettingsChanged)
 	summary.Departure, summary.Destination = listedRouteEnds(rows[0])
 
 	var route *RoutePreview
@@ -1372,20 +1381,36 @@ func loadAircraftInput(
 		return nil, fmt.Errorf("failed to decode aircraft type revision data: %w", err)
 	}
 
+	var regData profiles.RegistrationData
+	if err = json.Unmarshal(regRev.Data, &regData); err != nil {
+		return nil, fmt.Errorf("failed to decode registration revision data: %w", err)
+	}
+	rawPreferred, err := q.GetRegistrationPerfOptions(ctx, sqlc.GetRegistrationPerfOptionsParams{
+		ID: reg.id, UserID: userID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the preferred cruise settings: %w", err)
+	}
+	preferred, err := DecodePerfOptions(rawPreferred)
+	if err != nil {
+		return nil, err
+	}
 	return &AircraftInput{
-		RegistrationID:     reg.id,
-		Registration:       reg.regCode,
-		TypeCode:           reg.typCode,
-		TypeName:           reg.typName,
-		TypeRevID:          typeRev.ID,
-		TypeRevHash:        typeRev.DataHash,
-		TypeUnverified:     typeRev.Status == statusUnverified,
-		RegRevID:           regRev.ID,
-		RegRevHash:         regRev.DataHash,
-		RegUnverified:      regRev.Status == statusUnverified,
-		MaxDemoCrosswindKt: typeData.Limitations.MaxDemonstratedCrosswindKt,
-		CruiseDefault:      typeData.CruiseDefault,
-		CruiseProfiles:     typeData.CruiseProfiles,
+		TypeID:               reg.typeID,
+		PreferredPerfOptions: preferred,
+		RegistrationID:       reg.id,
+		Registration:         reg.regCode,
+		TypeCode:             reg.typCode,
+		TypeName:             reg.typName,
+		TypeRevID:            typeRev.ID,
+		TypeRevHash:          typeRev.DataHash,
+		TypeUnverified:       typeRev.Status == statusUnverified,
+		RegRevID:             regRev.ID,
+		RegRevHash:           regRev.DataHash,
+		RegUnverified:        regRev.Status == statusUnverified,
+		MaxDemoCrosswindKt:   typeData.Limitations.MaxDemonstratedCrosswindKt,
+		CruiseDefault:        typeData.CruiseDefault,
+		CruiseProfiles:       typeData.CruiseProfiles,
 	}, nil
 }
 
@@ -1639,6 +1664,9 @@ func validateCreateQuickCheckParams(params CreateQuickCheckParams) (CreateQuickC
 	if params.AlternateICAO != nil && *params.AlternateICAO != "" {
 		msgs = append(msgs, alternateWithoutRoute()...)
 	}
+	if SelectedPerfOptions(params.PerfOptions) != nil {
+		msgs = append(msgs, perfOptionsWithoutRoute()...)
+	}
 	msgs = appendETDValidation(msgs, params.ETDUTC)
 	msgs = appendETDWindowValidation(msgs, fieldETDBeforeMin, params.ETDBeforeMin)
 	msgs = appendETDWindowValidation(msgs, fieldETDAfterMin, params.ETDAfterMin)
@@ -1784,6 +1812,11 @@ func noCruiseSpeed() []profiles.Message {
 func alternateWithoutRoute() []profiles.Message {
 	return invalidText(fieldAlternateICAO, "alternate_without_route",
 		"only a route can have an alternate, remove alternate_icao")
+}
+
+func perfOptionsWithoutRoute() []profiles.Message {
+	return invalidText(fieldPerfOptions, "perf_options_without_route",
+		"only a route can have cruise settings, remove perf_options")
 }
 
 func mapSeedRunways(rows []sqlc.ReferenceRunway) []crosswind.Runway {

@@ -102,6 +102,7 @@ func routeAircraftData() api.AircraftTypeData {
 	data.CruiseProfiles = &api.AircraftTypeCruiseProfiles{Profiles: &map[string]api.AircraftCruiseProfile{
 		"65_performance": {Label: strPtr("65 % performance"), Points: &points},
 	}}
+	data.CruiseDefault.Profile = strPtr("65_performance")
 	return data
 }
 
@@ -639,49 +640,35 @@ func TestPreviewRoute_SpeedWarnings(t *testing.T) {
 	send := e.signIn(e.ctx, t, "speed")
 	e.routeAircraft(t, "ZZT", "ZZ-TST1", true, true)
 
+	// the setting of the file is not read
 	preview := previewRoute(t, send, map[string]any{
-		"flightplan_xml": strings.ReplaceAll(routePlan(""), "65 % - Performance", "40 %"),
+		"flightplan_xml": strings.ReplaceAll(routePlan(routeTime), "65 % - Performance", "40 %"),
 	})
-	assert.InDelta(t, 114, *preview.Legs[0].TasKt, 1e-9)
-	assert.Equal(t, api.RouteTASSourceAircraftCruiseDefault, *preview.Legs[0].TasSource)
-	assert.Equal(t, 18, *preview.Totals.EteMin)
-	assert.Equal(t, "40 %", *preview.FileCruiseSetting)
-	assert.Contains(t, preview.Warnings, api.RouteWarning{
-		Code:    api.RouteWarningCodeCruiseProfileFallback,
-		Message: `the aircraft has no usable cruise table for "40 %", so the default cruise speed of the aircraft is used`,
-	})
+	assert.InDelta(t, 105, *preview.Legs[0].TasKt, 1e-9)
+	assert.Equal(t, "65_performance", preview.PerfOptions.Default)
+	assert.Empty(t, preview.Warnings)
 
 	preview = previewRoute(t, send, map[string]any{
-		"flightplan_xml": strings.ReplaceAll(routePlan(""), `CruiseProfile="65 % - Performance"`, ""),
-	})
-	assert.Nil(t, preview.FileCruiseSetting)
-	assert.Contains(t, preview.Warnings, api.RouteWarning{
-		Code:    api.RouteWarningCodeCruiseProfileFallback,
-		Message: "the file names no usable cruise setting, so the default cruise speed of the aircraft is used",
-	})
-
-	preview = previewRoute(t, send, map[string]any{
-		"flightplan_xml": strings.ReplaceAll(routePlan(""), `Level="6000"`, `Level="FL095"`),
+		"flightplan_xml": strings.ReplaceAll(routePlan(routeTime), `Level="6000"`, `Level="FL095"`),
 	})
 	assert.InDelta(t, 130, *preview.Legs[1].TasKt, 1e-9)
 	assert.Equal(t, api.RouteTASSourceCruiseProfileClamped, *preview.Legs[1].TasSource)
 	assert.Contains(t, warningCodes(preview), api.RouteWarningCodeAltitudeOutsideCruiseTable)
 }
 
-func TestPreviewRoute_UnusableCruiseSetting(t *testing.T) {
+func TestPreviewRoute_WithoutCruiseSetting(t *testing.T) {
 	e := newJobsEnv(t, nil)
 	send := e.signIn(e.ctx, t, "setting")
-	e.routeAircraft(t, "ZZT", "ZZ-TST1", true, true)
+	e.createAircraft(t, "ZZT", "ZZ-TST1", true, true, sampleAircraftTypeData(17))
 
-	preview := previewRoute(t, send, map[string]any{
-		"flightplan_xml": strings.ReplaceAll(routePlan(""), "65 % - Performance", "65 % -&#10;Performance"),
-	})
+	preview := previewRoute(t, send, map[string]any{"flightplan_xml": routePlan(routeTime)})
 
-	assert.Nil(t, preview.FileCruiseSetting)
+	assert.Nil(t, preview.PerfOptions)
 	assert.Equal(t, api.RouteTASSourceAircraftCruiseDefault, *preview.Legs[0].TasSource)
+	assert.Equal(t, 18, *preview.Totals.EteMin)
 	assert.Contains(t, preview.Warnings, api.RouteWarning{
-		Code:    api.RouteWarningCodeInvalidName,
-		Message: "the cruise setting in the .flightplan file cannot be used and is left out",
+		Code:    api.RouteWarningCodeCruiseProfileFallback,
+		Message: "no cruise setting is chosen, so the default cruise speed of the aircraft is used",
 	})
 }
 

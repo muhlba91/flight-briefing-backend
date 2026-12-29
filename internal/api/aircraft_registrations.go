@@ -407,6 +407,114 @@ func (h Handler) DeleteRegistration(
 	return DeleteRegistration204Response{}, nil
 }
 
+// SetRegistrationPerfOptions sets or removes the preferred cruise settings of a registration without a revision.
+// ctx: The request context.
+// request: The registration identifier and the settings.
+func (h Handler) SetRegistrationPerfOptions(
+	ctx context.Context,
+	request SetRegistrationPerfOptionsRequestObject,
+) (SetRegistrationPerfOptionsResponseObject, error) {
+	sess, ok := h.requireSession(ctx)
+	if !ok {
+		return SetRegistrationPerfOptions401JSONResponse{
+			ErrorResponseJSONResponse: statusErrorResp(http.StatusUnauthorized),
+		}, nil
+	}
+	if request.Body == nil {
+		return SetRegistrationPerfOptionsdefaultJSONResponse{
+			Body:       statusError(http.StatusBadRequest),
+			StatusCode: http.StatusBadRequest,
+		}, nil
+	}
+
+	// a missing field must not remove the preference
+	if !request.Body.PerfOptions.Set {
+		field := "perf_options"
+		return SetRegistrationPerfOptions422JSONResponse{
+			ValidationErrorResponseJSONResponse: validationError([]profiles.Message{{
+				Severity: profiles.SeverityError, Code: "required", Field: &field,
+				Message: "give perf_options, or null to remove the preferred settings",
+			}}),
+		}, nil
+	}
+
+	var detail RegistrationDetail
+	var msgs []profiles.Message
+	save := func() error {
+		return db.WithTx(ctx, h.pool, func(txCtx context.Context, tx pgx.Tx) error {
+			q := sqlc.New(tx)
+			var saveErr error
+			msgs, saveErr = savePerfOptionsTx(
+				txCtx, q, request.Id, sess.UserID,
+				briefing.SelectedPerfOptions((*briefing.PerfOptions)(request.Body.PerfOptions.Value)))
+			if saveErr != nil || len(msgs) > 0 {
+				return saveErr
+			}
+			detail, saveErr = loadOwnRegistration(txCtx, q, request.Id, sess.UserID)
+			return saveErr
+		})
+	}
+	err := save()
+	// a new transaction locks the new type in order
+	if errors.Is(err, errRegistrationMoved) {
+		err = save()
+	}
+	switch {
+	case errors.Is(err, errNotFound):
+		return SetRegistrationPerfOptions404JSONResponse(statusError(http.StatusNotFound)), nil
+	case err != nil:
+		h.log().ErrorContext(ctx, "failed to save the preferred cruise settings", slog.Any(logging.KeyError, err))
+		return SetRegistrationPerfOptionsdefaultJSONResponse{
+			Body:       statusError(failureStatus(err)),
+			StatusCode: failureStatus(err),
+		}, nil
+	case len(msgs) > 0:
+		return SetRegistrationPerfOptions422JSONResponse{
+			ValidationErrorResponseJSONResponse: validationError(msgs),
+		}, nil
+	}
+	return SetRegistrationPerfOptions200JSONResponse(detail), nil
+}
+
+// savePerfOptionsTx stores the settings which the current type of the registration can take, else returns why not.
+func savePerfOptionsTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	regID, userID uuid.UUID,
+	settings *briefing.PerfOptions,
+) ([]profiles.Message, error) {
+	reg, err := lockTypeAndRegistration(ctx, q, regID, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	var raw []byte
+	if settings != nil {
+		rev, revErr := q.GetLatestAircraftTypeRevisionIncludingDeleted(
+			ctx, sqlc.GetLatestAircraftTypeRevisionIncludingDeletedParams{TypeID: reg.TypeID, UserID: userID})
+		if revErr != nil {
+			return nil, fmt.Errorf("failed to load the aircraft type revision: %w", revErr)
+		}
+		var data profiles.AircraftTypeData
+		if err = json.Unmarshal(rev.Data, &data); err != nil {
+			return nil, fmt.Errorf("failed to decode aircraft type revision data: %w", err)
+		}
+		checked, msgs := briefing.CheckPerfOptions(*settings, data.CruiseProfiles)
+		if len(msgs) > 0 {
+			return msgs, nil
+		}
+		if raw, err = json.Marshal(checked); err != nil {
+			return nil, fmt.Errorf("failed to encode the cruise settings: %w", err)
+		}
+	}
+	if err = q.SetRegistrationPerfOptions(ctx, sqlc.SetRegistrationPerfOptionsParams{
+		PreferredPerfOptions: raw, ID: regID, UserID: userID,
+	}); err != nil {
+		return nil, fmt.Errorf("failed to save the cruise settings: %w", err)
+	}
+	return nil, nil
+}
+
 // ConfirmRegistrationRevision confirms the named revision of a registration if it is the latest unverified revision.
 // ctx: The request context.
 // request: The registration identifier and revision number.
@@ -500,7 +608,20 @@ func loadRegistrationDetail(
 	} else if !errors.Is(lcErr, pgx.ErrNoRows) {
 		return RegistrationDetail{}, fmt.Errorf("failed to load last confirmed registration revision: %w", lcErr)
 	}
-	return buildRegistrationDetail(rv, revs, lastConfirmed, isPreferred, msgs)
+	detail, err := buildRegistrationDetail(rv, revs, lastConfirmed, isPreferred, msgs)
+	if err != nil {
+		return RegistrationDetail{}, err
+	}
+	raw, err := q.GetRegistrationPerfOptions(ctx, sqlc.GetRegistrationPerfOptionsParams{ID: rv.ID, UserID: userID})
+	if err != nil {
+		return RegistrationDetail{}, fmt.Errorf("failed to load the preferred cruise settings: %w", err)
+	}
+	settings, err := briefing.DecodePerfOptions(raw)
+	if err != nil {
+		return RegistrationDetail{}, err
+	}
+	detail.PreferredPerfOptions = (*PerfOptions)(settings)
+	return detail, nil
 }
 
 func buildRegistrationDetail(
@@ -631,4 +752,44 @@ func compareRegistrationDetail(a, b RegistrationDetail) int {
 		return 1
 	}
 	return strings.Compare(a.Registration, b.Registration)
+}
+
+var errRegistrationMoved = errors.New("the registration moved to another type")
+
+// lockTypeAndRegistration locks the type before the registration, the order of a save of either, so that no new
+// revision of the type can lose a setting between its check and the write.
+func lockTypeAndRegistration(
+	ctx context.Context,
+	q *sqlc.Queries,
+	regID, userID uuid.UUID,
+) (sqlc.GetRegistrationByIDForNoKeyUpdateRow, error) {
+	var none sqlc.GetRegistrationByIDForNoKeyUpdateRow
+	seen, err := q.GetRegistrationByID(ctx, sqlc.GetRegistrationByIDParams{ID: regID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return none, errNotFound
+	}
+	if err != nil {
+		return none, fmt.Errorf("failed to load registration: %w", err)
+	}
+	// a deleted type takes no new revision, so it needs no lock
+	_, err = q.GetAircraftTypeByIDForShare(ctx, sqlc.GetAircraftTypeByIDForShareParams{
+		ID: seen.TypeID, UserID: userID,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return none, fmt.Errorf("failed to lock aircraft type: %w", err)
+	}
+	reg, err := q.GetRegistrationByIDForNoKeyUpdate(ctx, sqlc.GetRegistrationByIDForNoKeyUpdateParams{
+		ID: regID, UserID: userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return none, errNotFound
+	}
+	if err != nil {
+		return none, fmt.Errorf("failed to lock registration: %w", err)
+	}
+	// moved to another type while waiting: do not lock that type out of order
+	if reg.TypeID != seen.TypeID {
+		return none, errRegistrationMoved
+	}
+	return reg, nil
 }

@@ -54,7 +54,6 @@ func TestParseFlightPlan(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, "ZZ-TST1", plan.Registration)
-			assert.Equal(t, "65 %", plan.CruiseProfile)
 			require.NotNil(t, plan.ETD)
 			assert.Equal(t, time.Date(2026, time.December, 26, 10, 0, 0, 0, time.UTC), *plan.ETD)
 			require.Len(t, plan.Points, 3)

@@ -22,7 +22,7 @@ RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 `
 
 type CreateQuickCheckFlightParams struct {
@@ -71,6 +71,7 @@ func (q *Queries) CreateQuickCheckFlight(ctx context.Context, arg CreateQuickChe
 		&i.AlternateLat,
 		&i.AlternateLon,
 		&i.VersionFloor,
+		&i.PerfOptions,
 	)
 	return i, err
 }
@@ -112,14 +113,14 @@ func (q *Queries) CreateRoute(ctx context.Context, arg CreateRouteParams) error 
 const createRouteFlight = `-- name: CreateRouteFlight :one
 INSERT INTO app.flight (
     id, user_id, title, route_id, etd_utc, etd_before_min, etd_after_min, registration_id,
-    description, alternate_icao, alternate_lat, alternate_lon
+    description, alternate_icao, alternate_lat, alternate_lon, perf_options
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 `
 
 type CreateRouteFlightParams struct {
@@ -135,6 +136,7 @@ type CreateRouteFlightParams struct {
 	AlternateIcao  *string    `json:"alternate_icao"`
 	AlternateLat   *float64   `json:"alternate_lat"`
 	AlternateLon   *float64   `json:"alternate_lon"`
+	PerfOptions    []byte     `json:"perf_options"`
 }
 
 func (q *Queries) CreateRouteFlight(ctx context.Context, arg CreateRouteFlightParams) (AppFlight, error) {
@@ -151,6 +153,7 @@ func (q *Queries) CreateRouteFlight(ctx context.Context, arg CreateRouteFlightPa
 		arg.AlternateIcao,
 		arg.AlternateLat,
 		arg.AlternateLon,
+		arg.PerfOptions,
 	)
 	var i AppFlight
 	err := row.Scan(
@@ -174,6 +177,7 @@ func (q *Queries) CreateRouteFlight(ctx context.Context, arg CreateRouteFlightPa
 		&i.AlternateLat,
 		&i.AlternateLon,
 		&i.VersionFloor,
+		&i.PerfOptions,
 	)
 	return i, err
 }
@@ -329,7 +333,7 @@ SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 `
@@ -363,6 +367,7 @@ func (q *Queries) GetFlightByID(ctx context.Context, arg GetFlightByIDParams) (A
 		&i.AlternateLat,
 		&i.AlternateLon,
 		&i.VersionFloor,
+		&i.PerfOptions,
 	)
 	return i, err
 }
@@ -372,7 +377,7 @@ SELECT
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 FROM app.flight
 WHERE id = $1 AND user_id = $2
 FOR UPDATE
@@ -407,6 +412,7 @@ func (q *Queries) GetFlightByIDForUpdate(ctx context.Context, arg GetFlightByIDF
 		&i.AlternateLat,
 		&i.AlternateLon,
 		&i.VersionFloor,
+		&i.PerfOptions,
 	)
 	return i, err
 }
@@ -576,7 +582,25 @@ SELECT
         JOIN reference.reference_version rv ON rv.id = sm.current_version_id AND rv.hash = sr.hash
             AND rv.valid_to >= (latest.computed ->> 'seed_valid_to')::date
         WHERE sr.snapshot_id = latest.id AND sr.kind = 'reference'
-    ))::boolean AS reference_data_changed
+    ))::boolean AS reference_data_changed,
+    -- a route briefing records the settings it used, also none; a missing record, other settings than the flight
+    -- has and a setting which the current type does not have count as a change
+    (latest.id IS NOT NULL AND f.route_id IS NOT NULL AND (
+        f.perf_options IS NULL
+        OR latest.flight_params -> 'perf_options' IS DISTINCT FROM f.perf_options
+        OR EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements_text(f.perf_options -> 'options') AS chosen(key)
+            WHERE NOT COALESCE((
+                SELECT jsonb_exists(tr.data -> 'cruise_profiles' -> 'profiles', chosen.key)
+                FROM app.registration r
+                JOIN app.aircraft_type_revision tr ON tr.type_id = r.type_id
+                WHERE r.id = f.registration_id AND r.user_id = f.user_id
+                ORDER BY tr.rev_no DESC
+                LIMIT 1
+            ), false)
+        )
+    ))::boolean AS cruise_settings_changed
 FROM app.flight f
 LEFT JOIN app.briefing_snapshot latest
     ON latest.flight_id = f.id
@@ -680,9 +704,10 @@ type ListFlightsByUserRow struct {
 	MinimaChanged               bool       `json:"minima_changed"`
 	AircraftChanged             bool       `json:"aircraft_changed"`
 	ReferenceDataChanged        bool       `json:"reference_data_changed"`
+	CruiseSettingsChanged       bool       `json:"cruise_settings_changed"`
 }
 
-// the detail of a flight reads the three changed flags here too, so that list and detail cannot differ
+// the detail of a flight reads the four changed flags here too, so that list and detail cannot differ
 func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserParams) ([]ListFlightsByUserRow, error) {
 	rows, err := q.db.Query(ctx, listFlightsByUser, arg.UserID, arg.Limit, arg.FlightID)
 	if err != nil {
@@ -742,6 +767,7 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.MinimaChanged,
 			&i.AircraftChanged,
 			&i.ReferenceDataChanged,
+			&i.CruiseSettingsChanged,
 		); err != nil {
 			return nil, err
 		}
@@ -845,7 +871,7 @@ RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 `
 
 type MarkFlightBriefedParams struct {
@@ -884,6 +910,71 @@ func (q *Queries) MarkFlightBriefed(ctx context.Context, arg MarkFlightBriefedPa
 		&i.AlternateLat,
 		&i.AlternateLon,
 		&i.VersionFloor,
+		&i.PerfOptions,
+	)
+	return i, err
+}
+
+const setFlightPerfOptions = `-- name: SetFlightPerfOptions :one
+UPDATE app.flight AS f
+SET perf_options = $1,
+    briefed_snapshot_id = CASE WHEN $2::boolean THEN NULL ELSE f.briefed_snapshot_id END,
+    briefed_at = CASE WHEN $2::boolean THEN NULL ELSE f.briefed_at END,
+    version_floor = CASE
+        WHEN $2::boolean
+        THEN COALESCE(
+            (SELECT MAX(bs.version_no) FROM app.briefing_snapshot bs WHERE bs.flight_id = f.id),
+            f.version_floor
+        )
+        ELSE f.version_floor
+    END,
+    updated_at = now()
+WHERE f.id = $3 AND f.user_id = $4
+RETURNING
+    id, user_id, title, route_id, target_aerodrome, etd_utc,
+    etd_before_min, etd_after_min, alternate_icao, registration_id,
+    keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
+    alternate_lat, alternate_lon, version_floor, perf_options
+`
+
+type SetFlightPerfOptionsParams struct {
+	PerfOptions []byte    `json:"perf_options"`
+	Changed     bool      `json:"changed"`
+	ID          uuid.UUID `json:"id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+// changed removes the mark and hides every snapshot which the flight has, as for any changed flight
+func (q *Queries) SetFlightPerfOptions(ctx context.Context, arg SetFlightPerfOptionsParams) (AppFlight, error) {
+	row := q.db.QueryRow(ctx, setFlightPerfOptions,
+		arg.PerfOptions,
+		arg.Changed,
+		arg.ID,
+		arg.UserID,
+	)
+	var i AppFlight
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.RouteID,
+		&i.TargetAerodrome,
+		&i.EtdUtc,
+		&i.EtdBeforeMin,
+		&i.EtdAfterMin,
+		&i.AlternateIcao,
+		&i.RegistrationID,
+		&i.Keep,
+		&i.KeepUntil,
+		&i.BriefedSnapshotID,
+		&i.BriefedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+		&i.AlternateLat,
+		&i.AlternateLon,
+		&i.VersionFloor,
+		&i.PerfOptions,
 	)
 	return i, err
 }
@@ -898,7 +989,7 @@ RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 `
 
 type UnmarkFlightBriefedParams struct {
@@ -930,6 +1021,7 @@ func (q *Queries) UnmarkFlightBriefed(ctx context.Context, arg UnmarkFlightBrief
 		&i.AlternateLat,
 		&i.AlternateLon,
 		&i.VersionFloor,
+		&i.PerfOptions,
 	)
 	return i, err
 }
@@ -943,10 +1035,11 @@ SET title = $1,
     alternate_icao = $5,
     alternate_lat = $6,
     alternate_lon = $7,
-    briefed_snapshot_id = CASE WHEN $8::boolean THEN NULL ELSE f.briefed_snapshot_id END,
-    briefed_at = CASE WHEN $8::boolean THEN NULL ELSE f.briefed_at END,
+    perf_options = $8,
+    briefed_snapshot_id = CASE WHEN $9::boolean THEN NULL ELSE f.briefed_snapshot_id END,
+    briefed_at = CASE WHEN $9::boolean THEN NULL ELSE f.briefed_at END,
     version_floor = CASE
-        WHEN $8::boolean
+        WHEN $9::boolean
         THEN COALESCE(
             (SELECT MAX(bs.version_no) FROM app.briefing_snapshot bs WHERE bs.flight_id = f.id),
             f.version_floor
@@ -954,12 +1047,12 @@ SET title = $1,
         ELSE f.version_floor
     END,
     updated_at = now()
-WHERE f.id = $9 AND f.user_id = $10
+WHERE f.id = $10 AND f.user_id = $11
 RETURNING
     id, user_id, title, route_id, target_aerodrome, etd_utc,
     etd_before_min, etd_after_min, alternate_icao, registration_id,
     keep, keep_until, briefed_snapshot_id, briefed_at, created_at, updated_at, description,
-    alternate_lat, alternate_lon, version_floor
+    alternate_lat, alternate_lon, version_floor, perf_options
 `
 
 type UpdateFlightParams struct {
@@ -970,6 +1063,7 @@ type UpdateFlightParams struct {
 	AlternateIcao  *string    `json:"alternate_icao"`
 	AlternateLat   *float64   `json:"alternate_lat"`
 	AlternateLon   *float64   `json:"alternate_lon"`
+	PerfOptions    []byte     `json:"perf_options"`
 	Changed        bool       `json:"changed"`
 	ID             uuid.UUID  `json:"id"`
 	UserID         uuid.UUID  `json:"user_id"`
@@ -985,6 +1079,7 @@ func (q *Queries) UpdateFlight(ctx context.Context, arg UpdateFlightParams) (App
 		arg.AlternateIcao,
 		arg.AlternateLat,
 		arg.AlternateLon,
+		arg.PerfOptions,
 		arg.Changed,
 		arg.ID,
 		arg.UserID,
@@ -1011,6 +1106,7 @@ func (q *Queries) UpdateFlight(ctx context.Context, arg UpdateFlightParams) (App
 		&i.AlternateLat,
 		&i.AlternateLon,
 		&i.VersionFloor,
+		&i.PerfOptions,
 	)
 	return i, err
 }

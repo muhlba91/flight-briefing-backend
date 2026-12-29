@@ -39,6 +39,7 @@ func (h Handler) PreviewRoute(
 		RegistrationID: openAPIUUIDPtrToStd(request.Body.RegistrationId),
 		ETDUTC:         request.Body.EtdUtc,
 		AlternateICAO:  request.Body.AlternateIcao.Value,
+		PerfOptions:    (*briefing.PerfOptions)(request.Body.PerfOptions),
 	})
 	if err != nil {
 		var invalid *briefing.ValidationError
@@ -121,16 +122,26 @@ func mapAPIRouteAlternate(a *briefing.RouteAlternate) *RouteAlternate {
 	return &RouteAlternate{Name: a.Name, Icao: a.ICAO, Lat: a.Lat, Lon: a.Lon, ReferenceData: a.ReferenceData}
 }
 
+func mapAPIRouteWarnings(src []briefing.RouteWarning) []RouteWarning {
+	warnings := make([]RouteWarning, 0, len(src))
+	for _, w := range src {
+		warnings = append(warnings, RouteWarning{Code: RouteWarningCode(w.Code), Message: w.Message})
+	}
+	return warnings
+}
+
 func mapAPIFlightRoute(r *briefing.RoutePreview) *FlightRoute {
 	if r == nil {
 		return nil
 	}
 	return &FlightRoute{
-		Name:      r.Name,
-		Points:    mapAPIRoutePoints(r.Points),
-		Legs:      mapAPIRouteLegs(r.Legs),
-		Totals:    mapAPIRouteTotals(r.Totals),
-		Alternate: mapAPIRouteAlternate(r.Alternate),
+		PerfOptions: (*PerfOptions)(r.PerfOptions),
+		Warnings:    mapAPIRouteWarnings(r.Warnings),
+		Name:        r.Name,
+		Points:      mapAPIRoutePoints(r.Points),
+		Legs:        mapAPIRouteLegs(r.Legs),
+		Totals:      mapAPIRouteTotals(r.Totals),
+		Alternate:   mapAPIRouteAlternate(r.Alternate),
 	}
 }
 
@@ -143,25 +154,20 @@ func mapAPIRouteEnd(e *briefing.RouteEnd) *RouteEnd {
 
 func mapAPIRoutePreview(p briefing.RoutePreview) RoutePreview {
 	points := mapAPIRoutePoints(p.Points)
-	warnings := make([]RouteWarning, 0, len(p.Warnings))
-	for _, w := range p.Warnings {
-		warnings = append(warnings, RouteWarning{Code: RouteWarningCode(w.Code), Message: w.Message})
-	}
-
 	out := RoutePreview{
-		Name:              p.Name,
-		NameFromFile:      p.NameFromFile,
-		Points:            points,
-		Legs:              mapAPIRouteLegs(p.Legs),
-		Departure:         points[0],
-		Destination:       points[len(points)-1],
-		Totals:            mapAPIRouteTotals(p.Totals),
-		Alternate:         mapAPIRouteAlternate(p.Alternate),
-		EtdUtc:            p.ETDUTC,
-		FileEtdUtc:        p.FileETDUTC,
-		FileRegistration:  p.FileRegistration,
-		FileCruiseSetting: p.FileCruiseSetting,
-		Warnings:          warnings,
+		Name:             p.Name,
+		NameFromFile:     p.NameFromFile,
+		Points:           points,
+		Legs:             mapAPIRouteLegs(p.Legs),
+		Departure:        points[0],
+		Destination:      points[len(points)-1],
+		Totals:           mapAPIRouteTotals(p.Totals),
+		Alternate:        mapAPIRouteAlternate(p.Alternate),
+		EtdUtc:           p.ETDUTC,
+		FileEtdUtc:       p.FileETDUTC,
+		FileRegistration: p.FileRegistration,
+		PerfOptions:      (*PerfOptions)(p.PerfOptions),
+		Warnings:         mapAPIRouteWarnings(p.Warnings),
 	}
 	if a := p.Aircraft; a != nil {
 		out.Aircraft = &RouteAircraft{

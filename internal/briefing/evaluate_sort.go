@@ -1,9 +1,16 @@
 package briefing
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+)
+
+const (
+	subjectFlight    = "flight"
+	paramNone        = "none"
+	paramNotRecorded = "not recorded"
 )
 
 // SortFindings sorts findings in place according to display priority:
@@ -74,7 +81,7 @@ func ComputeChangeSinceMark(marked, latest SnapshotDetail) []SnapshotChangeItem 
 
 	if !directionsEqual(marked.AutoDirection, latest.AutoDirection) {
 		changes = append(changes, SnapshotChangeItem{
-			Subject: "flight",
+			Subject: subjectFlight,
 			Label:   "Overall direction",
 			From:    formatDirectionLabel(marked.AutoDirection),
 			To:      formatDirectionLabel(latest.AutoDirection),
@@ -271,23 +278,57 @@ func diffFlightParamsSinceMark(marked, latest map[string]any) []SnapshotChangeIt
 		newVal := stringifyParam(latest[spec.key])
 		if oldVal != newVal {
 			changes = append(changes, SnapshotChangeItem{
-				Subject: "flight",
+				Subject: subjectFlight,
 				Label:   spec.label,
 				From:    oldVal,
 				To:      newVal,
 			})
 		}
 	}
+	// only a route briefing records them
+	oldVal, newVal := formatPerfOptions(marked), formatPerfOptions(latest)
+	if oldVal != newVal {
+		changes = append(changes, SnapshotChangeItem{
+			Subject: subjectFlight, Label: "Cruise setting", From: oldVal, To: newVal,
+		})
+	}
 	return changes
+}
+
+// formatPerfOptions returns the recorded settings, the default one first, else whether none or nothing is recorded.
+func formatPerfOptions(params map[string]any) string {
+	v, ok := params[fieldPerfOptions]
+	if !ok {
+		return paramNotRecorded
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return paramNotRecorded
+	}
+	settings, err := DecodePerfOptions(raw)
+	if err != nil {
+		return paramNotRecorded
+	}
+	if settings == nil {
+		return paramNone
+	}
+	others := slices.DeleteFunc(
+		slices.Clone(settings.Options),
+		func(key string) bool { return key == settings.Default },
+	)
+	if len(others) == 0 {
+		return settings.Default
+	}
+	return fmt.Sprintf("%s (also %s)", settings.Default, strings.Join(others, ", "))
 }
 
 func stringifyParam(v any) string {
 	if v == nil {
-		return "none"
+		return paramNone
 	}
 	s := strings.TrimSpace(fmt.Sprint(v))
 	if s == "" {
-		return "none"
+		return paramNone
 	}
 	return s
 }

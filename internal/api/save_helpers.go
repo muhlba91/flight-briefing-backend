@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
@@ -350,12 +352,73 @@ func (h Handler) validateAndSaveAircraftTypeTx(
 	}); err != nil {
 		return aircraftTypeSaveResult{}, fmt.Errorf("failed to create aircraft type revision: %w", err)
 	}
+	removed, err := prunePreferredPerfOptions(ctx, q, userID, typeRow.ID, nil, data.CruiseProfiles)
+	if err != nil {
+		return aircraftTypeSaveResult{}, err
+	}
+	msgs = append(msgs, removed...)
 
 	detail, err := loadAircraftTypeDetail(ctx, q, typeRow, userID, msgs)
 	if err != nil {
 		return aircraftTypeSaveResult{}, fmt.Errorf("failed to load saved aircraft type detail: %w", err)
 	}
 	return aircraftTypeSaveResult{detail: detail, messages: msgs}, nil
+}
+
+// prunePreferredPerfOptions removes from the registrations of a type, or from one of them, the preferred cruise
+// settings which the type does not have, and returns a warning for each.
+func prunePreferredPerfOptions(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID, typeID uuid.UUID,
+	only *uuid.UUID,
+	cruise *profiles.AircraftTypeCruiseProfiles,
+) ([]profiles.Message, error) {
+	rows, err := q.ListPreferredPerfOptionsByType(
+		ctx, sqlc.ListPreferredPerfOptionsByTypeParams{TypeID: typeID, UserID: userID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the preferred cruise settings: %w", err)
+	}
+	var msgs []profiles.Message
+	field := "perf_options"
+	for _, row := range rows {
+		if only != nil && row.ID != *only {
+			continue
+		}
+		preferred, decodeErr := briefing.DecodePerfOptions(row.PreferredPerfOptions)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		if preferred == nil {
+			continue
+		}
+		kept, lost := briefing.PrunePerfOptions(*preferred, cruise)
+		if len(lost) == 0 {
+			continue
+		}
+		var raw []byte
+		outcome := "it is removed from the preferred ones"
+		if kept == nil {
+			outcome = "the preferred settings are removed"
+		} else if raw, err = json.Marshal(kept); err != nil {
+			return nil, fmt.Errorf("failed to encode the cruise settings: %w", err)
+		}
+		if err = q.SetRegistrationPerfOptions(ctx, sqlc.SetRegistrationPerfOptionsParams{
+			PreferredPerfOptions: raw, ID: row.ID, UserID: userID,
+		}); err != nil {
+			return nil, fmt.Errorf("failed to remove preferred cruise settings: %w", err)
+		}
+		for _, key := range lost {
+			msgs = append(msgs, profiles.Message{
+				Severity: profiles.SeverityWarning,
+				Code:     "preferred_cruise_setting_removed",
+				Field:    &field,
+				Message: fmt.Sprintf("%s: the aircraft type does not have the cruise setting %q, so %s",
+					row.Registration, key, outcome),
+			})
+		}
+	}
+	return msgs, nil
 }
 
 func lockAircraftTypeForSave(
@@ -623,6 +686,14 @@ func (h Handler) validateAndSaveRegistrationTx(
 	if err != nil {
 		return registrationSaveResult{}, err
 	}
+	// preferred cruise settings belong to the type which the registration had
+	if locked.activeRev != nil && locked.activeRev.TypeID != typeRow.ID {
+		removed, pruneErr := prunePerfOptionsOfRegistration(ctx, q, userID, typeRow.ID, regRow.ID)
+		if pruneErr != nil {
+			return registrationSaveResult{}, pruneErr
+		}
+		msgs = append(msgs, removed...)
+	}
 
 	detail, err := loadSavedRegistrationDetail(ctx, q, userID, regView{
 		ID:           regRow.ID,
@@ -636,6 +707,23 @@ func (h Handler) validateAndSaveRegistrationTx(
 		return registrationSaveResult{}, err
 	}
 	return registrationSaveResult{detail: detail, messages: msgs}, nil
+}
+
+func prunePerfOptionsOfRegistration(
+	ctx context.Context,
+	q *sqlc.Queries,
+	userID, typeID, regID uuid.UUID,
+) ([]profiles.Message, error) {
+	rev, err := q.GetLatestAircraftTypeRevisionIncludingDeleted(
+		ctx, sqlc.GetLatestAircraftTypeRevisionIncludingDeletedParams{TypeID: typeID, UserID: userID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the aircraft type revision: %w", err)
+	}
+	var data profiles.AircraftTypeData
+	if err = json.Unmarshal(rev.Data, &data); err != nil {
+		return nil, fmt.Errorf("failed to decode aircraft type revision data: %w", err)
+	}
+	return prunePreferredPerfOptions(ctx, q, userID, typeID, &regID, data.CruiseProfiles)
 }
 
 func isUnchangedRegistration(locked lockedRegistration, typeID uuid.UUID, hash string) bool {

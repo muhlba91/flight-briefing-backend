@@ -1194,3 +1194,20 @@ func TestParseImportDocument_RejectsYAMLBinaryTag(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateAircraftType_DefaultCruiseProfileWithoutTable(t *testing.T) {
+	t.Parallel()
+
+	missing := "75_performance"
+	data := profiles.AircraftTypeData{CruiseDefault: profiles.AircraftTypeCruiseDefault{Profile: &missing}}
+
+	msgs := profiles.ValidateAircraftType("ZZT", "Route trainer", data)
+
+	codes := []string{}
+	for _, m := range msgs {
+		if m.Severity == profiles.SeverityWarning {
+			codes = append(codes, m.Code)
+		}
+	}
+	assert.Contains(t, codes, "unknown_default_cruise_profile")
+}

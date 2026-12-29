@@ -151,6 +151,7 @@ func (h Handler) createFlight(
 			ETDAfterMin:     body.EtdAfterMin,
 			RegistrationID:  openAPIUUIDPtrToStd(body.RegistrationId),
 			AlternateICAO:   body.AlternateIcao.Value,
+			PerfOptions:     (*briefing.PerfOptions)(body.PerfOptions),
 			Title:           body.Title,
 			Description:     body.Description,
 		})
@@ -165,6 +166,7 @@ func (h Handler) createFlight(
 			GPXXML:         body.GpxXml,
 			RegistrationID: openAPIUUIDPtrToStd(body.RegistrationId),
 			AlternateICAO:  body.AlternateIcao.Value,
+			PerfOptions:    (*briefing.PerfOptions)(body.PerfOptions),
 		},
 		TargetAerodrome: body.TargetAerodrome,
 		ETDUTC:          body.EtdUtc,
@@ -209,7 +211,8 @@ func (h Handler) GetFlight(
 	return GetFlight200JSONResponse(mapAPIFlightDetail(detail)), nil
 }
 
-// UpdateFlight changes a flight and queues a briefing job when its departure time, aircraft or alternate changes.
+// UpdateFlight changes a flight and queues a briefing job when its departure time, aircraft, alternate or cruise
+// settings change.
 // ctx: The request context.
 // request: The target flight UUID and the changed values.
 func (h Handler) UpdateFlight(
@@ -239,6 +242,8 @@ func (h Handler) UpdateFlight(
 		SetRegistration: request.Body.RegistrationId.Set,
 		RegistrationID:  openAPIUUIDPtrToStd(request.Body.RegistrationId.Value),
 		AlternateICAO:   request.Body.AlternateIcao.Value,
+		SetPerfOptions:  request.Body.PerfOptions.Set,
+		PerfOptions:     (*briefing.PerfOptions)(request.Body.PerfOptions.Value),
 	})
 	if err != nil {
 		return h.mapUpdateFlightError(ctx, err), nil
