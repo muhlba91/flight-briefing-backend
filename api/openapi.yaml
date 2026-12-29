@@ -3682,6 +3682,10 @@ components:
             alternate are reached in civil daylight in `latest_takeoff_utc` (date-time), when one can be given.
             The note with `note_id` `latest_report` names the red conditions and hazards of a METAR which does not count
             for the rating, with `station_icao` and `issued_at_utc` (date-time).
+            A finding which a station pinned for its TAF decides names it in `via_station`, with `distance_nm` and
+            `elev_diff_ft`.
+            The note with `note_id` `taf_station_metar` says what the METAR of such a station reports and no check
+            rates, with `station_icao` and, when it can be read, `issued_at_utc` (date-time).
             The note with `note_id` `after_window_hazard` names the hazards without a rating which are forecast shortly
             after the departure window, with `station_icao` and `issued_at_utc` (date-time) of the first report named.
           properties:

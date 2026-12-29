@@ -50,6 +50,11 @@ const (
 	// NoteIDAfterWindowHazard is the awareness note with the hazards without a rating which are forecast shortly after
 	// the departure window.
 	NoteIDAfterWindowHazard = "after_window_hazard"
+	// NoteIDTafStationMetar is the awareness note with what the METAR of a station pinned for its TAF says and no
+	// check rates.
+	NoteIDTafStationMetar = "taf_station_metar"
+	// pinRoleTaf is the role of a station pinned for its TAF.
+	pinRoleTaf = "taf"
 
 	// TriggerCreate identifies the initial snapshot created with a flight.
 	TriggerCreate = "create"
@@ -263,6 +268,9 @@ const (
 	valKeyStationICAO         = "station_icao"
 	valKeyIssuedAt            = "issued_at_utc"
 	valKeyStationCategory     = "station_category"
+	valKeyViaStation          = "via_station"
+	valKeyDistanceNM          = "distance_nm"
+	valKeyElevDiffFt          = "elev_diff_ft"
 	valKeyCeilingState        = "ceiling_state"
 	valKeyUnit                = "unit"
 	valKeyRawValue            = "raw_value"

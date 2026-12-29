@@ -278,6 +278,7 @@ func evaluateAerodrome(
 	notChecked := append([]NotCheckedItem(nil), wctx.notChecked...)
 
 	weatherFindings, weatherNC := evaluateNonWindWeatherChecks(&wctx, in, seedInvalid, seedCapReason)
+	applyViaStations(weatherFindings, &wctx)
 	findings = append(findings, weatherFindings...)
 	notChecked = append(notChecked, weatherNC...)
 
@@ -287,6 +288,11 @@ func evaluateAerodrome(
 	}
 	findings = append(findings, windFindings...)
 	notChecked = append(notChecked, windNC...)
+	stationNotes, stationNotesErr := reportTafStationMetars(&wctx, in)
+	if stationNotesErr != nil {
+		return nil, nil, nil, nil, stationNotesErr
+	}
+	notes = append(notes, stationNotes...)
 
 	endGreenAtDeparturePhase(findings, ad, in)
 

@@ -34,6 +34,7 @@ const (
 	capReasonTafDates     = "TAF whose validity dates cannot be confirmed"
 	capReasonSameTime     = "differing weather reports with the same issue time"
 	capReasonUnreadable   = "unreadable TAF"
+	capReasonUnknownGroup = "unrecognized group in weather report"
 
 	itemSameTime      = "further report with the same issue time"
 	conditionSameTime = "with the same issue time"
@@ -83,11 +84,16 @@ type aerodromeWeatherContext struct {
 	hasUnratedHazards     bool
 	hasUsableWeather      bool
 	// failedInputs are reports which cannot be trusted, failedCapReason says why they bar green
-	failedInputs           []InputsStatusMissingItem
-	failedCapReason        string
-	hasUncoveredTaf        bool
-	uncoveredTafs          []uncoveredTaf
-	weatherGapCapReason    string
+	failedInputs        []InputsStatusMissingItem
+	failedCapReason     string
+	hasUncoveredTaf     bool
+	uncoveredTafs       []uncoveredTaf
+	weatherGapCapReason string
+	// ownMetarDoubtful is set when a line of the METAR answer of the aerodrome itself cannot be read or trusted
+	ownMetarDoubtful bool
+	tafStations      []tafStationMetar
+	// tafStationCapReason bars green where the own METAR is not complete
+	tafStationCapReason    string
 	metarStaleAfterMinutes int
 }
 
@@ -99,28 +105,29 @@ type uncoveredTaf struct {
 }
 
 type mergedWeatherCheck struct {
-	rating            string
-	subType           *string
-	basis             *string
-	callout           string
-	capReason         string
-	stationICAO       string
-	stationCategory   string
-	sourceKind        string
-	elevDiffFt        int
-	rawBaseFt         *int
-	adjustedCeilFt    *int
-	ceilingUnknown    bool
-	cloudLabel        string
-	visM              *int
-	dewSpreadC        *float64
-	tempC             *float64
-	dewpointC         *float64
-	inputIDs          []uuid.UUID
-	staleAt           *time.Time
-	tafTrendLabel     string
-	tafTrendRating    string
-	worsenOnly        bool
+	rating          string
+	subType         *string
+	basis           *string
+	callout         string
+	capReason       string
+	stationICAO     string
+	stationCategory string
+	sourceKind      string
+	elevDiffFt      int
+	rawBaseFt       *int
+	adjustedCeilFt  *int
+	ceilingUnknown  bool
+	cloudLabel      string
+	visM            *int
+	dewSpreadC      *float64
+	tempC           *float64
+	dewpointC       *float64
+	inputIDs        []uuid.UUID
+	staleAt         *time.Time
+	tafTrendLabel   string
+	tafTrendRating  string
+	// use limits what a METAR candidate may do, the zero value rates
+	use               metarUsage
 	hasOwnOrRefSource bool
 }
 
@@ -195,7 +202,11 @@ func prepareAerodromeWeather(
 		sr.MetarFetchErr, sr.MetarParseErr = classifyReportErrors(sr.MetarFetchErr, sr.MetarParseErr)
 		sr.TafFetchErr, sr.TafParseErr = classifyReportErrors(sr.TafFetchErr, sr.TafParseErr)
 		if sr.MetarFetched || sr.Selected.Station.SupportsReport(sourceMetar) {
-			processStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
+			if isTafStation(sr.Selected) {
+				processTafStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
+			} else {
+				processStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
+			}
 		}
 		if sr.TafFetched || sr.Selected.Station.SupportsReport(sourceTaf) {
 			processStationTaf(&wctx, sr, ad, in.NowUTC, tafThresholds)
@@ -381,7 +392,7 @@ func processStationMetar(
 	nowUTC time.Time,
 	mode metarEvalMode,
 	thresholds weather.TafThresholds,
-) {
+) uuid.UUID {
 	inputID := mustUUIDv7()
 	st := sr.Selected
 	stICAO := st.Station.ICAO
@@ -394,13 +405,14 @@ func processStationMetar(
 		nowUTC,
 	)
 
-	use := metarUse(wctx.aerodrome.Role, st, mode)
+	use := stationMetarUse(wctx.aerodrome.Role, st, mode)
 	counts := use != metarNote
 	// an unreadable line may be the newest report, whether another one could be read or not
 	hasUnreadable := sr.MetarParseErr != nil || (sr.Metar != nil && len(sr.Metar.SkippedUnparseableLines) > 0)
 	if hasUnreadable && counts {
 		wctx.hasUnknownTokens = true
 	}
+	markDoubtfulOwnMetar(wctx, st, sr, hasUnreadable)
 
 	if recordStationFetchOrParseFailure(
 		wctx,
@@ -411,20 +423,18 @@ func processStationMetar(
 		sr.MetarParseErr,
 		sr.MetarRaw,
 	) {
-		return
+		return inputID
 	}
 	// before the checks of the chosen report, so that the gap is listed also when that one is stale or NIL
 	if sr.Metar != nil {
-		recordFutureLines(wctx, stICAO, sourceMetar, sr.Metar.SkippedFutureLines)
-		recordUnreadableReports(wctx, stICAO, sourceMetar, sr.Metar.SkippedUnparseableLines)
-		recordSameTimeMetars(wctx, stICAO, sr.Metar.SameTime, counts)
+		recordSkippedMetars(wctx, stICAO, sr.Metar, counts)
 		if isIssuedInFuture(sr.Metar.IssuedAtUTC, nowUTC) {
 			raw := metarText(sr)
 			rec.Status = InputStatusFailed
 			rec.Payload = &raw
 			wctx.inputs = append(wctx.inputs, rec)
 			recordFutureLines(wctx, stICAO, sourceMetar, []string{raw})
-			return
+			return inputID
 		}
 	}
 	if sr.Metar == nil || sr.Metar.IsNil || sr.Metar.IsCanceled {
@@ -433,7 +443,7 @@ func processStationMetar(
 			wctx.hasUnknownTokens = true
 		}
 		handleMissingMetar(wctx, &rec, st, nowUTC)
-		return
+		return inputID
 	}
 
 	raw := metarText(sr)
@@ -453,7 +463,7 @@ func processStationMetar(
 		wctx.inputs = append(wctx.inputs, rec)
 		recordMissingInput(wctx, stICAO, sourceMetar, InputStatusStale, nil)
 		keepStaleMetar(wctx, unrated)
-		return
+		return inputID
 	}
 
 	rec.Status = InputStatusOK
@@ -469,6 +479,27 @@ func processStationMetar(
 			recordRatedMetar(wctx, inputID, st, metar, ad, staleAt, hasUnknown, use, thresholds)
 		}
 	}
+	return inputID
+}
+
+// markDoubtfulOwnMetar remembers an answer for the aerodrome itself whose chosen line may not be the one which holds.
+func markDoubtfulOwnMetar(
+	wctx *aerodromeWeatherContext,
+	st weather.SelectedStation,
+	sr StationReportInput,
+	hasUnreadable bool,
+) {
+	beside := sr.Metar != nil && (len(sr.Metar.SkippedFutureLines) > 0 || len(sr.Metar.SameTime) > 0)
+	if st.Category == weather.StationCategoryOwn && (hasUnreadable || beside) {
+		wctx.ownMetarDoubtful = true
+	}
+}
+
+// recordSkippedMetars lists the lines of a METAR answer beside the chosen one.
+func recordSkippedMetars(wctx *aerodromeWeatherContext, stICAO string, m *weather.Metar, counts bool) {
+	recordFutureLines(wctx, stICAO, sourceMetar, m.SkippedFutureLines)
+	recordUnreadableReports(wctx, stICAO, sourceMetar, m.SkippedUnparseableLines)
+	recordSameTimeMetars(wctx, stICAO, m.SameTime, counts)
 }
 
 // recordSameTimeMetars lists the further METAR lines of the issue time of the chosen one. As an unreadable line,
@@ -528,7 +559,8 @@ func recordRatedMetar(
 		})
 	}
 
-	if cat == weather.StationCategoryOwn || cat == weather.StationCategoryReference {
+	// a station pinned for its TAF is no local observation
+	if isOwnOrRefCategory(cat) && !isTafStation(st) {
 		wctx.hasCurrentOwnOrRefMet = true
 		if cat == weather.StationCategoryReference && wctx.metarSubstitute == "" {
 			wctx.metarSubstitute = stICAO
@@ -971,7 +1003,7 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 	case wctx.hasUnratedHazards:
 		wctx.weatherGapCapReason = "reported hazard without a check"
 	case wctx.hasUnknownTokens:
-		wctx.weatherGapCapReason = "unrecognized group in weather report"
+		wctx.weatherGapCapReason = capReasonUnknownGroup
 	case wctx.requiresCurrentMetar && !wctx.hasCurrentOwnOrRefMet:
 		wctx.weatherGapCapReason = "no current own or reference METAR available"
 	case !wctx.hasCoveringTaf:
@@ -1047,6 +1079,9 @@ func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
 	allDistant := true
 	for _, pm := range wctx.ratedMetars {
 		usableCount++
+		if isTafStation(pm.selected) {
+			continue
+		}
 		if pm.selected.Category != weather.StationCategoryDistantProxy {
 			allDistant = false
 		}
@@ -1176,6 +1211,7 @@ func evaluateCeilingCheck(
 
 	for _, pm := range wctx.ratedMetars {
 		cand := rateMetarCeiling(pm)
+		cand.use = metarUse(wctx, pm, rules.CheckCeiling)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
@@ -1189,10 +1225,16 @@ func evaluateCeilingCheck(
 		return f
 	}
 
-	merged = mergeAfterWindow(merged, wctx, rateMetarCeiling, func(pt preparedTaf) mergedWeatherCheck {
-		return rateTafCeiling(pt, wctx.hasCoveringTaf)
-	})
-	applyWeatherGapCap(merged, wctx)
+	merged = mergeAfterWindow(
+		merged,
+		wctx,
+		rules.CheckCeiling,
+		rateMetarCeiling,
+		func(pt preparedTaf) mergedWeatherCheck {
+			return rateTafCeiling(pt, wctx.hasCoveringTaf)
+		},
+	)
+	applyWeatherGapCap(merged, wctx, rules.CheckCeiling)
 	// the elevation of another station comes from the reference data
 	if merged.stationCategory != weather.StationCategoryOwn {
 		merged.staleAt = minTimePtr(merged.staleAt, seedValidityEndTimestamp(in.Seed.ValidTo))
@@ -1265,7 +1307,6 @@ func rateMetarCeiling(pm preparedMetar) mergedWeatherCheck {
 		cloudLabel:        describeMetarCeilingLabel(pm.metar.Elements, pm.eval, cr),
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
@@ -1334,6 +1375,7 @@ func evaluateVisibilityCheck(wctx *aerodromeWeatherContext, in EvalInput) Findin
 
 	for _, pm := range wctx.ratedMetars {
 		cand := rateMetarVisibility(pm)
+		cand.use = metarUse(wctx, pm, rules.CheckVisibility)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
@@ -1345,10 +1387,16 @@ func evaluateVisibilityCheck(wctx *aerodromeWeatherContext, in EvalInput) Findin
 		return unknownCheckFinding(rules.CheckVisibility, icao, "Visibility unavailable")
 	}
 
-	merged = mergeAfterWindow(merged, wctx, rateMetarVisibility, func(pt preparedTaf) mergedWeatherCheck {
-		return rateTafVisibility(pt, wctx.hasCoveringTaf)
-	})
-	applyWeatherGapCap(merged, wctx)
+	merged = mergeAfterWindow(
+		merged,
+		wctx,
+		rules.CheckVisibility,
+		rateMetarVisibility,
+		func(pt preparedTaf) mergedWeatherCheck {
+			return rateTafVisibility(pt, wctx.hasCoveringTaf)
+		},
+	)
+	applyWeatherGapCap(merged, wctx, rules.CheckVisibility)
 	vals := map[string]any{
 		valKeyUnit:            rules.UnitKilometers,
 		"personal_limit_km":   personalMinKm,
@@ -1403,7 +1451,6 @@ func rateMetarVisibility(pm preparedMetar) mergedWeatherCheck {
 		visM:              visM,
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
@@ -1465,6 +1512,7 @@ func evaluateHazardCheck(
 
 	for _, pm := range wctx.ratedMetars {
 		cand := rateMetar(pm)
+		cand.use = metarUse(wctx, pm, checkCode)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
@@ -1475,10 +1523,10 @@ func evaluateHazardCheck(
 	if merged == nil {
 		return unknownCheckFinding(checkCode, icao, unavailableReason)
 	}
-	merged = mergeAfterWindow(merged, wctx, rateMetar, func(pt preparedTaf) mergedWeatherCheck {
+	merged = mergeAfterWindow(merged, wctx, checkCode, rateMetar, func(pt preparedTaf) mergedWeatherCheck {
 		return rateTafCategorical(pt, selectTaf(pt.eval))
 	})
-	applyWeatherGapCap(merged, wctx)
+	applyWeatherGapCap(merged, wctx, checkCode)
 
 	code := checkCode
 	rating := merged.rating
@@ -1527,7 +1575,6 @@ func rateMetarThunderstorm(pm preparedMetar) mergedWeatherCheck {
 		sourceKind:        sourceMetar,
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
@@ -1568,7 +1615,6 @@ func rateMetarFreezingPrecip(pm preparedMetar) mergedWeatherCheck {
 		sourceKind:        sourceMetar,
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
@@ -1604,6 +1650,9 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 	)
 
 	for _, pm := range wctx.ratedMetars {
+		if metarUse(wctx, pm, rules.CheckDewpointSpread) == metarNote {
+			continue
+		}
 		metarInputIDs = append(metarInputIDs, pm.inputID)
 		stale := pm.staleAt
 		earliestMetarStale = minTimePtr(earliestMetarStale, &stale)
@@ -1614,8 +1663,11 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 		if pm.metar.SpreadC == nil {
 			continue
 		}
-		hasAnyMetarSpread = true
-		merged = mergeWeatherCandidate(merged, rateMetarDewpoint(pm, minSpread))
+		// the spread of a station pinned for its TAF does not stand in for a local one
+		hasAnyMetarSpread = hasAnyMetarSpread || !isTafStation(pm.selected)
+		cand := rateMetarDewpoint(pm, minSpread)
+		cand.use = metarUse(wctx, pm, rules.CheckDewpointSpread)
+		merged = mergeWeatherCandidate(merged, cand)
 	}
 
 	if merged == nil {
@@ -1637,7 +1689,7 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 		)
 	}
 
-	applyWeatherGapCap(merged, wctx)
+	applyWeatherGapCap(merged, wctx, rules.CheckDewpointSpread)
 	f := buildDewpointFinding(icao, merged, minSpread, wctx)
 	return &f, nil
 }
@@ -1661,7 +1713,6 @@ func rateMetarDewpoint(pm preparedMetar, minSpread float64) mergedWeatherCheck {
 		dewpointC:         pm.metar.DewpointC,
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 }
@@ -1768,14 +1819,14 @@ func isEscalatingWeatherRating(rating string) bool {
 
 func mergeWeatherCandidate(curr *mergedWeatherCheck, cand mergedWeatherCheck) *mergedWeatherCheck {
 	if curr == nil {
-		if cand.worsenOnly && !isEscalatingWeatherRating(cand.rating) {
+		if !cand.use.admits(cand.rating, cand.subType) {
 			return nil
 		}
 		cp := cand
 		return &cp
 	}
 
-	if cand.worsenOnly && !isEscalatingWeatherRating(cand.rating) {
+	if !cand.use.admits(cand.rating, cand.subType) {
 		return curr
 	}
 
@@ -1826,15 +1877,15 @@ func isWeatherNumericallyWorse(cand, curr mergedWeatherCheck) bool {
 	return false
 }
 
-func applyWeatherGapCap(m *mergedWeatherCheck, wctx *aerodromeWeatherContext) {
+func applyWeatherGapCap(m *mergedWeatherCheck, wctx *aerodromeWeatherContext, check string) {
 	if m == nil || m.rating != RatingGreen {
 		return
 	}
-	if wctx.weatherGapCapReason != "" {
+	if reason := wctx.gapCapReason(check); reason != "" {
 		sub := SubTypeIncomplete
 		m.rating = RatingPurple
 		m.subType = &sub
-		m.capReason = wctx.weatherGapCapReason
+		m.capReason = reason
 		return
 	}
 	if !m.hasOwnOrRefSource {

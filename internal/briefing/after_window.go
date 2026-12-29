@@ -84,6 +84,7 @@ func rememberAfterTaf(
 func mergeAfterWindow(
 	merged *mergedWeatherCheck,
 	wctx *aerodromeWeatherContext,
+	check string,
 	rateMetar func(preparedMetar) mergedWeatherCheck,
 	rateTaf func(preparedTaf) mergedWeatherCheck,
 ) *mergedWeatherCheck {
@@ -92,7 +93,9 @@ func mergeAfterWindow(
 	}
 	cands := make([]mergedWeatherCheck, 0, len(wctx.afterMetars)+len(wctx.afterTafs))
 	for _, pm := range wctx.afterMetars {
-		cands = append(cands, rateMetar(pm))
+		if metarUse(wctx, pm, check) != metarNote {
+			cands = append(cands, rateMetar(pm))
+		}
 	}
 	for _, pt := range wctx.afterTafs {
 		cands = append(cands, rateTaf(pt))
@@ -123,6 +126,8 @@ type afterWindowWinds struct {
 	sources map[string]windSource
 	// ratings holds what decides a check with a runway, of which only the rating and reason count
 	ratings map[string]crosswind.CheckResult
+	// deciding holds the station of each such check, which can differ from the one its values name
+	deciding map[string]string
 }
 
 // addSources gives each such finding the input and the end of its report. A finding with a runway also takes its
@@ -135,6 +140,10 @@ func (a afterWindowWinds) addSources(findings []Finding, wctx *aerodromeWeatherC
 		}
 		findings[i].InputIDs = dedupUUIDs(append(slices.Clone(findings[i].InputIDs), source.inputID))
 		findings[i].StaleAt = minTimePtr(findings[i].StaleAt, &source.staleAt)
+
+		if station, after := a.deciding[*findings[i].CheckCode]; after {
+			setViaStation(&findings[i], wctx, station)
+		}
 
 		check, decided := a.ratings[*findings[i].CheckCode]
 		if !decided {
@@ -158,7 +167,9 @@ func addAfterWindowWind(
 	fixed crosswind.FixedLimits,
 	personal crosswind.PersonalMinima,
 ) (afterWindowWinds, error) {
-	winds := afterWindowWinds{sources: map[string]windSource{}, ratings: map[string]crosswind.CheckResult{}}
+	winds := afterWindowWinds{
+		sources: map[string]windSource{}, ratings: map[string]crosswind.CheckResult{}, deciding: map[string]string{},
+	}
 	xw, tw := res.Crosswind, res.Tailwind
 	evaluate := func(cases []crosswind.WindInput, source windSource) error {
 		if len(cases) == 0 {
@@ -178,23 +189,27 @@ func addAfterWindowWind(
 		// the runway of the window, its components and the runway ends stay in res
 		if keepAfterWindow(&xw, after.Crosswind, aircraft != nil && aircraft.Unverified) {
 			winds.sources[rules.CheckCrosswind], winds.ratings[rules.CheckCrosswind] = source, xw
+			winds.deciding[rules.CheckCrosswind] = xw.StationICAO
 		}
 		if keepAfterWindow(&tw, after.Tailwind, false) {
 			winds.sources[rules.CheckTailwind], winds.ratings[rules.CheckTailwind] = source, tw
+			winds.deciding[rules.CheckTailwind] = tw.StationICAO
 		}
 		if keepAfterWindow(&res.SurfaceWind, after.SurfaceWind, false) {
 			winds.sources[rules.CheckSurfaceWind] = source
+			winds.deciding[rules.CheckSurfaceWind] = after.SurfaceWind.StationICAO
 			res.GoverningSurfaceWindKt = after.GoverningSurfaceWindKt
 		}
 		if keepAfterWindow(&res.GustSpread, after.GustSpread, false) {
 			winds.sources[rules.CheckGustSpread] = source
+			winds.deciding[rules.CheckGustSpread] = after.GustSpread.StationICAO
 			res.GoverningGustSpreadKt = after.GoverningGustSpreadKt
 		}
 		return nil
 	}
 
 	for _, pm := range wctx.afterMetars {
-		if err := evaluate(afterMetarWinds(pm), windSource{pm.inputID, pm.staleAt}); err != nil {
+		if err := evaluate(afterMetarWinds(wctx, pm), windSource{pm.inputID, pm.staleAt}); err != nil {
 			return winds, err
 		}
 	}
@@ -226,7 +241,10 @@ func keepAfterWindow(cur *crosswind.CheckResult, after crosswind.CheckResult, un
 	return true
 }
 
-func afterMetarWinds(pm preparedMetar) []crosswind.WindInput {
+func afterMetarWinds(wctx *aerodromeWeatherContext, pm preparedMetar) []crosswind.WindInput {
+	if metarUse(wctx, pm, rules.CheckSurfaceWind) == metarNote {
+		return nil
+	}
 	cases := make([]crosswind.WindInput, 0, len(pm.eval.TrendWinds))
 	for _, tw := range pm.eval.TrendWinds {
 		cases = append(cases, packGroupWindInput(

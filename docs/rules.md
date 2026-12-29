@@ -173,6 +173,22 @@ When a TAF contains an out-of-validity `FM` or `BECMG` group past `ValidToUTC`, 
 
 For a partial or expired TAF, the only path to `green` is a separate covering TAF for the target aerodrome that covers the full evaluation window and contains no unknown tokens. Any `red`, `amber` or `purple` `judgement` hazard from the partial or expired TAF still stands, and unknown tokens in either TAF still prevent `green`.
 
+## Station Roles
+
+What the METAR of a station may do depends on its pin role and on whether it lies within the reference limits. A TAF rates alike in every role.
+
+| Role | Report | What it may do |
+| --- | --- | --- |
+| `taf`, another station than the aerodrome | TAF | rate every check like any TAF |
+| `taf`, another station than the aerodrome | METAR, own METAR complete for the check | thunderstorm, CB and freezing precipitation rate the check, recent ones too; a hazard without a check bars `green`; anything else is a note |
+| `taf`, another station than the aerodrome | METAR, own METAR not complete for the check | make the check worse |
+
+- The METAR of a station pinned for its TAF never gives `green` and is no current local METAR: under 2 h it does not stand in for an `own` or `reference` METAR.
+- The own METAR is complete for a check when it counts, has no unrecognized group, its answer holds no line which is unreadable, from the future or of the same issue time, and it and its trends give the value: a readable sky for the ceiling, a visibility, present weather for thunderstorm and freezing precipitation, both temperatures for the dewpoint spread, and a direction or `VRB` with a speed for the wind checks.
+- While the own METAR is complete, unrecognized groups, unreadable, future or same-time lines and `//` present weather of such a station set no cap. They are listed as usual.
+- The note (`note_id: taf_station_metar`) names for each such station what its METAR reports and the own one covers, such as low visibility, rain or a wind over a limit. It changes no rating.
+- A finding which such a station decides, by METAR or TAF, holds `via_station`, `distance_nm` and `elev_diff_ft` in its `values`.
+
 ## Crosswind and Runway Selection
 
 Runway wind evaluation filters the aerodrome's seed runways to `status: open` and `usage: normal` with a finite true heading (`closed_permanently` and `glider_only` runways are excluded).
