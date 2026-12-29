@@ -59,6 +59,8 @@ type preparedTaf struct {
 	staleAt        time.Time
 	hasUnknownToks bool
 	coversWindow   bool
+	// distantCovers marks the TAF of a distant pin which counts as one from nearby
+	distantCovers bool
 }
 
 type aerodromeWeatherContext struct {
@@ -77,6 +79,7 @@ type aerodromeWeatherContext struct {
 	unratedMetars         []unratedMetar
 	hasCoveringTaf        bool
 	tafSubstitute         string
+	maxElevDiffFt         int
 	metarSubstitute       string
 	requiresCurrentMetar  bool
 	hasCurrentOwnOrRefMet bool
@@ -141,6 +144,7 @@ func prepareAerodromeWeather(
 	mode, requiresMetar := resolveMetarMode(ad, in)
 
 	wctx := aerodromeWeatherContext{
+		maxElevDiffFt:          in.Rules.ReferenceMaxElevDiffFt(),
 		aerodrome:              ad,
 		inputs:                 make([]SnapshotInput, 0, len(ad.Stations)),
 		notChecked:             make([]NotCheckedItem, 0),
@@ -803,6 +807,7 @@ func processStationTaf(
 
 	rec.Status = InputStatusOK
 	wctx.inputs = append(wctx.inputs, rec)
+	listDistantTafLeftOut(wctx, st)
 
 	// which of several reports with one issue time holds is unknown: the hazards of all count and none covers
 	ambiguous := len(sr.Taf.SameTime) > 0
@@ -887,6 +892,7 @@ func rateStationTaf(
 		staleAt:        validTo,
 		hasUnknownToks: hasUnknown,
 		coversWindow:   inValidity && !evalRes.OutsideValidity && !untrusted,
+		distantCovers:  distantPinCovers(wctx, st),
 	})
 }
 
@@ -1076,6 +1082,13 @@ func resolveCoveringTaf(wctx *aerodromeWeatherContext) {
 			return
 		}
 	}
+	for _, pt := range wctx.overlappingTafs {
+		if pt.coversWindow && pt.distantCovers {
+			wctx.hasCoveringTaf = true
+			wctx.tafSubstitute = pt.selected.Station.ICAO
+			return
+		}
+	}
 }
 
 func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
@@ -1095,7 +1108,7 @@ func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
 	}
 	for _, pt := range wctx.overlappingTafs {
 		usableCount++
-		if pt.selected.Category != weather.StationCategoryDistantProxy {
+		if pt.selected.Category != weather.StationCategoryDistantProxy || pt.distantCovers {
 			allDistant = false
 		}
 		if pt.hasUnknownToks {
@@ -1360,7 +1373,7 @@ func rateTafCeiling(pt preparedTaf, hasCoveringTaf bool) mergedWeatherCheck {
 		cloudLabel:        describeTafCeilingLabel(pt.eval, cr),
 		inputIDs:          []uuid.UUID{pt.inputID},
 		staleAt:           &stale,
-		hasOwnOrRefSource: isOwnOrRefCategory(pt.selected.Category),
+		hasOwnOrRefSource: forecastsNearby(pt),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
 	if cr.Callout != "" && cr.AdjustedCeilingFt != nil {
@@ -1473,7 +1486,7 @@ func rateTafVisibility(pt preparedTaf, hasCoveringTaf bool) mergedWeatherCheck {
 		visM:              cr.VisibilityM,
 		inputIDs:          []uuid.UUID{pt.inputID},
 		staleAt:           &stale,
-		hasOwnOrRefSource: isOwnOrRefCategory(pt.selected.Category),
+		hasOwnOrRefSource: forecastsNearby(pt),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
 	return cand
@@ -1635,7 +1648,7 @@ func rateTafCategorical(pt preparedTaf, cr weather.CheckRating) mergedWeatherChe
 		sourceKind:        sourceTaf,
 		inputIDs:          []uuid.UUID{pt.inputID},
 		staleAt:           &stale,
-		hasOwnOrRefSource: isOwnOrRefCategory(pt.selected.Category),
+		hasOwnOrRefSource: forecastsNearby(pt),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
 	return cand
@@ -1652,6 +1665,7 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 		firstMetarStation  string
 		firstMetarCategory string
 		hasLocalMetar      bool
+		hasRatingMetar     bool
 	)
 
 	for _, pm := range wctx.ratedMetars {
@@ -1665,20 +1679,22 @@ func evaluateDewpointCheck(wctx *aerodromeWeatherContext, in EvalInput) (*Findin
 			firstMetarStation = pm.selected.Station.ICAO
 			firstMetarCategory = pm.selected.Category
 		}
+		hasRatingMetar = hasRatingMetar || !isNeverGreen(pm.selected)
 		// an unrecognized group may be the temperature group, which then is not just missing
 		hasLocalMetar = hasLocalMetar || isLocal(pm.selected) && pm.mode == metarModePrimary && !pm.hasUnknownToks
 		if pm.metar.SpreadC == nil {
 			continue
 		}
-		// the spread of a station pinned for its TAF does not stand in for a local one
-		hasAnyMetarSpread = hasAnyMetarSpread || !isTafStation(pm.selected)
+		// the spread of a station which never gives green does not stand in for another one
+		hasAnyMetarSpread = hasAnyMetarSpread || !isNeverGreen(pm.selected)
 		cand := rateMetarDewpoint(pm, minSpread)
 		cand.limitTo(wctx, pm, rules.CheckDewpointSpread)
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 
 	if merged == nil {
-		if len(wctx.ratedMetars) == 0 || hasAnyMetarSpread {
+		// a METAR which can only make worse lacks nothing for the aerodrome
+		if !hasRatingMetar || hasAnyMetarSpread {
 			nc := NotCheckedItem{
 				ID:     mustUUIDv7(),
 				Item:   fmt.Sprintf("%s temp/dewpoint spread (TAF has no T/Td)", icao),

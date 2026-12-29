@@ -28,6 +28,8 @@ type WindInput struct {
 	StationICAO string
 	// StationCategory is "own", "reference", or "distant_proxy".
 	StationCategory string
+	// Covers marks a distant proxy whose forecast counts as one from nearby.
+	Covers bool
 	// SourceKind identifies whether the wind comes from a METAR or a specific TAF segment type.
 	SourceKind string
 	// IssuedAt is the report issue timestamp in UTC.

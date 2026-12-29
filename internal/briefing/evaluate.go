@@ -288,6 +288,7 @@ func evaluateAerodrome(
 	}
 	findings = append(findings, windFindings...)
 	notChecked = append(notChecked, windNC...)
+	notes = append(notes, reportDistantForecast(&wctx)...)
 	stationNotes, stationNotesErr := reportTafStationMetars(&wctx, in)
 	if stationNotesErr != nil {
 		return nil, nil, nil, nil, stationNotesErr

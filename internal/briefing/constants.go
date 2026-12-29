@@ -53,6 +53,8 @@ const (
 	// NoteIDTafStationMetar is the awareness note with what the METAR of a station pinned for its TAF says and no
 	// check rates.
 	NoteIDTafStationMetar = "taf_station_metar"
+	// NoteIDDistantForecast is the awareness note that the forecast is the one of a distant pinned station.
+	NoteIDDistantForecast = "distant_forecast"
 	// pinRoleTaf is the role of a station pinned for its TAF.
 	pinRoleTaf = "taf"
 

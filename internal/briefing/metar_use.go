@@ -60,7 +60,7 @@ func stationMetarUse(role string, st weather.SelectedStation, mode metarEvalMode
 	case mode == metarModeContextOnly:
 		return metarNote
 	// destination and alternate use own and reference stations only
-	case !departing && st.Category == weather.StationCategoryDistantProxy:
+	case !departing && st.Category == weather.StationCategoryDistantProxy && !isDistantPin(st):
 		return metarNote
 	case mode == metarModeEscalation:
 		return metarWorsens
@@ -81,6 +81,9 @@ func metarUse(wctx *aerodromeWeatherContext, pm preparedMetar, check string) met
 		use = metarWorsensHazards
 	}
 	if !isTafStation(pm.selected) {
+		if isDistantPin(pm.selected) {
+			return max(use, metarWorsens)
+		}
 		if isReferenceGap(wctx, pm, check) {
 			return max(use, metarWorsensHazards)
 		}
