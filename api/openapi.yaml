@@ -3675,7 +3675,10 @@ components:
           type: string
         values:
           type: object
-          description: Check-specific structured values. Ceiling check findings include `ceiling_state`.
+          description: >-
+            Check-specific structured values. Ceiling check findings include `ceiling_state`. The `daylight` check of
+            the departure of a route has no sunset margin (`margin_before_sunset_min`, `margin_before_sunset_min_raw`
+            and `margin_display` are absent).
           properties:
             ceiling_state:
               $ref: "#/components/schemas/CeilingState"

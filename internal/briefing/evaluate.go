@@ -456,12 +456,15 @@ func evaluateAerodromeDaylight(
 	}
 
 	vals := map[string]any{
-		"margin_before_sunset_min":     dlRes.MarginBeforeSunsetMin,
-		"margin_before_sunset_min_raw": dlRes.MarginBeforeSunsetMinRaw,
-		"margin_before_ecet_min":       dlRes.MarginBeforeECETMin,
-		"margin_before_ecet_min_raw":   dlRes.MarginBeforeECETMinRaw,
-		"margin_display":               dlRes.MarginDisplay,
-		"in_civil_twilight":            dlRes.InCivilTwilight,
+		"margin_before_ecet_min":     dlRes.MarginBeforeECETMin,
+		"margin_before_ecet_min_raw": dlRes.MarginBeforeECETMinRaw,
+		"in_civil_twilight":          dlRes.InCivilTwilight,
+	}
+	// a takeoff has no sunset margin, so the app shows none
+	if ad.Role != RoleDeparture {
+		vals["margin_before_sunset_min"] = dlRes.MarginBeforeSunsetMin
+		vals["margin_before_sunset_min_raw"] = dlRes.MarginBeforeSunsetMinRaw
+		vals["margin_display"] = dlRes.MarginDisplay
 	}
 	if !dlRes.ArrSun.BCMT.IsZero() {
 		vals["bcmt_utc"] = dlRes.ArrSun.BCMT.UTC().Format(time.RFC3339)
@@ -508,13 +511,14 @@ func buildDaylightEvalInput(
 	}
 	switch {
 	case in.FlightKind == FlightKindQuickCheck || ad.Role == RoleQuickCheck || ad.Role == RoleDeparture:
-		dlIn.FlightKind = daylight.FlightKindQuickCheck
+		dlIn.Dep = curAD
 		if ad.Role == RoleDeparture {
 			dlIn.FlightKind = daylight.FlightKindDeparture
+		} else {
+			dlIn.FlightKind = daylight.FlightKindQuickCheck
+			dlIn.ETDBeforeMin = in.ETDBeforeMin
+			dlIn.ETDAfterMin = in.ETDAfterMin
 		}
-		dlIn.Dep = curAD
-		dlIn.ETDBeforeMin = in.ETDBeforeMin
-		dlIn.ETDAfterMin = in.ETDAfterMin
 	default:
 		dep := curAD
 		if depAerodrome != nil {
