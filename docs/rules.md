@@ -177,7 +177,7 @@ For a partial or expired TAF, the only path to `green` is a separate covering TA
 
 ## Station Roles
 
-What the METAR of a station may do depends on its pin role and on whether it lies within the reference limits. A TAF rates alike in every role. A distant pin is a pinned station outside the limits for a `reference` station, whatever its role.
+What the METAR of a station may do depends on its pin role and on whether it lies within the reference limits. A TAF rates alike in every role. A distant pin is a pinned station outside the limits for a `reference` station, whatever its role. Its category is `distant_pin`.
 
 | Role | Report | What it may do |
 | --- | --- | --- |

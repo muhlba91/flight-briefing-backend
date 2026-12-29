@@ -3579,6 +3579,7 @@ components:
         - own
         - reference
         - distant_proxy
+        - distant_pin
 
     InputStatus:
       type: string

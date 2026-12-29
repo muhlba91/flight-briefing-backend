@@ -78,7 +78,7 @@ func TestRequiredSchemaVersion(t *testing.T) {
 
 	version, err := db.RequiredSchemaVersion()
 	require.NoError(t, err)
-	assert.Equal(t, int64(13), version)
+	assert.Equal(t, int64(14), version)
 }
 
 func TestLoadSeedFile_Errors(t *testing.T) {

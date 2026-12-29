@@ -11,7 +11,30 @@ import (
 
 // isDistantPin reports whether the station is pinned and outside the limits for a reference station.
 func isDistantPin(st weather.SelectedStation) bool {
-	return st.PinRole != "" && st.Category == weather.StationCategoryDistantProxy
+	return st.Category == weather.StationCategoryDistantPin
+}
+
+func isDistantCategory(cat string) bool {
+	return cat == weather.StationCategoryDistantProxy || cat == weather.StationCategoryDistantPin
+}
+
+// distantName is what a distant station of the category is called.
+func distantName(cat string) string {
+	if cat == weather.StationCategoryDistantPin {
+		return "distant pin"
+	}
+	return "distant proxy"
+}
+
+// distantNameOf is what the distant station with the code is called.
+func distantNameOf(wctx *aerodromeWeatherContext, icao string) string {
+	i := slices.IndexFunc(wctx.aerodrome.Stations, func(sr StationReportInput) bool {
+		return sr.Selected.Station.ICAO == icao
+	})
+	if i < 0 {
+		return distantName("")
+	}
+	return distantName(wctx.aerodrome.Stations[i].Selected.Category)
 }
 
 // isNeverGreen reports whether the METAR of the station can only make a check worse.

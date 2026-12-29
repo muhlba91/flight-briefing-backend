@@ -3,6 +3,7 @@ package crosswind
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -68,9 +69,10 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 	}
 
 	distantOnly := allDistantProxy(validCases)
+	distantName := distantStationName(validCases)
 	if distantOnly {
 		notChecked = append(notChecked, NotCheckedItem{
-			Item:   "nearby wind station (distant proxy only)",
+			Item:   fmt.Sprintf("nearby wind station (%s only)", distantName),
 			Reason: notCheckedDistant,
 		})
 	}
@@ -83,6 +85,7 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 		in.Fixed,
 		in.Personal,
 		distantOnly,
+		distantName,
 		missingWind,
 		notes,
 		notChecked,
@@ -113,6 +116,7 @@ func evaluateWindCases(
 	fixed FixedLimits,
 	personal PersonalMinima,
 	distantOnly bool,
+	distantName string,
 	missingWind bool,
 	notes []AwarenessNote,
 	notChecked []NotCheckedItem,
@@ -128,7 +132,7 @@ func evaluateWindCases(
 	for _, wc := range cases {
 		foldWindCase(&st, eligible, wc, aircraft, fixed, personal, unverified)
 	}
-	applyPostMergeCaps(&st, aerodromeICAO, unverified, distantOnly, missingWind)
+	applyPostMergeCaps(&st, aerodromeICAO, unverified, distantOnly, distantName, missingWind)
 
 	return EvalResult{
 		ChosenDesignator:            st.chosenRunway.Designator,
@@ -201,15 +205,21 @@ func foldWindCase(
 	}
 }
 
-func applyPostMergeCaps(st *windCaseState, aerodromeICAO string, unverified, distantOnly, missingWind bool) {
+func applyPostMergeCaps(
+	st *windCaseState,
+	aerodromeICAO string,
+	unverified, distantOnly bool,
+	distantName string,
+	missingWind bool,
+) {
 	if unverified {
 		st.mergedXW = applyUnverifiedAircraftCap(st.mergedXW)
 	}
 	if distantOnly {
-		st.mergedXW = applyDistantProxyCap(st.mergedXW, aerodromeICAO)
-		st.mergedTW = applyDistantProxyCap(st.mergedTW, aerodromeICAO)
-		st.mergedSW = applyDistantProxyCap(st.mergedSW, aerodromeICAO)
-		st.mergedGS = applyDistantProxyCap(st.mergedGS, aerodromeICAO)
+		st.mergedXW = applyDistantProxyCap(st.mergedXW, distantName, aerodromeICAO)
+		st.mergedTW = applyDistantProxyCap(st.mergedTW, distantName, aerodromeICAO)
+		st.mergedSW = applyDistantProxyCap(st.mergedSW, distantName, aerodromeICAO)
+		st.mergedGS = applyDistantProxyCap(st.mergedGS, distantName, aerodromeICAO)
 	}
 	if missingWind {
 		st.mergedXW = applyPartialWindGapCap(st.mergedXW)
@@ -1133,20 +1143,29 @@ func allDistantProxy(cases []WindInput) bool {
 		return false
 	}
 	for _, wc := range cases {
-		if wc.StationCategory != StationCategoryDistantProxy || wc.Covers {
+		distant := wc.StationCategory == StationCategoryDistantProxy || wc.StationCategory == StationCategoryDistantPin
+		if !distant || wc.Covers {
 			return false
 		}
 	}
 	return true
 }
 
-func applyDistantProxyCap(res CheckResult, aerodromeICAO string) CheckResult {
+// distantStationName is what the distant stations of the cases are called.
+func distantStationName(cases []WindInput) string {
+	if slices.ContainsFunc(cases, func(wc WindInput) bool { return wc.StationCategory == StationCategoryDistantPin }) {
+		return "distant pin"
+	}
+	return "distant proxy"
+}
+
+func applyDistantProxyCap(res CheckResult, distantName, aerodromeICAO string) CheckResult {
 	if res.Rating != RatingGreen {
 		return res
 	}
 	res.Rating = RatingPurple
 	res.SubType = SubTypeIncomplete
-	res.Reason = fmt.Sprintf("%s; only distant proxy station available for %s", res.Reason, aerodromeICAO)
+	res.Reason = fmt.Sprintf("%s; only %s station available for %s", res.Reason, distantName, aerodromeICAO)
 	return res
 }
 
