@@ -81,6 +81,9 @@ func metarUse(wctx *aerodromeWeatherContext, pm preparedMetar, check string) met
 		use = metarWorsensHazards
 	}
 	if !isTafStation(pm.selected) {
+		if isReferenceGap(wctx, pm, check) {
+			return max(use, metarWorsensHazards)
+		}
 		return use
 	}
 	if !ownMetarComplete(wctx, check) {
@@ -177,6 +180,21 @@ func listMissingSensors(wctx *aerodromeWeatherContext) []NotCheckedItem {
 		}
 	}
 	return items
+}
+
+// isReferenceGap reports whether the METAR of a reference station has nothing to add to a complete own one unless it
+// is worse: it is older, or lacks the wind for a wind check.
+func isReferenceGap(wctx *aerodromeWeatherContext, pm preparedMetar, check string) bool {
+	if pm.selected.Category != weather.StationCategoryReference || !ownMetarComplete(wctx, check) {
+		return false
+	}
+	if check == rules.CheckSurfaceWind && !isFullWind(pm.metar.Elements.Wind) {
+		return true
+	}
+	return slices.ContainsFunc(wctx.ratedMetars, func(own preparedMetar) bool {
+		return own.selected.Category == weather.StationCategoryOwn &&
+			pm.metar.IssuedAtUTC.Before(own.metar.IssuedAtUTC)
+	})
 }
 
 // ownMetarComplete reports whether the METAR of the aerodrome itself is current, read in full and gives the value

@@ -434,7 +434,8 @@ func TestFlights_EndToEnd(t *testing.T) {
 	require.Len(t, listOK2.Items, 1)
 	assert.True(t, listOK2.Items[0].HasExceedsRed)
 	require.NotNil(t, listOK2.Items[0].EarliestGreenStaleAt)
-	assert.Equal(t, expectedGreenStale, listOK2.Items[0].EarliestGreenStaleAt.UTC())
+	// the METAR of the reference station is now older than the complete own one, so it no longer ends a check
+	assert.Equal(t, expectedGreenStale.Add(10*time.Minute), listOK2.Items[0].EarliestGreenStaleAt.UTC())
 
 	// 6. soft-delete a flight-referenced registration and verify POST /api/flights returns 404
 	flight2 := createFlight(ctxA, t, h, api.CreateFlightRequest{

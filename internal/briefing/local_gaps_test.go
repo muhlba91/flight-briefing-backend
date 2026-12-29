@@ -175,3 +175,69 @@ func TestEvaluate_UnreportedPresentWeatherNeedsAnotherLocalMetar(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluate_AReferenceGapBesideACompleteOwnMetarNeitherCapsNorEnds(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	for name, tc := range map[string]struct {
+		issued string
+		groups string
+		listed string
+	}{
+		"no wind":                {"260900Z", "/////KT 9999 FEW040 10/02", "LZT2 METAR without wind"},
+		"no wind group":          {"260900Z", "9999 FEW040 10/02", "LZT2 METAR without wind"},
+		"80 min old":             {"260755Z", "31006KT 9999 FEW040 10/02", ""},
+		"old without visibility": {"260755Z", "31006KT //// FEW040 10/02", "LZT2 METAR without visibility"},
+		"old without weather":    {"260755Z", "31006KT 9999 // FEW040 10/02", ""},
+		"old without dewpoint":   {"260755Z", "31006KT 9999 FEW040 10///", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			own := reportsAt(t, now, calmMetar, calmTaf)
+			alone := evaluateDeparting(t, own)
+			res := evaluateDeparting(t, own,
+				pinnedReport(t, now, "LZT2", "reference", "METAR LZT2 "+tc.issued+" "+tc.groups+" Q1013", ""))
+
+			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
+			for _, f := range alone.Findings {
+				if f.CheckCode == nil || f.StaleAt == nil {
+					continue
+				}
+				got := findCheck(t, res.Findings, "LZA1", *f.CheckCode)
+				assert.Equal(t, *f.StaleAt, *got.StaleAt, "%s %s", name, *f.CheckCode)
+			}
+			assert.Contains(t, notCheckedText(res), tc.listed, name)
+		})
+	}
+}
+
+func TestEvaluate_AReferenceMetarStillMakesACompleteOwnCheckWorse(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	for name, tc := range map[string]struct {
+		issued string
+		groups string
+		check  string
+		want   string
+	}{
+		"old with fog":            {"260755Z", "31006KT 0300 FG FEW040 10/02", rules.CheckVisibility, briefing.RatingRed},
+		"old with a strong wind":  {"260755Z", "31030KT 9999 FEW040 10/02", rules.CheckSurfaceWind, briefing.RatingRed},
+		"a gust without speed":    {"260900Z", "310//G35KT 9999 FEW040 10/02", rules.CheckSurfaceWind, briefing.RatingRed},
+		"unreadable cloud base":   {"260755Z", "31006KT 9999 BKN/// 10/02", rules.CheckCeiling, briefing.RatingPurple},
+		"current without vis":     {"260900Z", "31006KT //// FEW040 10/02", rules.CheckVisibility, briefing.RatingPurple},
+		"an unrecognized group":   {"260755Z", "31006KT 9999 FEW040 10/02 ABCDEF", rules.CheckCeiling, briefing.RatingPurple},
+		"newer without a weather": {"260910Z", "31006KT 9999 FEW040 10/02 //////", rules.CheckCeiling, briefing.RatingPurple},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf),
+				pinnedReport(t, now, "LZT2", "reference", "METAR LZT2 "+tc.issued+" "+tc.groups+" Q1013", ""))
+
+			assert.Equal(t, tc.want, ratingOf(t, res, tc.check), name)
+		})
+	}
+}
