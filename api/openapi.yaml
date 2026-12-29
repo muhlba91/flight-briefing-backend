@@ -3685,7 +3685,7 @@ components:
             for the rating, with `station_icao` and `issued_at_utc` (date-time).
             A finding which a station pinned for its TAF decides names it in `via_station`, with `distance_nm` and
             `elev_diff_ft`.
-            The note with `note_id` `taf_station_metar` says what the METAR of such a station reports and no check
+            The note with `note_id` `taf_station_metar` says what the METAR of such a station and its trends report and no check
             rates, with `station_icao` and, when it can be read, `issued_at_utc` (date-time).
             The note with `note_id` `distant_forecast` says that the forecast is the one of a distant pinned station, with
             `station_icao` and `distance_nm`.

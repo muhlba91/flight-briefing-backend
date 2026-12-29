@@ -68,7 +68,10 @@ func (wctx *aerodromeWeatherContext) gapCapReason(check string) string {
 // setViaStation names the station pinned for its TAF which decides a finding, with its distance and elevation
 // difference. The reason does not change.
 func setViaStation(f *Finding, wctx *aerodromeWeatherContext, icao string) {
-	delete(f.Values, valKeyViaStation)
+	// a later pass can give the check to another station, while the values still name the one of the window
+	for _, key := range []string{valKeyViaStation, valKeyDistanceNM, valKeyElevDiffFt} {
+		delete(f.Values, key)
+	}
 	for _, sr := range wctx.aerodrome.Stations {
 		if sr.Selected.Station.ICAO == icao && isTafStation(sr.Selected) {
 			f.Values[valKeyViaStation] = icao
@@ -124,23 +127,21 @@ func weatherCheckCodes() []string {
 	}
 }
 
-// addLeftOut adds what a METAR says which would not rate green, for each check which leaves it out.
+// addLeftOut adds what a METAR and its trends over the window say which would not rate green, for each check which
+// leaves it out.
 func addLeftOut(h *reportHazards, wctx *aerodromeWeatherContext, pm preparedMetar, in EvalInput) error {
-	el := pm.metar.Elements
 	leftOut := func(check string) bool { return metarUse(wctx, pm, check) >= metarWorsensHazards }
 
-	if leftOut(rules.CheckVisibility) {
-		addLeftOutVisibility(h, el, in)
-	}
-	if leftOut(rules.CheckCeiling) && el.CeilingFtAGL != nil {
-		ceiling := max(0, weather.AdjustCeilingForElevation(
-			*el.CeilingFtAGL, pm.selected.Station.ElevationFt, wctx.aerodrome.Aerodrome.ElevationFt))
-		if ceiling < in.Minima.Data.CeilingAALGreenMinFt {
-			h.word(fmt.Sprintf("Ceiling %d ft", ceiling))
+	for _, el := range append([]weather.Elements{pm.metar.Elements}, trendElements(pm.eval.OverlappingTrends)...) {
+		if leftOut(rules.CheckVisibility) {
+			addLeftOutVisibility(h, el, in)
 		}
-	}
-	if leftOut(rules.CheckThunderstorm) && el.WeatherUnknown {
-		h.word("present weather not reported")
+		if leftOut(rules.CheckCeiling) {
+			addLeftOutCeiling(h, el, pm.selected.Station.ElevationFt, wctx.aerodrome.Aerodrome.ElevationFt, in)
+		}
+		if leftOut(rules.CheckThunderstorm) && el.WeatherUnknown {
+			h.word("present weather not reported")
+		}
 	}
 	if leftOut(rules.CheckSurfaceWind) {
 		if err := addLeftOutWind(h, wctx, pm, in); err != nil {
@@ -155,14 +156,33 @@ func addLeftOut(h *reportHazards, wctx *aerodromeWeatherContext, pm preparedMeta
 	return nil
 }
 
+func addLeftOutCeiling(h *reportHazards, el weather.Elements, stationElevFt, fieldElevFt int, in EvalInput) {
+	if el.CeilingUnknown {
+		h.word("cloud base not readable")
+	}
+	if el.CeilingFtAGL == nil {
+		return
+	}
+	ceiling := max(0, weather.AdjustCeilingForElevation(*el.CeilingFtAGL, stationElevFt, fieldElevFt))
+	if ceiling < in.Minima.Data.CeilingAALGreenMinFt {
+		h.word(fmt.Sprintf("Ceiling %d ft", ceiling))
+	}
+}
+
+// addLeftOutVisibility names a low visibility, fog and other obscurations where no good visibility is given, and
+// precipitation.
 func addLeftOutVisibility(h *reportHazards, el weather.Elements, in EvalInput) {
 	minimum := int(math.Round(in.Minima.Data.VisibilityGreenMinKm * metersPerKilometer))
-	if el.VisibilityM != nil && *el.VisibilityM < minimum {
+	low := el.VisibilityM != nil && *el.VisibilityM < minimum
+	if low {
 		if len(el.FogGroups()) > 0 {
 			h.word("Fog")
 		} else {
 			h.word(fmt.Sprintf("Visibility %.1f km", float64(*el.VisibilityM)/metersPerKilometer))
 		}
+	}
+	if el.VisibilityM == nil && !el.CAVOK {
+		addObscurations(h, el)
 	}
 	for _, w := range el.Weather {
 		if len(w.Precipitation) > 0 && !slices.Contains(el.UnratedHazards(), w.Raw) &&
@@ -172,21 +192,41 @@ func addLeftOutVisibility(h *reportHazards, el weather.Elements, in EvalInput) {
 	}
 }
 
+func addObscurations(h *reportHazards, el weather.Elements) {
+	if len(el.FogGroups()) > 0 {
+		h.word("Fog")
+	}
+	for _, w := range el.Weather {
+		if len(w.Obscuration) > 0 && !slices.Contains(w.Obscuration, "FG") && w.Intensity != "VC" {
+			h.word(w.Raw)
+		}
+	}
+}
+
 func addLeftOutWind(h *reportHazards, wctx *aerodromeWeatherContext, pm preparedMetar, in EvalInput) error {
-	wind := pm.metar.Elements.Wind
-	if wind == nil {
+	var cases []crosswind.WindInput
+	add := func(wind *weather.Wind) {
+		cases = append(cases, packGroupWindInput(
+			wind, pm.selected.Station.ICAO, pm.selected.Category, crosswind.SourceMetar, pm.metar.IssuedAtUTC, nil,
+		))
+	}
+	if wind := pm.metar.Elements.Wind; wind != nil {
+		add(wind)
+	}
+	for _, trend := range pm.eval.TrendWinds {
+		add(&trend.Wind)
+	}
+	if len(cases) == 0 {
 		return nil
 	}
 	aircraft, fixed, personal := windLimits(in)
 	res, err := crosswind.Evaluate(crosswind.EvalInput{
 		AerodromeICAO: wctx.aerodrome.Aerodrome.ICAO,
 		Runways:       wctx.aerodrome.Runways,
-		WindCases: []crosswind.WindInput{packGroupWindInput(
-			wind, pm.selected.Station.ICAO, pm.selected.Category, crosswind.SourceMetar, pm.metar.IssuedAtUTC, nil,
-		)},
-		Aircraft: aircraft,
-		Fixed:    fixed,
-		Personal: personal,
+		WindCases:     cases,
+		Aircraft:      aircraft,
+		Fixed:         fixed,
+		Personal:      personal,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to evaluate the wind of a TAF station: %w", err)

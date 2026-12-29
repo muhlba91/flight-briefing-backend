@@ -194,7 +194,7 @@ What the METAR of a station may do depends on its pin role and on whether it lie
 - The own METAR is complete for a check when it counts, has no unrecognized group, its answer holds no line which is unreadable, from the future or of the same issue time, and it and its trends give the value: a readable sky for the ceiling, a visibility, present weather for thunderstorm and freezing precipitation, both temperatures for the dewpoint spread, and a direction or `VRB` with a speed for the wind checks.
 - While the own METAR is complete for a check, the METAR of a `reference` station which is older than the own one, or lacks the wind for a wind check, only makes the check worse. It sets no cap for a value it lacks and ends no check, and `not_checked` names what it lacks. An unreadable cloud base and an unrecognized group keep their cap.
 - While the own METAR is complete, unrecognized groups, unreadable, future or same-time lines and `//` present weather of such a station set no cap. They are listed as usual.
-- The note (`note_id: taf_station_metar`) names for each such station what its METAR reports and the own one covers, such as low visibility, rain or a wind over a limit. It changes no rating.
+- The note (`note_id: taf_station_metar`) names for each such station what its METAR and its trends over the window report and the own METAR covers: low visibility, fog and other obscurations also without a visibility, precipitation, a low or unreadable cloud base, a narrow temperature spread, present weather `//` and a wind over a limit. It changes no rating.
 - A finding which such a station decides, by METAR or TAF, holds `via_station`, `distance_nm` and `elev_diff_ft` in its `values`.
 
 ## Crosswind and Runway Selection
