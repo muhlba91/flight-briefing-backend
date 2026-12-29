@@ -21,6 +21,7 @@ func rememberAfterMetar(
 	ad AerodromeEvalInput,
 	staleAt time.Time,
 	use metarUsage,
+	mode metarEvalMode,
 	thresholds weather.TafThresholds,
 ) {
 	if wctx.afterStart.IsZero() {
@@ -42,7 +43,7 @@ func rememberAfterMetar(
 		return
 	}
 	wctx.afterMetars = append(wctx.afterMetars, preparedMetar{
-		inputID: inputID, selected: st, metar: metar, eval: eval, staleAt: staleAt, use: use,
+		inputID: inputID, selected: st, metar: metar, eval: eval, staleAt: staleAt, use: use, mode: mode,
 	})
 }
 

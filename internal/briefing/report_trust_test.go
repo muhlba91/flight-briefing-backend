@@ -447,7 +447,8 @@ func TestEvaluate_MetarWhichLeavesAWindCheckIncompleteIsKept(t *testing.T) {
 
 	now := utcTime(2026, time.December, 26, 9, 15)
 	etd := now.Add(150 * time.Minute)
-	in := quickCheckAt(t, now, etd, tafReport(now, "TAF LZA1 260800Z 2609/2712 04012KT CAVOK"))
+	// the TAF forecasts no readable wind, so the METAR rates the wind checks
+	in := quickCheckAt(t, now, etd, tafReport(now, "TAF LZA1 260800Z 2609/2712 /////KT CAVOK"))
 	metar, err := weather.ParseMetar("LZA1 260850Z 360//G12KT CAVOK 10/05 Q1013", now)
 	require.NoError(t, err)
 	in.Aerodromes[0].Stations[0].Metar, in.Aerodromes[0].Stations[0].MetarFetchedAt = metar, now
@@ -455,7 +456,7 @@ func TestEvaluate_MetarWhichLeavesAWindCheckIncompleteIsKept(t *testing.T) {
 	require.NoError(t, err)
 
 	xw := findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind)
-	require.Equal(t, briefing.RatingAmber, *xw.Rating, xw.Reason)
+	require.Equal(t, briefing.RatingPurple, *xw.Rating, xw.Reason)
 	assert.Len(t, xw.InputIDs, 2)
 	assert.Equal(t, utcTime(2026, time.December, 26, 10, 20), *xw.StaleAt)
 }

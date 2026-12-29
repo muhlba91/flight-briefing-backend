@@ -273,19 +273,10 @@ func extractWindInputs(
 		if err = evaluate(&out.baseRes); err != nil {
 			return windInputs{}, err
 		}
-		out.cases, out.ids, err = appendEscalationMetarWinds(
-			icao,
-			wctx.aerodrome,
-			out.cases,
-			out.ids,
-			escMetars,
-			acLimits,
-			fixedLimits,
-			personal,
-			out.baseRes,
-		)
-		if err != nil {
-			return windInputs{}, err
+		for _, pm := range escMetars {
+			if _, err = appendWorseWinds(&out, wctx, pm, out.baseRes, acLimits, fixedLimits, personal); err != nil {
+				return windInputs{}, err
+			}
 		}
 	}
 	out.coverage = out.cases
@@ -309,6 +300,7 @@ func extractWindInputs(
 func collectWindCases(wctx *aerodromeWeatherContext, out *windInputs) ([]preparedMetar, []preparedMetar) {
 	var escMetars, neverGreen []preparedMetar
 	for _, pm := range wctx.ratedMetars {
+		// the wind of a METAR may do the same for all four checks
 		use := metarUse(wctx, pm, rules.CheckSurfaceWind)
 		switch {
 		case use == metarNote:
@@ -342,6 +334,38 @@ func collectWindCases(wctx *aerodromeWeatherContext, out *windInputs) ([]prepare
 	return escMetars, neverGreen
 }
 
+// appendWorseWinds adds the winds of a METAR where they make a check worse than base, and reports whether it did.
+func appendWorseWinds(
+	out *windInputs,
+	wctx *aerodromeWeatherContext,
+	pm preparedMetar,
+	base *crosswind.EvalResult,
+	acLimits *crosswind.AircraftLimits,
+	fixedLimits crosswind.FixedLimits,
+	personal crosswind.PersonalMinima,
+) (bool, error) {
+	stale := pm.staleAt
+	hazardsOnly := metarUse(wctx, pm, rules.CheckSurfaceWind) == metarWorsensHazards
+	added := false
+	for _, wc := range metarToCrosswindInputs(pm, wctx.aerodrome, &stale) {
+		applies, err := escalationWindApplies(
+			wctx.aerodrome.Aerodrome.ICAO, wctx.aerodrome.Runways, wc, hazardsOnly,
+			acLimits, fixedLimits, personal, base,
+		)
+		if err != nil {
+			return false, err
+		}
+		if applies {
+			out.cases = append(out.cases, wc)
+			added = true
+		}
+	}
+	if added {
+		out.ids = append(out.ids, pm.inputID)
+	}
+	return added, nil
+}
+
 // appendNeverGreenWinds adds the winds of a METAR which never gives green, where they make a check worse than the
 // other reports do.
 func appendNeverGreenWinds(
@@ -352,29 +376,15 @@ func appendNeverGreenWinds(
 	fixedLimits crosswind.FixedLimits,
 	personal crosswind.PersonalMinima,
 ) error {
-	stale := pm.staleAt
-	added := false
-	for _, wc := range metarToCrosswindInputs(pm, wctx.aerodrome, &stale) {
-		applies, err := escalationWindApplies(
-			wctx.aerodrome.Aerodrome.ICAO, wctx.aerodrome.Runways, wc, acLimits, fixedLimits, personal, out.before,
-		)
-		if err != nil {
-			return err
-		}
-		if applies {
-			out.cases = append(out.cases, wc)
-			added = true
-		}
-	}
+	added, err := appendWorseWinds(out, wctx, pm, out.before, acLimits, fixedLimits, personal)
 	if added {
-		out.ids = append(out.ids, pm.inputID)
 		out.neverGreen = true
 		if out.baseRes == nil {
 			// without another report no check keeps an end of its own
 			out.baseRes = out.before
 		}
 	}
-	return nil
+	return err
 }
 
 // keepUnratedUnknown leaves a check unknown which only a station which never gives green would rate as clear.
@@ -393,47 +403,6 @@ func keepUnratedUnknown(res, before *crosswind.EvalResult) {
 	keep(&res.Tailwind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.Tailwind })
 	keep(&res.SurfaceWind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.SurfaceWind })
 	keep(&res.GustSpread, func(r crosswind.EvalResult) crosswind.CheckResult { return r.GustSpread })
-}
-
-func appendEscalationMetarWinds(
-	icao string,
-	ad AerodromeEvalInput,
-	baseCases []crosswind.WindInput,
-	ids []uuid.UUID,
-	escMetars []preparedMetar,
-	acLimits *crosswind.AircraftLimits,
-	fixedLimits crosswind.FixedLimits,
-	personal crosswind.PersonalMinima,
-	baseRes *crosswind.EvalResult,
-) ([]crosswind.WindInput, []uuid.UUID, error) {
-	cases := append([]crosswind.WindInput(nil), baseCases...)
-	for _, pm := range escMetars {
-		stale := pm.staleAt
-		wcs := metarToCrosswindInputs(pm, ad, &stale)
-		added := false
-		for _, wc := range wcs {
-			applies, err := escalationWindApplies(
-				icao,
-				ad.Runways,
-				wc,
-				acLimits,
-				fixedLimits,
-				personal,
-				baseRes,
-			)
-			if err != nil {
-				return nil, nil, err
-			}
-			if applies {
-				cases = append(cases, wc)
-				added = true
-			}
-		}
-		if added {
-			ids = append(ids, pm.inputID)
-		}
-	}
-	return cases, ids, nil
 }
 
 func metarToCrosswindInputs(
@@ -497,13 +466,14 @@ func escalationWindApplies(
 	icao string,
 	runways []crosswind.Runway,
 	wc crosswind.WindInput,
+	hazardsOnly bool,
 	acLimits *crosswind.AircraftLimits,
 	fixedLimits crosswind.FixedLimits,
 	personal crosswind.PersonalMinima,
 	baseRes *crosswind.EvalResult,
 ) (bool, error) {
-	if wc.SpeedKt == nil || math.IsNaN(*wc.SpeedKt) || *wc.SpeedKt < 0 {
-		return true, nil
+	if !hasReadingSpeed(wc) && (!hazardsOnly || !hasReadingGust(wc)) {
+		return !hazardsOnly, nil
 	}
 	escRes, err := crosswind.Evaluate(crosswind.EvalInput{
 		AerodromeICAO: icao,
@@ -516,16 +486,21 @@ func escalationWindApplies(
 	if err != nil {
 		return false, fmt.Errorf("failed to evaluate escalation wind for %s: %w", icao, err)
 	}
-	if baseRes == nil {
-		return isEscalatingWindCheck(escRes.Crosswind) ||
-			isEscalatingWindCheck(escRes.Tailwind) ||
-			isEscalatingWindCheck(escRes.SurfaceWind) ||
-			isEscalatingWindCheck(escRes.GustSpread), nil
+	worse := func(esc, base crosswind.CheckResult) bool {
+		if hazardsOnly && isIncomplete(esc.Rating, esc.SubType) {
+			return false
+		}
+		if baseRes == nil {
+			return isEscalatingWindCheck(esc)
+		}
+		return windCheckEscalatesBase(esc, base)
 	}
-	return windCheckEscalatesBase(escRes.Crosswind, baseRes.Crosswind) ||
-		windCheckEscalatesBase(escRes.Tailwind, baseRes.Tailwind) ||
-		windCheckEscalatesBase(escRes.SurfaceWind, baseRes.SurfaceWind) ||
-		windCheckEscalatesBase(escRes.GustSpread, baseRes.GustSpread), nil
+	base := crosswind.EvalResult{}
+	if baseRes != nil {
+		base = *baseRes
+	}
+	return worse(escRes.Crosswind, base.Crosswind) || worse(escRes.Tailwind, base.Tailwind) ||
+		worse(escRes.SurfaceWind, base.SurfaceWind) || worse(escRes.GustSpread, base.GustSpread), nil
 }
 
 func isEscalatingWindCheck(c crosswind.CheckResult) bool {

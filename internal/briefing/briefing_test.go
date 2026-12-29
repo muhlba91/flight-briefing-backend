@@ -1906,7 +1906,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 
 	stOwn := weather.Station{ICAO: "LZA1", ElevationFt: 800, Reports: []string{"metar", "taf"}}
 
-	t.Run("escalation window VV/// //// // escalates green TAF to purple incomplete", func(t *testing.T) {
+	t.Run("escalation window VV/// //// // keeps the cap of the ceiling and lists the rest", func(t *testing.T) {
 		t.Parallel()
 		now := utcTime(2026, time.December, 26, 7, 30)
 		etd := utcTime(2026, time.December, 26, 10, 0)
@@ -1930,17 +1930,15 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		for _, code := range []string{
-			rules.CheckCeiling,
-			rules.CheckVisibility,
-			rules.CheckThunderstorm,
-			rules.CheckFreezingPrecip,
-		} {
-			f := findCheck(t, res.Findings, "LZA1", code)
-			assert.Equal(t, briefing.RatingPurple, *f.Rating, code)
-			require.NotNil(t, f.SubType, code)
-			assert.Equal(t, briefing.SubTypeIncomplete, *f.SubType, code)
+		ceiling := findCheck(t, res.Findings, "LZA1", rules.CheckCeiling)
+		assert.Equal(t, briefing.RatingPurple, *ceiling.Rating)
+		require.NotNil(t, ceiling.SubType)
+		assert.Equal(t, briefing.SubTypeIncomplete, *ceiling.SubType)
+		for _, code := range []string{rules.CheckVisibility, rules.CheckThunderstorm, rules.CheckFreezingPrecip} {
+			assert.Equal(t, briefing.RatingGreen, *findCheck(t, res.Findings, "LZA1", code).Rating, code)
 		}
+		assert.Contains(t, notCheckedText(res), "LZA1 METAR without visibility")
+		assert.Contains(t, notCheckedText(res), "LZA1 METAR without present weather")
 	})
 
 	t.Run("green escalation METAR does not shorten TAF stale_at", func(t *testing.T) {
@@ -1982,7 +1980,7 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 		}
 	})
 
-	t.Run("escalation window /////KT escalates wind checks to purple incomplete", func(t *testing.T) {
+	t.Run("escalation window /////KT beside a TAF wind is only listed", func(t *testing.T) {
 		t.Parallel()
 		now := utcTime(2026, time.December, 26, 7, 30)
 		etd := utcTime(2026, time.December, 26, 10, 0)
@@ -2013,10 +2011,9 @@ func TestEvaluate_EscalationWindowAndDepartureMissingWind(t *testing.T) {
 			rules.CheckGustSpread,
 		} {
 			f := findCheck(t, res.Findings, "LZA1", code)
-			assert.Equal(t, briefing.RatingPurple, *f.Rating, code)
-			require.NotNil(t, f.SubType, code)
-			assert.Equal(t, briefing.SubTypeIncomplete, *f.SubType, code)
+			assert.Equal(t, briefing.RatingGreen, *f.Rating, code)
 		}
+		assert.Contains(t, notCheckedText(res), "LZA1 METAR without wind")
 	})
 
 	t.Run("departure phase /////KT and nil METAR wind cap wind checks at purple incomplete", func(t *testing.T) {
@@ -2838,7 +2835,7 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 		}
 	})
 
-	t.Run("METAR without dewpoint emits purple incomplete and missing reason", func(t *testing.T) {
+	t.Run("METAR without dewpoint only lists the spread", func(t *testing.T) {
 		t.Parallel()
 		res, err := evaluateChecked(t, briefing.EvalInput{
 			NowUTC: now, FlightKind: briefing.FlightKindQuickCheck, ETD: etd,
@@ -2859,15 +2856,12 @@ func TestEvaluate_SafetyHardeningWeatherGroups(t *testing.T) {
 			Rules: loadTestRules(t),
 		})
 		require.NoError(t, err)
-		assert.Equal(t, briefing.RatingPurple, res.AutoDirection.Rating)
-		require.NotNil(t, res.AutoDirection.SubType)
-		assert.Equal(t, briefing.SubTypeIncomplete, *res.AutoDirection.SubType)
-
-		dp := findCheck(t, res.Findings, "LZA1", rules.CheckDewpointSpread)
-		assert.Equal(t, briefing.RatingPurple, *dp.Rating)
-		require.NotNil(t, dp.SubType)
-		assert.Equal(t, briefing.SubTypeIncomplete, *dp.SubType)
-		assert.Contains(t, dp.Reason, "METAR missing temperature/dewpoint")
+		assert.Equal(t, briefing.RatingGreen, res.AutoDirection.Rating)
+		for _, f := range res.Findings {
+			if f.CheckCode != nil {
+				assert.NotEqual(t, rules.CheckDewpointSpread, *f.CheckCode)
+			}
+		}
 
 		foundMissing := false
 		for _, nc := range res.NotChecked {
