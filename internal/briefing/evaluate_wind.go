@@ -49,6 +49,9 @@ func evaluateWindChecks(
 	if wind.neverGreen {
 		keepUnratedUnknown(&cwRes, wind.before)
 	}
+	if err = worsenRunwayEnds(&cwRes, wctx, acLimits, fixedLimits, personal); err != nil {
+		return nil, nil, err
+	}
 
 	missingMetarWindReason := ""
 	if wctx.requiresCurrentMetar && !hasCurrentOwnOrRefMetarWind(wctx) {
@@ -385,6 +388,35 @@ func appendNeverGreenWinds(
 		}
 	}
 	return err
+}
+
+// worsenRunwayEnds shows on each runway end the wind of every METAR which counts for the rating, also of one which
+// makes no check worse. The TAFs are all rated, and the METAR of a station which is only a note stays out.
+func worsenRunwayEnds(
+	res *crosswind.EvalResult,
+	wctx *aerodromeWeatherContext,
+	aircraft *crosswind.AircraftLimits,
+	fixed crosswind.FixedLimits,
+	personal crosswind.PersonalMinima,
+) error {
+	var cases []crosswind.WindInput
+	for _, pm := range wctx.ratedMetars {
+		if metarUse(wctx, pm, rules.CheckSurfaceWind) != metarNote {
+			stale := pm.staleAt
+			cases = append(cases, metarToCrosswindInputs(pm, wctx.aerodrome, &stale)...)
+		}
+	}
+	if err := crosswind.WorsenRunwayEnds(res, crosswind.EvalInput{
+		AerodromeICAO: wctx.aerodrome.Aerodrome.ICAO,
+		Runways:       wctx.aerodrome.Runways,
+		WindCases:     cases,
+		Aircraft:      aircraft,
+		Fixed:         fixed,
+		Personal:      personal,
+	}); err != nil {
+		return fmt.Errorf("failed to evaluate the runway ends for %q: %w", wctx.aerodrome.Aerodrome.ICAO, err)
+	}
+	return nil
 }
 
 // capUnratedRunwayEnds takes green from the ends which only a station which never gives green rates.
