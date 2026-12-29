@@ -127,14 +127,19 @@ func readInFull(input *SnapshotInput) bool {
 	if input.Source == sourceMetar {
 		m, err := weather.ParseMetar(*input.Payload, input.FetchedAt)
 		return err == nil && len(m.UnrecognizedTokens) == 0 && m.SpreadC != nil && isComplete(m.Elements) &&
-			!slices.ContainsFunc(m.Trends, func(t weather.MetarTrend) bool { return !isReadable(t.Elements) })
+			!slices.ContainsFunc(m.Trends, func(t weather.MetarTrend) bool {
+				return !isReadable(t.Elements) || weather.FogWithoutVisibility(t.Elements, t.HasVisibility)
+			})
 	}
 	t, err := weather.ParseTaf(*input.Payload, input.FetchedAt)
 	return err == nil && len(t.UnrecognizedTokens) == 0 && !t.HasCorruptGroup && !t.HasOutOfValidityGroup &&
 		!slices.ContainsFunc(t.Groups, func(g weather.TafGroup) bool {
 			// these replace the forecast before them, the other groups give only what changes
 			whole := g.Kind == weather.GroupKindBase || g.Kind == weather.GroupKindFM
-			return !isReadable(g.Elements) || whole && !isComplete(g.Elements)
+			if whole {
+				return !isComplete(g.Elements)
+			}
+			return !isReadable(g.Elements) || weather.FogWithoutVisibility(g.Elements, g.HasVisibility)
 		})
 }
 

@@ -303,9 +303,9 @@ func applyMetarTrendChecks(
 		)
 		res.Thunderstorm = mergeCheck(res.Thunderstorm, ts)
 	}
-	if trend.HasVisibility {
+	if el, ok := changedVisibility(trend.Elements, trend.HasVisibility); ok {
 		v := applyMetarTrendModifier(
-			rateVisibility(trend.Elements, th, source, false), trend.Kind, inCore, inTransition,
+			rateVisibility(el, th, source, false), trend.Kind, inCore, inTransition,
 		)
 		res.Visibility = mergeCheck(res.Visibility, v)
 	}

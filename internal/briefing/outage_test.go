@@ -340,6 +340,7 @@ func TestOutageRule_Baseline(t *testing.T) {
 		"METAR without a sky group":  "260900Z 27006KT 9999 04/M02 Q1022",
 		"METAR without temperatures": "260900Z 27006KT 9999 FEW045 ///// Q1022",
 		"METAR trend without values": shownMetar + " TEMPO /////KT",
+		"METAR trend with fog only":  shownMetar + " TEMPO FG",
 	} {
 		cases[name] = baselineCase{report: "metar", before: before, after: olderMetar}
 	}
@@ -349,6 +350,7 @@ func TestOutageRule_Baseline(t *testing.T) {
 		"TAF without a ceiling":        "260800Z 2609/2618 27007KT 9999 BKN///",
 		"TAF change without wind":      shownTaf + " TEMPO 2612/2614 /////KT",
 		"TAF change without a ceiling": shownTaf + " BECMG 2612/2614 BKN///",
+		"TAF change with fog only":     shownTaf + " TEMPO 2612/2614 FG",
 	} {
 		cases[name] = baselineCase{report: "taf", before: before, after: redTaf}
 	}

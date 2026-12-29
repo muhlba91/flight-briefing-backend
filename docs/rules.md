@@ -57,7 +57,7 @@ Each answer, cached or not, is compared per aerodrome and its role, station and 
 - Its report differs and has an earlier issue time than a sound input.
 - It is empty, the input is sound and has a text, and the answer was fetched before it.
 
-An input is sound when its report was current, so neither stale nor `NIL` or `CNL`, and the briefing lists no missing input for its station and report type, as it does for a report from the future, with unconfirmed dates or next to a skipped one. Its report must also be read in full: without an unrecognized group and without a rated value reported with slashes, such as `/////KT`, `////`, `BKN///` or present weather `//`. A METAR, the first group of a TAF and each `FM` group must give wind, visibility and sky, and a METAR also temperature and dew point. A TAF must cover the whole flight window of its aerodrome, also when the TAF of another station covers it.
+An input is sound when its report was current, so neither stale nor `NIL` or `CNL`, and the briefing lists no missing input for its station and report type, as it does for a report from the future, with unconfirmed dates or next to a skipped one. Its report must also be read in full: without an unrecognized group and without a rated value reported with slashes, such as `/////KT`, `////`, `BKN///` or present weather `//`, and without fog which a change group or trend gives without a visibility. A METAR, the first group of a TAF and each `FM` group must give wind, visibility and sky, and a METAR also temperature and dew point. A TAF must cover the whole flight window of its aerodrome, also when the TAF of another station covers it.
 
 Everything else is news. So is every answer which cannot be compared: where the briefing has no input or a `failed` one, or with a report which cannot be read, is skipped or shares its issue time with another one. An input holds no text of a `NIL` or `CNL` report, so such an answer is news unless its issue time is earlier than the one of a sound input. Only the stations which a briefing holds inputs for count, so none of an aerodrome which is not rated.
 
@@ -144,6 +144,7 @@ Per aerodrome, a user's own station pins replace the default pins of the current
 TAF change groups follow strict per-check precedence:
 
 - Prevailing base and `FM` segments evaluate at full severity.
+- `BECMG` with weather ends `CAVOK`; without cloud groups the sky stays clear. Fog without a visibility in a `TEMPO`, `PROB` or `BECMG` group, or in a METAR trend, makes the visibility unknown, so it never rates `green`; a `red` or `amber` visibility from before a `BECMG` stays. `MIFG` and `VCFG` leave the visibility as it is.
 - `BECMG` transitions are decided per check: improving transitions keep the worse `before` rating until the transition ends, while deteriorating transitions rate `amber` (`BECMG in transition`) unless the settled `after` segment overlaps the core window, in which case full severity stands.
 - `TEMPO` groups overlapping the core window evaluate at full severity; `TEMPO` groups overlapping only the outer window downgrade `red` to `amber` (`TEMPO outside core window`).
 - `PROB30`, `PROB40`, `PROB30 TEMPO` and `PROB40 TEMPO` groups cap `red` and `amber` conditions at `amber` with a probability callout.
@@ -171,7 +172,7 @@ For a partial or expired TAF, the only path to `green` is a separate covering TA
 Runway wind evaluation filters the aerodrome's seed runways to `status: open` and `usage: normal` with a finite true heading (`closed_permanently` and `glider_only` runways are excluded).
 
 - Variable direction (`VRB`) evaluates worst-case crosswind and tailwind equal to full wind speed across all directions.
-- Variable direction arcs (`dddVddd`) evaluate an analytical worst-case sweep across arc endpoints and the critical angles 90, 180 and 270 degrees.
+- Variable direction arcs (`dddVddd`) evaluate an analytical worst-case sweep across arc endpoints and the critical angles 90, 180 and 270 degrees. An arc without a span, such as `000V360`, is the full circle.
 - Runways with `heading_source: estimated` widen the sweep by +/-7 degrees and emit an unrated informational `estimated_runway_heading` note (`kind: note`, `rating: null`).
 - Ratings compare raw floating-point components against limits; values equal to a crosswind or tailwind boundary count as beyond it. Display integers round conservatively (`ceil` for crosswind and tailwind, `floor` for headwind).
 - Best runway selection minimizes the combined crosswind and tailwind rating, then breaks ties within a 1.0 kt tolerance by declared distances, paved surface (`Asphalt`, `Bitumen`, `Concrete`), longer length and lexicographic designator.
