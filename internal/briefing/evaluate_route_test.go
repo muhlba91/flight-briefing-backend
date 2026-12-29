@@ -455,3 +455,37 @@ func TestEvaluate_RouteDepartureDaylightGolden(t *testing.T) {
 		})
 	}
 }
+
+func TestComputeChangeSinceMark_CruiseSettings(t *testing.T) {
+	t.Parallel()
+
+	snapshot := func(params map[string]any) briefing.SnapshotDetail {
+		return briefing.SnapshotDetail{FlightParams: params}
+	}
+	settings := func(def string, options ...any) map[string]any {
+		return map[string]any{"perf_options": map[string]any{"default": def, "options": options}}
+	}
+	label := func(from, to string) []briefing.SnapshotChangeItem {
+		return []briefing.SnapshotChangeItem{{Subject: "flight", Label: "Cruise setting", From: from, To: to}}
+	}
+
+	for name, tc := range map[string]struct {
+		marked, latest map[string]any
+		changes        []briefing.SnapshotChangeItem
+	}{
+		"another default": {
+			settings("65", "65"), settings("55", "55", "65"), label("65", "55 (also 65)"),
+		},
+		"recorded none after nothing": {
+			map[string]any{}, map[string]any{"perf_options": nil}, label("not recorded", "none"),
+		},
+		"a quick check": {map[string]any{}, map[string]any{}, []briefing.SnapshotChangeItem{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.changes,
+				briefing.ComputeChangeSinceMark(snapshot(tc.marked), snapshot(tc.latest)))
+		})
+	}
+}

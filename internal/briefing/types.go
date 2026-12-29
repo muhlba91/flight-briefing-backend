@@ -240,6 +240,10 @@ type AircraftInput struct {
 	CruiseDefault profiles.AircraftTypeCruiseDefault
 	// CruiseProfiles holds the cruise tables of the type, or nil.
 	CruiseProfiles *profiles.AircraftTypeCruiseProfiles
+	// TypeID is the app.aircraft_type UUID.
+	TypeID uuid.UUID
+	// PreferredPerfOptions are the preferred cruise settings of the registration, or nil.
+	PreferredPerfOptions *PerfOptions
 }
 
 // MinimaInput supplies the pilot's active personal minima revision and thresholds.
@@ -563,6 +567,11 @@ type UpdateFlightParams struct {
 	RegistrationID *uuid.UUID
 	// AlternateICAO is the code of the new alternate of a route flight.
 	AlternateICAO *string
+	// SetPerfOptions is true when the cruise settings are given.
+	SetPerfOptions bool
+	// PerfOptions are the new cruise settings of a route flight, nil for those of the aircraft. It counts only with
+	// SetPerfOptions.
+	PerfOptions *PerfOptions
 }
 
 // QuickCheckDefaults holds pre-filled values for the Quick Check creation form.
@@ -605,4 +614,7 @@ type CreateQuickCheckParams struct {
 	Title *string
 	// Description is an optional free text of the pilot.
 	Description *string
+	// PerfOptions must be nil or an empty selection, with empty options and default, as only a route has cruise
+	// settings.
+	PerfOptions *PerfOptions
 }

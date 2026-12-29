@@ -1301,6 +1301,24 @@ func (q *Queries) GetRegistrationByRegForNoKeyUpdate(ctx context.Context, arg Ge
 	return i, err
 }
 
+const getRegistrationPerfOptions = `-- name: GetRegistrationPerfOptions :one
+SELECT preferred_perf_options
+FROM app.registration
+WHERE id = $1 AND user_id = $2
+`
+
+type GetRegistrationPerfOptionsParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) GetRegistrationPerfOptions(ctx context.Context, arg GetRegistrationPerfOptionsParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getRegistrationPerfOptions, arg.ID, arg.UserID)
+	var preferred_perf_options []byte
+	err := row.Scan(&preferred_perf_options)
+	return preferred_perf_options, err
+}
+
 const hardDeleteAircraftType = `-- name: HardDeleteAircraftType :execrows
 DELETE FROM app.aircraft_type
 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
@@ -1489,6 +1507,44 @@ func (q *Queries) ListAircraftTypes(ctx context.Context, userID uuid.UUID) ([]Li
 	return items, nil
 }
 
+const listPreferredPerfOptionsByType = `-- name: ListPreferredPerfOptionsByType :many
+SELECT id, registration, preferred_perf_options
+FROM app.registration
+WHERE type_id = $1 AND user_id = $2 AND deleted_at IS NULL AND preferred_perf_options IS NOT NULL
+ORDER BY registration
+`
+
+type ListPreferredPerfOptionsByTypeParams struct {
+	TypeID uuid.UUID `json:"type_id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type ListPreferredPerfOptionsByTypeRow struct {
+	ID                   uuid.UUID `json:"id"`
+	Registration         string    `json:"registration"`
+	PreferredPerfOptions []byte    `json:"preferred_perf_options"`
+}
+
+func (q *Queries) ListPreferredPerfOptionsByType(ctx context.Context, arg ListPreferredPerfOptionsByTypeParams) ([]ListPreferredPerfOptionsByTypeRow, error) {
+	rows, err := q.db.Query(ctx, listPreferredPerfOptionsByType, arg.TypeID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPreferredPerfOptionsByTypeRow{}
+	for rows.Next() {
+		var i ListPreferredPerfOptionsByTypeRow
+		if err := rows.Scan(&i.ID, &i.Registration, &i.PreferredPerfOptions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRegistrations = `-- name: ListRegistrations :many
 SELECT
     r.id,
@@ -1543,6 +1599,23 @@ func (q *Queries) ListRegistrations(ctx context.Context, userID uuid.UUID) ([]Li
 		return nil, err
 	}
 	return items, nil
+}
+
+const setRegistrationPerfOptions = `-- name: SetRegistrationPerfOptions :exec
+UPDATE app.registration
+SET preferred_perf_options = $3
+WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+`
+
+type SetRegistrationPerfOptionsParams struct {
+	ID                   uuid.UUID `json:"id"`
+	UserID               uuid.UUID `json:"user_id"`
+	PreferredPerfOptions []byte    `json:"preferred_perf_options"`
+}
+
+func (q *Queries) SetRegistrationPerfOptions(ctx context.Context, arg SetRegistrationPerfOptionsParams) error {
+	_, err := q.db.Exec(ctx, setRegistrationPerfOptions, arg.ID, arg.UserID, arg.PreferredPerfOptions)
+	return err
 }
 
 const softDeleteAircraftType = `-- name: SoftDeleteAircraftType :execrows

@@ -3,8 +3,6 @@ package briefing
 import (
 	"cmp"
 	"slices"
-	"strings"
-	"unicode"
 )
 
 type legSpeed struct {
@@ -43,25 +41,13 @@ func cruiseSpeed(table []tablePoint, defaultKt float64, altitudeFt int) legSpeed
 	return legSpeed{tasKt: lower.tasKt + share*(upper.tasKt-lower.tasKt), source: TASSourceProfile}
 }
 
-// cruiseTable returns the points with a speed of the cruise setting, sorted by altitude. It is empty when no
-// or more than one profile of the type matches.
-func cruiseTable(aircraft *AircraftInput, setting string) []tablePoint {
-	wanted := cruiseKey(setting)
-	if wanted == "" || aircraft.CruiseProfiles == nil {
+// cruiseTable returns the points with a speed of the cruise profile with this key, sorted by altitude.
+func cruiseTable(aircraft *AircraftInput, key string) []tablePoint {
+	if aircraft.CruiseProfiles == nil {
 		return nil
 	}
-	var matches []string
-	for key := range aircraft.CruiseProfiles.Profiles {
-		if cruiseKey(key) == wanted {
-			matches = append(matches, key)
-		}
-	}
-	if len(matches) != 1 {
-		return nil
-	}
-
 	var table []tablePoint
-	for _, point := range aircraft.CruiseProfiles.Profiles[matches[0]].Points {
+	for _, point := range aircraft.CruiseProfiles.Profiles[key].Points {
 		altitude, hasAltitude := point["pressure_alt_ft"].(float64)
 		tas, hasTAS := point["tas_kt"].(float64)
 		if hasAltitude && hasTAS && tas >= minCruiseKt {
@@ -73,14 +59,4 @@ func cruiseTable(aircraft *AircraftInput, setting string) []tablePoint {
 		return cmp.Or(cmp.Compare(a.altitudeFt, b.altitudeFt), cmp.Compare(a.tasKt, b.tasKt))
 	})
 	return slices.CompactFunc(table, func(a, b tablePoint) bool { return a.altitudeFt == b.altitudeFt })
-}
-
-// cruiseKey makes "65 % - Performance" of a file and the profile key "65_performance" equal.
-func cruiseKey(name string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || r == '%' || r == '-' || r == '_' {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, name)
 }

@@ -1,7 +1,7 @@
 # Documentation
 
 - `architecture.md`: how the service is built, its data model and its security controls
-- `rules.md`: rating levels, embedded limits, METAR/TAF evaluation, crosswind, daylight and staleness rules, changes of a flight, the route briefing and the route preview
+- `rules.md`: rating levels, embedded limits, METAR/TAF evaluation, crosswind, daylight and staleness rules, changes of a flight, cruise settings, the route briefing and the route preview
 - `data-sources.md`: data sources with their terms, NOAA Aviation Weather Data API client behavior and external reference seed management
 - `maintenance.md`: field-by-field upkeep guide for embedded limits, external reference seeds, the dev fixture and the METAR/TAF golden comparison tooling (`scripts/generate_mivek_golden.py` and `scripts/requirements-mivek.txt`)
 - `operations.md`: production PostgreSQL roles, environment checklist, timeout budgets, briefing job metrics and alerts, gateway contract and deployment order
@@ -28,3 +28,4 @@
   - `adr/0019-default-station-pins-are-read-live.md`: default station pins are read from the current seed instead of copied to each user
   - `adr/0020-a-failed-refresh-keeps-a-green.md`: a refresh during a weather outage keeps the briefing, and a failed refresh no longer ends its `green`
   - `adr/0021-briefings-name-their-sources-on-read.md`: a briefing names its sources when it is read, and the public `GET /api/about`
+  - `adr/0022-flights-keep-their-own-cruise-settings.md`: a route flight keeps its own copy of the cruise settings, and each briefing records it

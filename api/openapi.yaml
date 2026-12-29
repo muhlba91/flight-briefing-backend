@@ -422,6 +422,9 @@ paths:
     put:
       operationId: updateAircraftType
       summary: Update an aircraft type by appending a new unverified revision
+      description: >-
+        Removes preferred cruise settings which the type no longer has from its registrations, with a warning in
+        `messages`.
       parameters:
         - name: id
           in: path
@@ -584,6 +587,8 @@ paths:
     put:
       operationId: updateRegistration
       summary: Update an aircraft registration by appending a new unverified revision
+      description: >-
+        Another type removes preferred cruise settings which it does not have, with a warning in `messages`.
       parameters:
         - name: id
           in: path
@@ -636,6 +641,44 @@ paths:
         default:
           $ref: "#/components/responses/ErrorResponse"
 
+  /api/aircraft/registrations/{id}/perf-options:
+    put:
+      operationId: setRegistrationPerfOptions
+      summary: Set or remove the preferred cruise settings of an aircraft registration
+      description: >-
+        Adds no revision, so the confirmation of the registration stays. Saving changes no flight. A flight takes the
+        settings when it is created, changed to an aircraft of another type or reset with `null`, on the first refresh
+        or edit which queues a run of a flight from before cruise settings, and when its default setting is no longer
+        in the type.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationPerfOptions"
+      responses:
+        "200":
+          description: aircraft registration with its settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDetail"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ValidationErrorResponse"
+        default:
+          $ref: "#/components/responses/ErrorResponse"
+
   /api/aircraft/registrations/{id}/revisions/{rev}/confirm:
     post:
       operationId: confirmRegistrationRevision
@@ -677,7 +720,8 @@ paths:
       summary: Validate and import a YAML or JSON profile document
       description: >-
         The request body is at most 2 MiB, a larger one answers 413. The document is at most 1 MiB, a larger one is
-        rejected with 422 and `payload_too_large`.
+        rejected with 422 and `payload_too_large`. An aircraft type or registration which removes preferred cruise
+        settings warns in `messages`, as a save does.
       requestBody:
         required: true
         content:
@@ -870,16 +914,16 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
     patch:
       operationId: updateFlight
-      summary: Change name, description, departure time, aircraft or alternate of a flight
+      summary: Change name, description, departure time, aircraft, alternate or cruise settings
       description: >-
         Works at any time, also while a briefing run is active. A name or description starts no run and changes no
         snapshot, rating, `briefed_at` or `briefing_sequence`, and neither does a value which the flight already has.
-        Another departure time, aircraft or alternate removes the mark, cancels an active run, or lets one past its
-        `expires_at` become `expired`, and queues a new one with the trigger `edit`. From then on the earlier
-        snapshots are not returned, so `latest_snapshot` is `null` until a run succeeds, also when the old values are
-        set again. A change of these three is checked like a new flight, so a flight whose departure window has ended
-        also needs a later `etd_utc`. Either all changes of a request are saved or none. The refresh cooldown does not
-        apply.
+        Another departure time, aircraft, alternate or cruise setting removes the mark, cancels an active run, or lets
+        one past its `expires_at` become `expired`, and queues a new one with the trigger `edit`. From then on the
+        earlier snapshots are not returned, so `latest_snapshot` is `null` until a run succeeds, also when the old
+        values are set again. A change of these values is checked like a new flight, so a flight whose departure
+        window has ended also needs a later `etd_utc`. Either all changes of a request are saved or none. The refresh
+        cooldown does not apply.
       parameters:
         - name: id
           in: path
@@ -942,7 +986,10 @@ paths:
         Weather comes from the same cache as for a new flight, so a report can be the one already shown.
         While a run of the flight is queued or running, that run is returned with `already_running: true`,
         and neither the cooldown nor the queue limits apply. A run past its `expires_at` is not returned: it becomes
-        `expired`, is stopped and a new one is queued, unless the cooldown or a queue limit refuses it.
+        `expired`, is stopped and a new one is queued, unless the cooldown or a queue limit refuses it. A new run first
+        stores the cruise settings of a route flight from before them, or of one whose aircraft type lost a setting.
+        The latter is a change of the flight, which hides the earlier briefings, and the answer warns with
+        `cruise_settings_replaced`.
       parameters:
         - name: id
           in: path
@@ -1313,6 +1360,42 @@ components:
         message:
           type: string
 
+    PerfOptions:
+      type: object
+      description: >-
+        cruise settings, each a key of `cruise_profiles.profiles` of the aircraft type, exactly as written there. A
+        request with empty `options` and an empty `default` counts like `null`
+      additionalProperties: false
+      required:
+        - options
+        - default
+      properties:
+        options:
+          type: array
+          description: the chosen settings, answered in byte order
+          maxItems: 3
+          items:
+            type: string
+        default:
+          type: string
+          description: the one of `options` which sets the speeds and times
+
+    RegistrationPerfOptions:
+      type: object
+      additionalProperties: false
+      required:
+        - perf_options
+      properties:
+        perf_options:
+          nullable: true
+          description: "`null` removes the preferred settings; a missing field is an error"
+          allOf:
+            - $ref: "#/components/schemas/PerfOptions"
+          x-go-type: Patch[PerfOptions]
+          x-go-type-skip-optional-pointer: true
+          # the decoder rejects `null` for a required field without it; the handler rejects a missing one
+          x-omitempty: true
+
     RoutePreviewRequest:
       type: object
       additionalProperties: false
@@ -1347,6 +1430,13 @@ components:
           description: >-
             the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty
             text means no alternate
+        perf_options:
+          nullable: true
+          description: >-
+            the cruise settings of the times; `null` takes the preferred ones of the aircraft, else the default of its
+            type. Ignored without an aircraft
+          allOf:
+            - $ref: "#/components/schemas/PerfOptions"
 
     RoutePointKind:
       type: string
@@ -1413,6 +1503,8 @@ components:
         - invalid_name
         - reference_data_not_current
         - ambiguous_aerodrome
+        - cruise_setting_unavailable
+        - cruise_settings_replaced
       x-enum-varnames:
         - RouteWarningCodeMissingEtd
         - RouteWarningCodeEtdInPast
@@ -1428,6 +1520,8 @@ components:
         - RouteWarningCodeInvalidName
         - RouteWarningCodeReferenceDataNotCurrent
         - RouteWarningCodeAmbiguousAerodrome
+        - RouteWarningCodeCruiseSettingUnavailable
+        - RouteWarningCodeCruiseSettingsReplaced
 
     RoutePoint:
       type: object
@@ -1629,7 +1723,21 @@ components:
         - points
         - legs
         - totals
+        - perf_options
+        - warnings
       properties:
+        perf_options:
+          nullable: true
+          description: "the cruise settings of the flight, `null` without any"
+          allOf:
+            - $ref: "#/components/schemas/PerfOptions"
+        warnings:
+          type: array
+          description: >-
+            what to check about the cruise settings and speeds; `cruise_settings_replaced` is only in the answer to the
+            change or refresh which replaced them
+          items:
+            $ref: "#/components/schemas/RouteWarning"
         name:
           type: string
         points:
@@ -1658,8 +1766,14 @@ components:
         - totals
         - departure
         - destination
+        - perf_options
         - warnings
       properties:
+        perf_options:
+          nullable: true
+          description: "the cruise settings of the times, `null` without any"
+          allOf:
+            - $ref: "#/components/schemas/PerfOptions"
         name:
           type: string
         name_from_file:
@@ -1698,10 +1812,6 @@ components:
           type: string
           nullable: true
           description: aircraft of the file
-        file_cruise_setting:
-          type: string
-          nullable: true
-          description: cruise setting of the file
         aircraft:
           nullable: true
           allOf:
@@ -3132,6 +3242,7 @@ components:
         - diff_from_previous
         - diff_from_last_confirmed
         - messages
+        - preferred_perf_options
       properties:
         id:
           type: string
@@ -3169,6 +3280,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PlausibilityMessage"
+        preferred_perf_options:
+          nullable: true
+          description: "the preferred cruise settings, `null` without any"
+          allOf:
+            - $ref: "#/components/schemas/PerfOptions"
 
     RegistrationList:
       type: object
@@ -4007,8 +4123,9 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
-            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or
+            canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as
+            without the failure.
         refresh_failure:
           nullable: true
           description: set exactly when `refresh_failed` is true
@@ -4118,17 +4235,17 @@ components:
       type: integer
       minimum: 0
       description: >-
-        Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0
-        without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the
-        lower value are from before a change, and clients must not show them.
+        Highest version number of the briefings which a change of departure time, aircraft, alternate or cruise
+        settings has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and
+        changes of the one with the lower value are from before a change, and clients must not show them.
 
     ChangedProfiles:
       type: array
       description: >-
-        Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`,
-        `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of
-        the flight while the list is not empty, also while a refresh runs. The list can change without a new
-        `briefing_sequence`.
+        Profiles, cruise settings and reference data which differ from those of the latest snapshot, in the order
+        `personal_minima`, `aircraft`, `reference_data`, `cruise_settings`; empty without a change or without a
+        snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh
+        runs. The list can change without a new `briefing_sequence`.
       items:
         $ref: "#/components/schemas/ChangedProfile"
 
@@ -4139,11 +4256,14 @@ components:
         values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for
         a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled
         seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts
-        too. An extended end date is not reported.
+        too. An extended end date is not reported. `cruise_settings`: only for a route flight, the snapshot records no
+        cruise settings or other ones than the flight has, the flight of an earlier version has none stored yet, or the
+        flight has one which its aircraft type no longer has.
       enum:
         - personal_minima
         - aircraft
         - reference_data
+        - cruise_settings
 
     FlightSummary:
       type: object
@@ -4263,8 +4383,9 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
-            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or
+            canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as
+            without the failure.
         refresh_failure:
           nullable: true
           description: set exactly when `refresh_failed` is true
@@ -4401,8 +4522,9 @@ components:
           type: boolean
           description: >-
             true while the flight has a briefing of its current values and a later run failed or expired. A run which
-            succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The
-            briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+            succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or
+            canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as
+            without the failure.
         refresh_failure:
           nullable: true
           description: set exactly when `refresh_failed` is true
@@ -4487,6 +4609,13 @@ components:
           description: >-
             the alternate of a route flight, instead of the one of the file. A missing field keeps the one of the file,
             `null` or an empty text means no alternate. A quick check takes no code
+        perf_options:
+          nullable: true
+          description: >-
+            the cruise settings of a route flight; `null` takes the preferred ones of the aircraft, else the default of
+            its type. The flight keeps its own copy. A quick check takes none
+          allOf:
+            - $ref: "#/components/schemas/PerfOptions"
         etd_utc:
           type: string
           format: date-time
@@ -4566,6 +4695,16 @@ components:
           x-omitempty: true
           description: >-
             the alternate of a route flight; `null` or an empty text means no alternate. A quick check takes no code
+        perf_options:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/PerfOptions"
+          x-go-type: Patch[PerfOptions]
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: true
+          description: >-
+            the cruise settings of a route flight; `null` takes those of the aircraft again. Sent with another aircraft
+            they win, else an aircraft of another type replaces them with its own. A quick check takes none
 
     MarkFlightRequest:
       type: object

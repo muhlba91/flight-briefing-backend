@@ -151,8 +151,10 @@ func (w *JobWorker) CreateQuickCheck(
 }
 
 // RefreshFlight queues a briefing job which re-fetches the weather of a flight. When the flight already has an
-// active job, nothing is queued and the second result is true. An active job past its expiry is expired, its
-// run is stopped and a new job is queued.
+// active job, nothing is queued and the second result is true. An active job past its expiry is expired, its run
+// is stopped and a new job is queued. It first stores the cruise settings of a route flight of an earlier
+// version, or of one whose type lost a setting. The latter is a change of the flight, which hides the earlier
+// briefings, and the answer warns with cruise_settings_replaced.
 // ctx: Request context.
 // userID: Authenticated user UUID.
 // flightID: Target flight UUID.
@@ -161,6 +163,9 @@ func (w *JobWorker) RefreshFlight(ctx context.Context, userID, flightID uuid.UUI
 		return FlightDetail{}, false, ErrNilPool
 	}
 
+	var replaced bool
+	// the flight with the cruise settings which the queued run uses
+	var refreshed *sqlc.AppFlight
 	admit := func(txCtx context.Context, q *sqlc.Queries, flight sqlc.AppFlight) error {
 		if flight.TargetAerodrome == nil && flight.RouteID == nil {
 			return ErrAerodromeNotFound
@@ -175,13 +180,24 @@ func (w *JobWorker) RefreshFlight(ctx context.Context, userID, flightID uuid.UUI
 		if cooldownErr := w.checkRefreshCooldown(txCtx, q, userID, flightID); cooldownErr != nil {
 			return cooldownErr
 		}
-		return w.checkQueueLimits(txCtx, q, userID)
+		if err = w.checkQueueLimits(txCtx, q, userID); err != nil {
+			return err
+		}
+		replaced, err = refreshPerfOptions(txCtx, q, &flight)
+		refreshed = &flight
+		return err
 	}
 	var detail FlightDetail
 	// read under the flight lock, so that the answer shows the job as queued and not as it is a moment later
 	load := func(txCtx context.Context, q *sqlc.Queries, flight sqlc.AppFlight) error {
+		if refreshed != nil {
+			flight = *refreshed
+		}
 		var err error
 		detail, err = loadFlightDetailInTx(txCtx, q, userID, flight)
+		if replaced && err == nil && detail.Route != nil {
+			warnReplaced(detail.Route, lostCruiseSettingMessage)
+		}
 		return err
 	}
 	_, existing, err := w.enqueue(ctx, userID, flightID, TriggerRefresh, admit, load)

@@ -1,6 +1,10 @@
 package api
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"reflect"
+)
 
 // Patch is a value of a request body, which tells a missing field from null.
 type Patch[T any] struct {
@@ -14,5 +18,13 @@ type Patch[T any] struct {
 // data: JSON value of the field.
 func (p *Patch[T]) UnmarshalJSON(data []byte) error {
 	p.Set = true
-	return json.Unmarshal(data, &p.Value)
+	dec := json.NewDecoder(bytes.NewReader(data))
+	// the outer decoder does not check the fields of a type which unmarshals itself
+	dec.DisallowUnknownFields()
+	return dec.Decode(&p.Value)
+}
+
+// Wrapped returns the type of the value, so that its required fields can be checked.
+func (Patch[T]) Wrapped() reflect.Type {
+	return reflect.TypeFor[T]()
 }

@@ -168,6 +168,9 @@ const (
 	ChangedProfileAircraft = "aircraft"
 	// ChangedProfileReferenceData marks reference data other than that of the latest snapshot.
 	ChangedProfileReferenceData = "reference_data"
+	// ChangedProfileCruiseSettings marks a route briefing without recorded cruise settings or with other ones than
+	// the flight has, or a setting of the flight which the aircraft type no longer has.
+	ChangedProfileCruiseSettings = "cruise_settings"
 
 	// ResolutionSourcePreferred indicates the user's preferred aircraft was selected.
 	ResolutionSourcePreferred = "preferred"
@@ -192,6 +195,11 @@ const (
 	aerodromeMatchNM = 0.5
 	// an alternate this close to the destination is the destination.
 	sameAerodromeNM = 0.1
+	// the warning of a setting which was replaced, as the type has lost it.
+	lostCruiseSettingMessage = "the aircraft type no longer has a cruise setting of the flight, so its settings " +
+		"are changed"
+	// maxPerfOptions is the number of cruise settings a flight or an aircraft holds at most.
+	maxPerfOptions = 3
 	// profiles accept any speed above zero; the times of a much lower one do not fit into a time.Duration.
 	minCruiseKt = 10
 
@@ -229,6 +237,7 @@ const (
 	fieldTargetAerodrome      = "target_aerodrome"
 	fieldETDUTC               = "etd_utc"
 	fieldAlternateICAO        = "alternate_icao"
+	fieldPerfOptions          = "perf_options"
 	fieldETDBeforeMin         = "etd_before_min"
 	fieldETDAfterMin          = "etd_after_min"
 	minValidETDYear           = 1970

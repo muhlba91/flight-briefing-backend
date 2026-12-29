@@ -127,8 +127,13 @@ func (h Handler) commitImport(
 			return &importValidationRejectedError{messages: preMsgs}
 		}
 
+		allMsgs, dryErr := h.dryRunImport(txCtx, tx, userID, parsed, parentType, parentMTOW)
+		if dryErr != nil {
+			return dryErr
+		}
+
 		// insert app.import before the revision so the revision FK references it cleanly
-		msgBytes, mErr := json.Marshal(preMsgs)
+		msgBytes, mErr := json.Marshal(allMsgs)
 		if mErr != nil {
 			return fmt.Errorf("failed to marshal import messages: %w", mErr)
 		}
@@ -149,7 +154,7 @@ func (h Handler) commitImport(
 			txCtx,
 			tq,
 			userID,
-			importID,
+			&importID,
 			parsed,
 			parentType,
 			parentMTOW,
@@ -186,6 +191,30 @@ func (h Handler) commitImport(
 		Revision:         summary,
 		DiffFromPrevious: diffs,
 	}, nil
+}
+
+// dryRunImport returns the messages of the save of an import, which it rolls back again. app.import takes no update,
+// and the revision refers to it, so all messages must be known before its insert.
+func (h Handler) dryRunImport(
+	ctx context.Context,
+	tx pgx.Tx,
+	userID uuid.UUID,
+	parsed *profiles.ParsedImport,
+	parentType aircraftTypeView,
+	parentMTOW float64,
+) ([]profiles.Message, error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to set a savepoint: %w", err)
+	}
+	_, _, msgs, saveErr := h.applyImportViaSharedSave(ctx, sqlc.New(sp), userID, nil, parsed, parentType, parentMTOW)
+	if rollbackErr := sp.Rollback(ctx); saveErr != nil || rollbackErr != nil {
+		return nil, errors.Join(saveErr, rollbackErr)
+	}
+	if profiles.HasErrors(msgs) {
+		return nil, &importValidationRejectedError{messages: msgs}
+	}
+	return msgs, nil
 }
 
 func (h Handler) preValidateImportTx(
@@ -254,14 +283,14 @@ func (h Handler) applyImportViaSharedSave(
 	ctx context.Context,
 	q *sqlc.Queries,
 	userID uuid.UUID,
-	importID uuid.UUID,
+	importID *uuid.UUID,
 	parsed *profiles.ParsedImport,
 	parentType aircraftTypeView,
 	parentMTOW float64,
 ) (*ImportRevisionSummary, []RevisionDiffItem, []profiles.Message, error) {
 	switch parsed.Kind {
 	case profiles.KindPilot:
-		saved, err := h.validateAndSavePilotTx(ctx, q, userID, *parsed.Pilot, nil, &importID, parsed.Display)
+		saved, err := h.validateAndSavePilotTx(ctx, q, userID, *parsed.Pilot, nil, importID, parsed.Display)
 		if err != nil || profiles.HasErrors(saved.messages) {
 			return nil, nil, saved.messages, err
 		}
@@ -272,7 +301,7 @@ func (h Handler) applyImportViaSharedSave(
 		}, saved.diff, saved.messages, nil
 
 	case profiles.KindMinima:
-		saved, err := h.validateAndSaveMinimaTx(ctx, q, userID, *parsed.Minima, nil, &importID)
+		saved, err := h.validateAndSaveMinimaTx(ctx, q, userID, *parsed.Minima, nil, importID)
 		if err != nil || profiles.HasErrors(saved.messages) {
 			return nil, nil, saved.messages, err
 		}
@@ -289,7 +318,7 @@ func (h Handler) applyImportViaSharedSave(
 	case profiles.KindAircraftType:
 		saved, err := h.validateAndSaveAircraftTypeTx(
 			ctx, q, userID, nil, true,
-			parsed.AircraftTypeCode, parsed.AircraftTypeName, *parsed.AircraftType, nil, &importID,
+			parsed.AircraftTypeCode, parsed.AircraftTypeName, *parsed.AircraftType, nil, importID,
 		)
 		if err != nil || profiles.HasErrors(saved.messages) {
 			return nil, nil, saved.messages, err
@@ -313,7 +342,7 @@ func (h Handler) applyImportViaSharedSave(
 		saved, err := h.validateAndSaveRegistrationTx(
 			ctx, q, userID, nil, true,
 			parentType, parentMTOW, parsed.Registration, parsed.RegistrationActive,
-			*parsed.RegistrationData, nil, &importID,
+			*parsed.RegistrationData, nil, importID,
 		)
 		if err != nil || profiles.HasErrors(saved.messages) {
 			return nil, nil, saved.messages, err

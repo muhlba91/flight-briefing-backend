@@ -216,6 +216,7 @@ func (e CeilingState) Valid() bool {
 // Defines values for ChangedProfile.
 const (
 	ChangedProfileAircraft       ChangedProfile = "aircraft"
+	ChangedProfileCruiseSettings ChangedProfile = "cruise_settings"
 	ChangedProfilePersonalMinima ChangedProfile = "personal_minima"
 	ChangedProfileReferenceData  ChangedProfile = "reference_data"
 )
@@ -224,6 +225,8 @@ const (
 func (e ChangedProfile) Valid() bool {
 	switch e {
 	case ChangedProfileAircraft:
+		return true
+	case ChangedProfileCruiseSettings:
 		return true
 	case ChangedProfilePersonalMinima:
 		return true
@@ -809,6 +812,8 @@ const (
 	RouteWarningCodeAltitudeOutsideCruiseTable RouteWarningCode = "altitude_outside_cruise_table"
 	RouteWarningCodeAmbiguousAerodrome         RouteWarningCode = "ambiguous_aerodrome"
 	RouteWarningCodeCruiseProfileFallback      RouteWarningCode = "cruise_profile_fallback"
+	RouteWarningCodeCruiseSettingUnavailable   RouteWarningCode = "cruise_setting_unavailable"
+	RouteWarningCodeCruiseSettingsReplaced     RouteWarningCode = "cruise_settings_replaced"
 	RouteWarningCodeEtdInPast                  RouteWarningCode = "etd_in_past"
 	RouteWarningCodeInvalidName                RouteWarningCode = "invalid_name"
 	RouteWarningCodeMissingEtd                 RouteWarningCode = "missing_etd"
@@ -833,6 +838,10 @@ func (e RouteWarningCode) Valid() bool {
 	case RouteWarningCodeAmbiguousAerodrome:
 		return true
 	case RouteWarningCodeCruiseProfileFallback:
+		return true
+	case RouteWarningCodeCruiseSettingUnavailable:
+		return true
+	case RouteWarningCodeCruiseSettingsReplaced:
 		return true
 	case RouteWarningCodeEtdInPast:
 		return true
@@ -1367,7 +1376,7 @@ type BriefingJobFlight struct {
 	TargetAerodrome *string            `json:"target_aerodrome"`
 	Title           *string            `json:"title"`
 
-	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft, alternate or cruise settings has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
 	VersionFloor VersionFloor `json:"version_floor"`
 }
 
@@ -1453,24 +1462,24 @@ type BriefingStatus struct {
 	FlightId         openapi_types.UUID  `json:"flight_id"`
 	LatestSnapshotId *openapi_types.UUID `json:"latest_snapshot_id"`
 
-	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
 	RefreshFailed bool `json:"refresh_failed"`
 
 	// RefreshFailure set exactly when `refresh_failed` is true
 	RefreshFailure *RefreshFailure `json:"refresh_failure"`
 	Refreshing     bool            `json:"refreshing"`
 
-	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft, alternate or cruise settings has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
 	VersionFloor VersionFloor `json:"version_floor"`
 }
 
 // CeilingState Resolution state for a ceiling check finding: `measured` when a numeric cloud ceiling or vertical visibility resolved without being degraded by an unreadable ceiling group; `no_ceiling` when clear sky or no BKN/OVC/VV ceiling layer was reported; `unreadable` when a cloud or vertical visibility group was unreadable or degraded a clear measured ceiling to `purple` (`incomplete`); `unavailable` when no usable ceiling data covered the evaluation window.
 type CeilingState string
 
-// ChangedProfile `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts too. An extended end date is not reported.
+// ChangedProfile `personal_minima`: other minima than the snapshot used, also minima first saved after a briefing on the default values. `aircraft`: other data or another verification state of the aircraft type or registration; never set for a flight without a registration. `reference_data`: the snapshot does not cite the current version of an enabled seed with its hash, or that version now ends before the date the snapshot used; a missing citation or date counts too. An extended end date is not reported. `cruise_settings`: only for a route flight, the snapshot records no cruise settings or other ones than the flight has, the flight of an earlier version has none stored yet, or the flight has one which its aircraft type no longer has.
 type ChangedProfile string
 
-// ChangedProfiles Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+// ChangedProfiles Profiles, cruise settings and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`, `cruise_settings`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 type ChangedProfiles = []ChangedProfile
 
 // CreateFlightRequest defines model for CreateFlightRequest.
@@ -1488,7 +1497,10 @@ type CreateFlightRequest struct {
 	FlightplanXml *string `json:"flightplan_xml"`
 
 	// GpxXml content of the `.gpx` file of the same route, which adds names and codes
-	GpxXml         *string             `json:"gpx_xml"`
+	GpxXml *string `json:"gpx_xml"`
+
+	// PerfOptions the cruise settings of a route flight; `null` takes the preferred ones of the aircraft, else the default of its type. The flight keeps its own copy. A quick check takes none
+	PerfOptions    *PerfOptions        `json:"perf_options"`
 	RegistrationId *openapi_types.UUID `json:"registration_id"`
 
 	// TargetAerodrome 4-character ICAO code of the target aerodrome in the active reference seed, of a quick check; missing for a route flight
@@ -1613,7 +1625,7 @@ type FlightDetail struct {
 	BriefingSequence int64                `json:"briefing_sequence"`
 	ChangeSinceMark  []SnapshotChangeItem `json:"change_since_mark"`
 
-	// ChangedProfiles Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+	// ChangedProfiles Profiles, cruise settings and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`, `cruise_settings`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
 	CreatedAt       time.Time       `json:"created_at"`
 
@@ -1631,7 +1643,7 @@ type FlightDetail struct {
 	KeepUntil      *time.Time              `json:"keep_until"`
 	LatestSnapshot *BriefingSnapshotDetail `json:"latest_snapshot,omitempty"`
 
-	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
 	RefreshFailed bool `json:"refresh_failed"`
 
 	// RefreshFailure set exactly when `refresh_failed` is true
@@ -1649,7 +1661,7 @@ type FlightDetail struct {
 	Title           *string             `json:"title"`
 	UpdatedAt       time.Time           `json:"updated_at"`
 
-	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft, alternate or cruise settings has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
 	VersionFloor VersionFloor `json:"version_floor"`
 }
 
@@ -1671,6 +1683,9 @@ type FlightPatch struct {
 	// EtdUtc the departure time, which cannot be removed; the departure window must not have ended
 	EtdUtc TimePatch `json:"etd_utc,omitempty"`
 
+	// PerfOptions the cruise settings of a route flight; `null` takes those of the aircraft again. Sent with another aircraft they win, else an aircraft of another type replaces them with its own. A quick check takes none
+	PerfOptions Patch[PerfOptions] `json:"perf_options,omitempty"`
+
 	// RegistrationId the aircraft; `null` removes it from a quick check, a route flight needs one with a cruise speed
 	RegistrationId Patch[openapi_types.UUID] `json:"registration_id,omitempty"`
 
@@ -1684,9 +1699,15 @@ type FlightRoute struct {
 	Legs      []RouteLeg      `json:"legs"`
 	Name      string          `json:"name"`
 
+	// PerfOptions the cruise settings of the flight, `null` without any
+	PerfOptions *PerfOptions `json:"perf_options"`
+
 	// Points departure, points along the route and destination
 	Points []RoutePoint `json:"points"`
 	Totals RouteTotals  `json:"totals"`
+
+	// Warnings what to check about the cruise settings and speeds; `cruise_settings_replaced` is only in the answer to the change or refresh which replaced them
+	Warnings []RouteWarning `json:"warnings"`
 }
 
 // FlightSummary defines model for FlightSummary.
@@ -1702,7 +1723,7 @@ type FlightSummary struct {
 	// BriefingSequence rises with every change of the flight's runs and snapshots, except the cleanup of old runs; of two answers about a flight, the one with the lower value is outdated. A new name or description does not raise it
 	BriefingSequence int64 `json:"briefing_sequence"`
 
-	// ChangedProfiles Profiles and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
+	// ChangedProfiles Profiles, cruise settings and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`, `cruise_settings`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
 	CreatedAt       time.Time       `json:"created_at"`
 
@@ -1726,7 +1747,7 @@ type FlightSummary struct {
 	OldestInputAt           *time.Time          `json:"oldest_input_at"`
 	Overall                 *Direction          `json:"overall,omitempty"`
 
-	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft or alternate ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
+	// RefreshFailed true while the flight has a briefing of its current values and a later run failed or expired. A run which succeeds or a change of departure time, aircraft, alternate or cruise settings ends it, not a new or canceled run. The briefing is the one from before the failed run: its `green` ends at the same time as without the failure.
 	RefreshFailed bool `json:"refresh_failed"`
 
 	// RefreshFailure set exactly when `refresh_failed` is true
@@ -1741,7 +1762,7 @@ type FlightSummary struct {
 	Title           *string             `json:"title"`
 	UpdatedAt       time.Time           `json:"updated_at"`
 
-	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+	// VersionFloor Highest version number of the briefings which a change of departure time, aircraft, alternate or cruise settings has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
 	VersionFloor VersionFloor `json:"version_floor"`
 }
 
@@ -1866,6 +1887,15 @@ type NotCheckedItem struct {
 
 // NotCheckedReason `not_rated`: a reported hazard which no check rates
 type NotCheckedReason string
+
+// PerfOptions cruise settings, each a key of `cruise_profiles.profiles` of the aircraft type, exactly as written there. A request with empty `options` and an empty `default` counts like `null`
+type PerfOptions struct {
+	// Default the one of `options` which sets the speeds and times
+	Default string `json:"default"`
+
+	// Options the chosen settings, answered in byte order
+	Options []string `json:"options"`
+}
 
 // PersonalMinimaData defines model for PersonalMinimaData.
 type PersonalMinimaData struct {
@@ -2003,11 +2033,14 @@ type RegistrationDetail struct {
 	IsPreferred           bool                  `json:"is_preferred"`
 	LastConfirmedRevision *RegistrationRevision `json:"last_confirmed_revision,omitempty"`
 	Messages              []PlausibilityMessage `json:"messages"`
-	PreviousRevision      *RegistrationRevision `json:"previous_revision,omitempty"`
-	Registration          string                `json:"registration"`
-	TypeCode              string                `json:"type_code"`
-	TypeId                openapi_types.UUID    `json:"type_id"`
-	TypeName              string                `json:"type_name"`
+
+	// PreferredPerfOptions the preferred cruise settings, `null` without any
+	PreferredPerfOptions *PerfOptions          `json:"preferred_perf_options"`
+	PreviousRevision     *RegistrationRevision `json:"previous_revision,omitempty"`
+	Registration         string                `json:"registration"`
+	TypeCode             string                `json:"type_code"`
+	TypeId               openapi_types.UUID    `json:"type_id"`
+	TypeName             string                `json:"type_name"`
 }
 
 // RegistrationList defines model for RegistrationList.
@@ -2017,6 +2050,12 @@ type RegistrationList struct {
 	PreferredRegistrationId *openapi_types.UUID      `json:"preferred_registration_id"`
 	ResolutionSource        AircraftResolutionSource `json:"resolution_source"`
 	ResolvedRegistrationId  *openapi_types.UUID      `json:"resolved_registration_id"`
+}
+
+// RegistrationPerfOptions defines model for RegistrationPerfOptions.
+type RegistrationPerfOptions struct {
+	// PerfOptions `null` removes the preferred settings; a missing field is an error
+	PerfOptions Patch[PerfOptions] `json:"perf_options,omitempty"`
 }
 
 // RegistrationRevision defines model for RegistrationRevision.
@@ -2170,9 +2209,6 @@ type RoutePreview struct {
 	// EtdUtc the departure time of the arrival times
 	EtdUtc *time.Time `json:"etd_utc"`
 
-	// FileCruiseSetting cruise setting of the file
-	FileCruiseSetting *string `json:"file_cruise_setting"`
-
 	// FileEtdUtc departure time of the file
 	FileEtdUtc *time.Time `json:"file_etd_utc"`
 
@@ -2183,6 +2219,9 @@ type RoutePreview struct {
 
 	// NameFromFile the name is the one of the `.gpx` file, not built from departure and destination
 	NameFromFile bool `json:"name_from_file"`
+
+	// PerfOptions the cruise settings of the times, `null` without any
+	PerfOptions *PerfOptions `json:"perf_options"`
 
 	// Points departure, points along the route and destination
 	Points   []RoutePoint   `json:"points"`
@@ -2203,6 +2242,9 @@ type RoutePreviewRequest struct {
 
 	// GpxXml content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
 	GpxXml *string `json:"gpx_xml"`
+
+	// PerfOptions the cruise settings of the times; `null` takes the preferred ones of the aircraft, else the default of its type. Ignored without an aircraft
+	PerfOptions *PerfOptions `json:"perf_options"`
 
 	// RegistrationId the aircraft of the times, instead of the one of the file. `null` keeps the active aircraft of the file, else the preferred or the last used one is chosen
 	RegistrationId *openapi_types.UUID `json:"registration_id"`
@@ -2451,7 +2493,7 @@ type ValidationError struct {
 	Messages []PlausibilityMessage `json:"messages"`
 }
 
-// VersionFloor Highest version number of the briefings which a change of departure time, aircraft or alternate has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
+// VersionFloor Highest version number of the briefings which a change of departure time, aircraft, alternate or cruise settings has hidden, 0 without one. It never falls. Of two answers about a flight, the briefing, mark and changes of the one with the lower value are from before a change, and clients must not show them.
 type VersionFloor = int
 
 // WindUnit defines model for WindUnit.
@@ -2524,6 +2566,9 @@ type CreateRegistrationJSONRequestBody = RegistrationUpsert
 
 // UpdateRegistrationJSONRequestBody defines body for UpdateRegistration for application/json ContentType.
 type UpdateRegistrationJSONRequestBody = RegistrationUpdate
+
+// SetRegistrationPerfOptionsJSONRequestBody defines body for SetRegistrationPerfOptions for application/json ContentType.
+type SetRegistrationPerfOptionsJSONRequestBody = RegistrationPerfOptions
 
 // CreateAircraftTypeJSONRequestBody defines body for CreateAircraftType for application/json ContentType.
 type CreateAircraftTypeJSONRequestBody = AircraftTypeUpsert
@@ -2649,6 +2694,9 @@ type ServerInterface interface {
 	// UpdateRegistration Update an aircraft registration by appending a new unverified revision
 	// (PUT /api/aircraft/registrations/{id})
 	UpdateRegistration(ctx *echo.Context, id openapi_types.UUID) error
+	// SetRegistrationPerfOptions Set or remove the preferred cruise settings of an aircraft registration
+	// (PUT /api/aircraft/registrations/{id}/perf-options)
+	SetRegistrationPerfOptions(ctx *echo.Context, id openapi_types.UUID) error
 	// ConfirmRegistrationRevision Confirm the named latest unverified revision of an aircraft registration
 	// (POST /api/aircraft/registrations/{id}/revisions/{rev}/confirm)
 	ConfirmRegistrationRevision(ctx *echo.Context, id openapi_types.UUID, rev int) error
@@ -2694,7 +2742,7 @@ type ServerInterface interface {
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
 	// (GET /api/flights/{id})
 	GetFlight(ctx *echo.Context, id openapi_types.UUID) error
-	// UpdateFlight Change name, description, departure time, aircraft or alternate of a flight
+	// UpdateFlight Change name, description, departure time, aircraft, alternate or cruise settings
 	// (PATCH /api/flights/{id})
 	UpdateFlight(ctx *echo.Context, id openapi_types.UUID) error
 	// CancelBriefingJob Cancel one briefing run of a flight
@@ -2864,6 +2912,22 @@ func (w *ServerInterfaceWrapper) UpdateRegistration(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.UpdateRegistration(ctx, id)
+	return err
+}
+
+// SetRegistrationPerfOptions converts echo context to params.
+func (w *ServerInterfaceWrapper) SetRegistrationPerfOptions(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.SetRegistrationPerfOptions(ctx, id)
 	return err
 }
 
@@ -3447,6 +3511,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.DELETE(options.BaseURL+"/api/aircraft/registrations/:id", wrapper.DeleteRegistration, options.OperationMiddlewares["deleteRegistration"]...)
 	router.GET(options.BaseURL+"/api/aircraft/registrations/:id", wrapper.GetRegistration, options.OperationMiddlewares["getRegistration"]...)
 	router.PUT(options.BaseURL+"/api/aircraft/registrations/:id", wrapper.UpdateRegistration, options.OperationMiddlewares["updateRegistration"]...)
+	router.PUT(options.BaseURL+"/api/aircraft/registrations/:id/perf-options", wrapper.SetRegistrationPerfOptions, options.OperationMiddlewares["setRegistrationPerfOptions"]...)
 	router.POST(options.BaseURL+"/api/aircraft/registrations/:id/revisions/:rev/confirm", wrapper.ConfirmRegistrationRevision, options.OperationMiddlewares["confirmRegistrationRevision"]...)
 	router.POST(options.BaseURL+"/api/imports", wrapper.CreateImport, options.OperationMiddlewares["createImport"]...)
 	router.GET(options.BaseURL+"/api/system/status", wrapper.GetSystemStatus, options.OperationMiddlewares["getSystemStatus"]...)
@@ -4117,6 +4182,90 @@ type UpdateRegistrationdefaultJSONResponse struct {
 }
 
 func (response UpdateRegistrationdefaultJSONResponse) VisitUpdateRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRegistrationPerfOptionsRequestObject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Body *SetRegistrationPerfOptionsJSONRequestBody
+}
+
+type SetRegistrationPerfOptionsResponseObject interface {
+	VisitSetRegistrationPerfOptionsResponse(w http.ResponseWriter) error
+}
+
+type SetRegistrationPerfOptions200JSONResponse RegistrationDetail
+
+func (response SetRegistrationPerfOptions200JSONResponse) VisitSetRegistrationPerfOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRegistrationPerfOptions401JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response SetRegistrationPerfOptions401JSONResponse) VisitSetRegistrationPerfOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRegistrationPerfOptions404JSONResponse Error
+
+func (response SetRegistrationPerfOptions404JSONResponse) VisitSetRegistrationPerfOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRegistrationPerfOptions422JSONResponse struct {
+	ValidationErrorResponseJSONResponse
+}
+
+func (response SetRegistrationPerfOptions422JSONResponse) VisitSetRegistrationPerfOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ValidationErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetRegistrationPerfOptionsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetRegistrationPerfOptionsdefaultJSONResponse) VisitSetRegistrationPerfOptionsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -7083,6 +7232,9 @@ type StrictServerInterface interface {
 	// UpdateRegistration Update an aircraft registration by appending a new unverified revision
 	// (PUT /api/aircraft/registrations/{id})
 	UpdateRegistration(ctx context.Context, request UpdateRegistrationRequestObject) (UpdateRegistrationResponseObject, error)
+	// SetRegistrationPerfOptions Set or remove the preferred cruise settings of an aircraft registration
+	// (PUT /api/aircraft/registrations/{id}/perf-options)
+	SetRegistrationPerfOptions(ctx context.Context, request SetRegistrationPerfOptionsRequestObject) (SetRegistrationPerfOptionsResponseObject, error)
 	// ConfirmRegistrationRevision Confirm the named latest unverified revision of an aircraft registration
 	// (POST /api/aircraft/registrations/{id}/revisions/{rev}/confirm)
 	ConfirmRegistrationRevision(ctx context.Context, request ConfirmRegistrationRevisionRequestObject) (ConfirmRegistrationRevisionResponseObject, error)
@@ -7128,7 +7280,7 @@ type StrictServerInterface interface {
 	// GetFlight Return a single flight with its latest briefing snapshot and change-since-mark diff
 	// (GET /api/flights/{id})
 	GetFlight(ctx context.Context, request GetFlightRequestObject) (GetFlightResponseObject, error)
-	// UpdateFlight Change name, description, departure time, aircraft or alternate of a flight
+	// UpdateFlight Change name, description, departure time, aircraft, alternate or cruise settings
 	// (PATCH /api/flights/{id})
 	UpdateFlight(ctx context.Context, request UpdateFlightRequestObject) (UpdateFlightResponseObject, error)
 	// CancelBriefingJob Cancel one briefing run of a flight
@@ -7436,6 +7588,54 @@ func (sh *strictHandler) UpdateRegistration(ctx *echo.Context, id openapi_types.
 		return err
 	} else if validResponse, ok := response.(UpdateRegistrationResponseObject); ok {
 		return validResponse.VisitUpdateRegistrationResponse(ctx.Response())
+	} else if response != nil {
+		return fmt.Errorf("unexpected response type: %T", response)
+	}
+	return nil
+}
+
+// SetRegistrationPerfOptions operation middleware
+func (sh *strictHandler) SetRegistrationPerfOptions(ctx *echo.Context, id openapi_types.UUID) error {
+	var request SetRegistrationPerfOptionsRequestObject
+
+	request.Id = id
+
+	var body SetRegistrationPerfOptionsJSONRequestBody
+	var err error
+	if _, ok := ctx.Echo().Binder.(*echo.DefaultBinder); ok {
+		// A request validator built on kin-openapi's openapi3filter with
+		// KeepValidatedValue leaves the value it validated on the body. Bind
+		// that value, matching member names exactly, so the handler receives
+		// what was validated instead of a second, case-insensitive decode.
+		// Otherwise bind only the request body, so that path and query
+		// parameters are not also bound into the body struct.
+		if vb, ok := ctx.Request().Body.(interface{ ValidatedValue() any }); !ok || runtime.BindJSONValue(vb.ValidatedValue(), &body) != nil {
+			err = echo.BindBody(ctx, &body)
+		}
+	} else {
+		// A custom binder is installed on the Echo instance; defer to it
+		// entirely, since echo.Binder does not expose body-only binding and
+		// the binder may do more than decode (for example call ctx.Validate).
+		err = ctx.Bind(&body)
+	}
+	if err != nil {
+		return err
+	}
+	request.Body = &body
+
+	handler := func(ctx *echo.Context, request any) (any, error) {
+		return sh.ssi.SetRegistrationPerfOptions(ctx.Request().Context(), request.(SetRegistrationPerfOptionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetRegistrationPerfOptions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		return err
+	} else if validResponse, ok := response.(SetRegistrationPerfOptionsResponseObject); ok {
+		return validResponse.VisitSetRegistrationPerfOptionsResponse(ctx.Response())
 	} else if response != nil {
 		return fmt.Errorf("unexpected response type: %T", response)
 	}
