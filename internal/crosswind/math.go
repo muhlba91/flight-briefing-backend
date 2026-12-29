@@ -175,7 +175,7 @@ func sweepForSpeed(wind WindInput, runwayHeadingDeg, uncertaintyDeg, speed float
 	candidates := candidateAngles(dirStart, dirSpan)
 
 	if wind.VarFromDeg != nil && wind.VarToDeg != nil {
-		vSpan := mod360(*wind.VarToDeg - *wind.VarFromDeg)
+		vSpan := variationSpan(*wind.VarFromDeg, *wind.VarToDeg)
 		vTotal := vSpan + twoFactor*uncertaintyDeg
 		if vTotal >= fullCircleDeg-trigEpsilon {
 			return fullCircleSweep(speed)
@@ -185,7 +185,7 @@ func sweepForSpeed(wind WindInput, runwayHeadingDeg, uncertaintyDeg, speed float
 	}
 
 	for _, rng := range wind.ExtraVarRanges {
-		rSpan := mod360(rng[1] - rng[0])
+		rSpan := variationSpan(rng[0], rng[1])
 		rTotal := rSpan + twoFactor*uncertaintyDeg
 		if rTotal >= fullCircleDeg-trigEpsilon {
 			return fullCircleSweep(speed)
@@ -195,6 +195,14 @@ func sweepForSpeed(wind WindInput, runwayHeadingDeg, uncertaintyDeg, speed float
 	}
 
 	return evaluateCandidates(candidates, speed)
+}
+
+// variationSpan is the arc of a wind variation. One without a span, such as 000V360, can be any direction.
+func variationSpan(from, to float64) float64 {
+	if span := mod360(to - from); span > 0 {
+		return span
+	}
+	return fullCircleDeg
 }
 
 func fullCircleSweep(speed float64) sweepExtrema {

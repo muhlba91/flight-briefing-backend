@@ -382,8 +382,8 @@ func evaluateOverlayGroupInto(
 		ts := applyOverlayModifier(rateThunderstorm(g.Elements, g.Kind), g.Kind, isProb, inCore)
 		res.Thunderstorm = mergeOverlayCheck(res.Thunderstorm, ts)
 	}
-	if g.HasVisibility {
-		v := applyOverlayModifier(rateVisibility(g.Elements, th, g.Kind, false), g.Kind, isProb, inCore)
+	if el, ok := changedVisibility(g.Elements, g.HasVisibility); ok {
+		v := applyOverlayModifier(rateVisibility(el, th, g.Kind, false), g.Kind, isProb, inCore)
 		res.Visibility = mergeOverlayCheck(res.Visibility, v)
 	}
 	if g.HasWeather {
@@ -392,6 +392,23 @@ func evaluateOverlayGroupInto(
 		fz := applyOverlayModifier(rateFreezingPrecip(g.Elements, g.Kind), g.Kind, isProb, inCore)
 		res.FreezingPrecip = mergeOverlayCheck(res.FreezingPrecip, fz)
 	}
+}
+
+// FogWithoutVisibility reports fog at the aerodrome in a change which gives no visibility.
+// el: Parsed weather elements of the change group or trend.
+// hasVisibility: True when the change group or trend gave a visibility or CAVOK.
+func FogWithoutVisibility(el Elements, hasVisibility bool) bool {
+	return fogAtAerodrome(el) && !hasVisibility
+}
+
+// changedVisibility returns the elements from which a change rates visibility, and false when it leaves visibility
+// as it was. Fog without a visibility leaves that unknown.
+func changedVisibility(el Elements, hasVisibility bool) (Elements, bool) {
+	if FogWithoutVisibility(el, hasVisibility) {
+		el.VisibilityM, el.Is10KmPlus, el.VisibilityUnknown = nil, false, true
+		return el, true
+	}
+	return el, hasVisibility
 }
 
 func resolveBecmgCheck(before, after CheckRating, settledOverlapsCore bool) CheckRating {
@@ -472,6 +489,8 @@ func rateVisibility(el Elements, th TafThresholds, source string, isPrevailing b
 		c.Basis = BasisPersonal
 	}
 	if el.VisibilityUnknown && c.Rating == RatingGreen {
+		// a value which does not count is not shown either
+		c.VisibilityM = nil
 		c.Rating = RatingPurple
 		c.SubType = SubTypeIncomplete
 		c.Basis = ""
@@ -529,6 +548,7 @@ func mergeBecmgElements(before Elements, g TafGroup) Elements {
 		}
 	}
 	if g.HasWeather {
+		applyBecmgWeatherSky(&after, g)
 		if g.Elements.NSW {
 			clearWeather(&after)
 		} else {
@@ -553,6 +573,33 @@ func mergeBecmgElements(before Elements, g TafGroup) Elements {
 		after.ClearClouds = g.Elements.ClearClouds
 	}
 	return after
+}
+
+// applyBecmgWeatherSky ends CAVOK for new weather. The sky stays clear without cloud groups, and fog without a
+// visibility leaves that unknown.
+func applyBecmgWeatherSky(after *Elements, g TafGroup) {
+	if g.Elements.NSW {
+		return
+	}
+	if after.CAVOK {
+		after.CAVOK = false
+		after.ClearClouds = !g.HasClouds
+	}
+	if FogWithoutVisibility(g.Elements, g.HasVisibility) {
+		// a low visibility from before still counts
+		if after.Is10KmPlus {
+			after.VisibilityM = nil
+			after.Is10KmPlus = false
+		}
+		after.VisibilityUnknown = true
+	}
+}
+
+// fogAtAerodrome reports fog which limits the visibility there, unlike shallow fog and fog in the vicinity.
+func fogAtAerodrome(el Elements) bool {
+	return slices.ContainsFunc(el.Weather, func(w Phenomenon) bool {
+		return w.Intensity != "VC" && !slices.Contains(w.Descriptors, "MI") && slices.Contains(w.Obscuration, "FG")
+	})
 }
 
 func clearWeather(el *Elements) {

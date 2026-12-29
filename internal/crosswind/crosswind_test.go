@@ -1645,3 +1645,36 @@ later_features:
   - "NOTAMs"
 `
 }
+
+func TestEvaluate_WindVariationWithoutSpanIsAFullCircle(t *testing.T) {
+	t.Parallel()
+
+	r := loadTestRules(t)
+	for name, tc := range map[string]struct {
+		direction, from, to float64
+	}{
+		"000V360 along the runway": {320, 0, 360},
+		"360V360":                  {320, 360, 360},
+		"one direction twice":      {320, 320, 320},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res, err := crosswind.Evaluate(crosswind.EvalInput{
+				AerodromeICAO: "LZA1",
+				Runways:       lza1Runways(),
+				WindCases: []crosswind.WindInput{{
+					StationICAO: "LZA1", StationCategory: crosswind.StationCategoryOwn,
+					SourceKind: crosswind.SourceMetar, DirTrueDeg: f64Ptr(tc.direction), SpeedKt: f64Ptr(12),
+					VarFromDeg: f64Ptr(tc.from), VarToDeg: f64Ptr(tc.to),
+				}},
+				Aircraft: paTstAircraft(),
+				Fixed:    fixedFromRules(r),
+				Personal: personalFromRules(r),
+			})
+			require.NoError(t, err, name)
+			assert.InDelta(t, 12.0, res.Components.SteadyCrosswindKt, 0.001, name)
+			assert.InDelta(t, 12.0, res.Components.SteadyTailwindKt, 0.001, name)
+		})
+	}
+}
