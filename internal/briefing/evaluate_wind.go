@@ -46,6 +46,9 @@ func evaluateWindChecks(
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to evaluate crosswind for %s: %w", icao, err)
 	}
+	if wind.neverGreen {
+		keepUnratedUnknown(&cwRes, wind.before)
+	}
 
 	missingMetarWindReason := ""
 	if wctx.requiresCurrentMetar && !hasCurrentOwnOrRefMetarWind(wctx) {
@@ -71,7 +74,7 @@ func evaluateWindChecks(
 		return nil, nil, err
 	}
 
-	hasOwnOrRefWind, hasOwnOrRefSteady := windOwnOrRefCoverage(wind.cases)
+	hasOwnOrRefWind, hasOwnOrRefSteady := windOwnOrRefCoverage(wind.coverage)
 	xwFinding := buildCrosswindFinding(
 		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, xwStale, dedupIDs,
 	)
@@ -86,6 +89,7 @@ func evaluateWindChecks(
 	)
 
 	findings := []Finding{xwFinding, twFinding, swFinding, gsFinding}
+	applyViaStations(findings, wctx)
 	after.addSources(findings, wctx)
 	if note := buildEstimatedHeadingNote(icao, cwRes); note != nil {
 		findings = append(findings, *note)
@@ -197,6 +201,11 @@ func buildOutageWindFindings(
 type windInputs struct {
 	cases []crosswind.WindInput
 	ids   []uuid.UUID
+	// coverage are the cases without those of stations which never give green
+	coverage []crosswind.WindInput
+	// neverGreen is set when a case of such a station is among cases, before rates the others, or is nil
+	neverGreen bool
+	before     *crosswind.EvalResult
 	// baseRes rates them without the METARs which only escalate, or is nil when there is no such METAR or nothing else
 	baseRes     *crosswind.EvalResult
 	baseStaleAt *time.Time
@@ -238,21 +247,85 @@ func extractWindInputs(
 	personal crosswind.PersonalMinima,
 ) (windInputs, error) {
 	out := windInputs{cases: make([]crosswind.WindInput, 0), ids: make([]uuid.UUID, 0)}
-	escMetars := make([]preparedMetar, 0)
-
-	for _, pm := range wctx.ratedMetars {
-		if pm.use == metarWorsens {
-			escMetars = append(escMetars, pm)
-			continue
+	escMetars, neverGreen := collectWindCases(wctx, &out)
+	// evaluate rates the cases collected so far
+	evaluate := func(res **crosswind.EvalResult) error {
+		if len(out.cases) == 0 {
+			return nil
 		}
-		stale := pm.staleAt
-		wcs := metarToCrosswindInputs(pm, wctx.aerodrome, &stale)
-		out.cases = append(out.cases, wcs...)
-		out.ids = append(out.ids, pm.inputID)
-		for _, wc := range wcs {
-			if wc.SpeedKt != nil || wc.GustKt != nil {
-				out.baseStaleAt = minTimePtr(out.baseStaleAt, &stale)
-				break
+		r, err := crosswind.Evaluate(crosswind.EvalInput{
+			AerodromeICAO: icao,
+			Runways:       wctx.aerodrome.Runways,
+			WindCases:     out.cases,
+			Aircraft:      acLimits,
+			Fixed:         fixedLimits,
+			Personal:      personal,
+		})
+		if err != nil {
+			return fmt.Errorf("failed to evaluate base wind for %q: %w", icao, err)
+		}
+		*res = &r
+		return nil
+	}
+
+	var err error
+	if len(escMetars) > 0 {
+		if err = evaluate(&out.baseRes); err != nil {
+			return windInputs{}, err
+		}
+		out.cases, out.ids, err = appendEscalationMetarWinds(
+			icao,
+			wctx.aerodrome,
+			out.cases,
+			out.ids,
+			escMetars,
+			acLimits,
+			fixedLimits,
+			personal,
+			out.baseRes,
+		)
+		if err != nil {
+			return windInputs{}, err
+		}
+	}
+	out.coverage = out.cases
+	if len(neverGreen) == 0 {
+		return out, nil
+	}
+
+	if err = evaluate(&out.before); err != nil {
+		return windInputs{}, err
+	}
+	for _, pm := range neverGreen {
+		if err = appendNeverGreenWinds(&out, wctx, pm, acLimits, fixedLimits, personal); err != nil {
+			return windInputs{}, err
+		}
+	}
+	return out, nil
+}
+
+// collectWindCases adds the winds which rate in full to out and returns the METARs which only make a check worse,
+// apart from them those of stations which never give green.
+func collectWindCases(wctx *aerodromeWeatherContext, out *windInputs) ([]preparedMetar, []preparedMetar) {
+	var escMetars, neverGreen []preparedMetar
+	for _, pm := range wctx.ratedMetars {
+		use := metarUse(wctx, pm, rules.CheckSurfaceWind)
+		switch {
+		case use == metarNote:
+		case isTafStation(pm.selected):
+			neverGreen = append(neverGreen, pm)
+		case use != metarRates:
+			escMetars = append(escMetars, pm)
+		default:
+			stale := pm.staleAt
+			wcs := metarToCrosswindInputs(pm, wctx.aerodrome, &stale)
+			out.cases = append(out.cases, wcs...)
+			out.ids = append(out.ids, pm.inputID)
+			for _, wc := range wcs {
+				if wc.SpeedKt != nil || wc.GustKt != nil {
+					out.baseStaleAt = minTimePtr(out.baseStaleAt, &stale)
+					break
+				}
 			}
 		}
 	}
@@ -266,42 +339,60 @@ func extractWindInputs(
 			out.baseStaleAt = minTimePtr(out.baseStaleAt, &stale)
 		}
 	}
+	return escMetars, neverGreen
+}
 
-	if len(escMetars) == 0 {
-		return out, nil
-	}
-
-	if len(out.cases) > 0 {
-		r, err := crosswind.Evaluate(crosswind.EvalInput{
-			AerodromeICAO: icao,
-			Runways:       wctx.aerodrome.Runways,
-			WindCases:     out.cases,
-			Aircraft:      acLimits,
-			Fixed:         fixedLimits,
-			Personal:      personal,
-		})
+// appendNeverGreenWinds adds the winds of a METAR which never gives green, where they make a check worse than the
+// other reports do.
+func appendNeverGreenWinds(
+	out *windInputs,
+	wctx *aerodromeWeatherContext,
+	pm preparedMetar,
+	acLimits *crosswind.AircraftLimits,
+	fixedLimits crosswind.FixedLimits,
+	personal crosswind.PersonalMinima,
+) error {
+	stale := pm.staleAt
+	added := false
+	for _, wc := range metarToCrosswindInputs(pm, wctx.aerodrome, &stale) {
+		applies, err := escalationWindApplies(
+			wctx.aerodrome.Aerodrome.ICAO, wctx.aerodrome.Runways, wc, acLimits, fixedLimits, personal, out.before,
+		)
 		if err != nil {
-			return windInputs{}, fmt.Errorf("failed to evaluate base wind for %q: %w", icao, err)
+			return err
 		}
-		out.baseRes = &r
+		if applies {
+			out.cases = append(out.cases, wc)
+			added = true
+		}
 	}
+	if added {
+		out.ids = append(out.ids, pm.inputID)
+		out.neverGreen = true
+		if out.baseRes == nil {
+			// without another report no check keeps an end of its own
+			out.baseRes = out.before
+		}
+	}
+	return nil
+}
 
-	var err error
-	out.cases, out.ids, err = appendEscalationMetarWinds(
-		icao,
-		wctx.aerodrome,
-		out.cases,
-		out.ids,
-		escMetars,
-		acLimits,
-		fixedLimits,
-		personal,
-		out.baseRes,
-	)
-	if err != nil {
-		return windInputs{}, err
+// keepUnratedUnknown leaves a check unknown which only a station which never gives green would rate as clear.
+func keepUnratedUnknown(res, before *crosswind.EvalResult) {
+	unknown := crosswind.CheckResult{Rating: RatingUnknown, Reason: "wind unavailable; check manually"}
+	keep := func(cur *crosswind.CheckResult, rated func(crosswind.EvalResult) crosswind.CheckResult) bool {
+		if (before != nil && rated(*before).Rating != RatingUnknown) || isEscalatingWindCheck(*cur) {
+			return false
+		}
+		*cur = unknown
+		return true
 	}
-	return out, nil
+	if keep(&res.Crosswind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.Crosswind }) {
+		res.RunwayEvaluations, res.ChosenDesignator = nil, ""
+	}
+	keep(&res.Tailwind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.Tailwind })
+	keep(&res.SurfaceWind, func(r crosswind.EvalResult) crosswind.CheckResult { return r.SurfaceWind })
+	keep(&res.GustSpread, func(r crosswind.EvalResult) crosswind.CheckResult { return r.GustSpread })
 }
 
 func appendEscalationMetarWinds(
@@ -507,8 +598,7 @@ func hasReadingGust(wc crosswind.WindInput) bool {
 
 func hasCurrentOwnOrRefMetarWind(wctx *aerodromeWeatherContext) bool {
 	for _, pm := range wctx.ratedMetars {
-		if pm.selected.Category != weather.StationCategoryOwn &&
-			pm.selected.Category != weather.StationCategoryReference {
+		if !isOwnOrRefCategory(pm.selected.Category) || isTafStation(pm.selected) {
 			continue
 		}
 		if pm.metar == nil {
@@ -950,11 +1040,11 @@ func finalizeWindCheck(
 		reason = fmt.Sprintf("%s (%s)", reason, src)
 	}
 
-	if rating == RatingGreen && wctx.weatherGapCapReason != "" {
+	if gap := wctx.gapCapReason(rules.CheckSurfaceWind); rating == RatingGreen && gap != "" {
 		rating = RatingPurple
 		s := SubTypeIncomplete
 		subType = &s
-		reason = fmt.Sprintf("%s: %s", reason, wctx.weatherGapCapReason)
+		reason = fmt.Sprintf("%s: %s", reason, gap)
 	}
 	if rating == RatingGreen && !hasOwnOrRefSource {
 		rating = RatingPurple
