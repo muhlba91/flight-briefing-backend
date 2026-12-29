@@ -744,6 +744,24 @@ func (e RouteAltitudeRef) Valid() bool {
 	}
 }
 
+// Defines values for RouteLastPoint.
+const (
+	RouteLastPointAlternate   RouteLastPoint = "alternate"
+	RouteLastPointDestination RouteLastPoint = "destination"
+)
+
+// Valid indicates whether the value is a known member of the RouteLastPoint enum.
+func (e RouteLastPoint) Valid() bool {
+	switch e {
+	case RouteLastPointAlternate:
+		return true
+	case RouteLastPointDestination:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoutePointKind.
 const (
 	RoutePointKindAerodrome      RoutePointKind = "aerodrome"
@@ -816,6 +834,8 @@ const (
 	RouteWarningCodeCruiseSettingsReplaced     RouteWarningCode = "cruise_settings_replaced"
 	RouteWarningCodeEtdInPast                  RouteWarningCode = "etd_in_past"
 	RouteWarningCodeInvalidName                RouteWarningCode = "invalid_name"
+	RouteWarningCodeLastPointReplaced          RouteWarningCode = "last_point_replaced"
+	RouteWarningCodeMissingAltitude            RouteWarningCode = "missing_altitude"
 	RouteWarningCodeMissingEtd                 RouteWarningCode = "missing_etd"
 	RouteWarningCodeNoAircraft                 RouteWarningCode = "no_aircraft"
 	RouteWarningCodeNoCruiseSpeed              RouteWarningCode = "no_cruise_speed"
@@ -846,6 +866,10 @@ func (e RouteWarningCode) Valid() bool {
 	case RouteWarningCodeEtdInPast:
 		return true
 	case RouteWarningCodeInvalidName:
+		return true
+	case RouteWarningCodeLastPointReplaced:
+		return true
+	case RouteWarningCodeMissingAltitude:
 		return true
 	case RouteWarningCodeMissingEtd:
 		return true
@@ -1484,7 +1508,7 @@ type ChangedProfiles = []ChangedProfile
 
 // CreateFlightRequest defines model for CreateFlightRequest.
 type CreateFlightRequest struct {
-	// AlternateIcao the alternate of a route flight, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate. A quick check takes no code
+	// AlternateIcao the alternate of a route flight, instead of the one of the files. A missing field keeps the one of the `.flightplan` file, else the last point when `last_point` is `alternate`; `null` or an empty text means no alternate. A quick check takes no code
 	AlternateIcao TextPatch `json:"alternate_icao,omitempty"`
 
 	// Description at most 500 characters after trimming. Control characters other than line breaks and tabs are refused, and a text without a visible character counts as empty
@@ -1493,11 +1517,17 @@ type CreateFlightRequest struct {
 	EtdBeforeMin *int      `json:"etd_before_min"`
 	EtdUtc       time.Time `json:"etd_utc"`
 
-	// FlightplanXml content of the SkyDemon `.flightplan` file of a route flight; with it `registration_id` is required and `target_aerodrome` is refused
+	// FlightplanXml content of the `.flightplan` file of the same route, which says where the route ends and pre-fills the alternate; needs `gpx_xml`
 	FlightplanXml *string `json:"flightplan_xml"`
 
-	// GpxXml content of the `.gpx` file of the same route, which adds names and codes
+	// GpxXml content of the SkyDemon `.gpx` file of a route flight; with it `registration_id` is required and `target_aerodrome` is refused
 	GpxXml *string `json:"gpx_xml"`
+
+	// LastPoint what the last point of the `.gpx` file is, needed without a `.flightplan` file on 3 or more points. A quick check takes none
+	LastPoint *RouteLastPoint `json:"last_point"`
+
+	// MissingAltitudeFt altitude above mean sea level of every leg for which the `.gpx` file has none. It cannot be changed later. A quick check takes none
+	MissingAltitudeFt *int `json:"missing_altitude_ft"`
 
 	// PerfOptions the cruise settings of a route flight; `null` takes the preferred ones of the aircraft, else the default of its type. The flight keeps its own copy. A quick check takes none
 	PerfOptions    *PerfOptions        `json:"perf_options"`
@@ -2132,7 +2162,7 @@ type RouteAircraftSource string
 
 // RouteAlternate defines model for RouteAlternate.
 type RouteAlternate struct {
-	// Icao the chosen code, else the aerodrome code of the reference data; without data the code which the `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+	// Icao the chosen code, else the aerodrome code of the reference data; without data a code of the `.gpx` file which is written as an ICAO code, unless the reference data has that code at another place
 	Icao *string `json:"icao"`
 
 	// Lat null when only the code is known
@@ -2144,7 +2174,7 @@ type RouteAlternate struct {
 	ReferenceData bool     `json:"reference_data"`
 }
 
-// RouteAltitudeRef `fl` is a flight level, with `altitude_ft` as its number times 100
+// RouteAltitudeRef `fl` is a flight level, with `altitude_ft` as its number times 100; only routes which were stored from a `.flightplan` file have it
 type RouteAltitudeRef string
 
 // RouteEnd defines model for RouteEnd.
@@ -2155,12 +2185,19 @@ type RouteEnd struct {
 	Name *string `json:"name"`
 }
 
+// RouteLastPoint defines model for RouteLastPoint.
+type RouteLastPoint string
+
 // RouteLeg defines model for RouteLeg.
 type RouteLeg struct {
-	AltitudeFt int `json:"altitude_ft"`
+	// AltitudeFt `null` only in a preview, for a leg without one; then no leg has a speed or a time, until `missing_altitude_ft` is sent
+	AltitudeFt *int `json:"altitude_ft"`
 
-	// AltitudeRef `fl` is a flight level, with `altitude_ft` as its number times 100
+	// AltitudeRef `fl` is a flight level, with `altitude_ft` as its number times 100; only routes which were stored from a `.flightplan` file have it
 	AltitudeRef RouteAltitudeRef `json:"altitude_ref"`
+
+	// AltitudeTyped the altitude is `missing_altitude_ft` of the request, not one of the `.gpx` file
+	AltitudeTyped bool `json:"altitude_typed"`
 
 	// CourseDeg initial true course
 	CourseDeg int `json:"course_deg"`
@@ -2182,8 +2219,10 @@ type RoutePoint struct {
 	// Code designator of the `.gpx` file
 	Code *string `json:"code"`
 
-	// Icao aerodrome code of the reference data; a departure or destination without data keeps the code which the `.gpx` file gives an aerodrome, unless the reference data has that code at another place
-	Icao *string        `json:"icao"`
+	// Icao aerodrome code of the reference data within 0.5 NM; a departure or destination without data keeps a code of the `.gpx` file which is written as an ICAO code, unless the reference data has that code at another place
+	Icao *string `json:"icao"`
+
+	// Kind `reporting_point` and `town` come only from routes which were stored from a `.flightplan` file before the `.gpx` file carried the route
 	Kind RoutePointKind `json:"kind"`
 	Lat  float64        `json:"lat"`
 	Lon  float64        `json:"lon"`
@@ -2196,7 +2235,7 @@ type RoutePoint struct {
 	Seq int `json:"seq"`
 }
 
-// RoutePointKind defines model for RoutePointKind.
+// RoutePointKind `reporting_point` and `town` come only from routes which were stored from a `.flightplan` file before the `.gpx` file carried the route
 type RoutePointKind string
 
 // RoutePreview defines model for RoutePreview.
@@ -2204,49 +2243,61 @@ type RoutePreview struct {
 	Aircraft    *RouteAircraft  `json:"aircraft"`
 	Alternate   *RouteAlternate `json:"alternate"`
 	Departure   RoutePoint      `json:"departure"`
-	Destination RoutePoint      `json:"destination"`
+	Destination *RoutePoint     `json:"destination"`
 
 	// EtdUtc the departure time of the arrival times
 	EtdUtc *time.Time `json:"etd_utc"`
 
-	// FileEtdUtc departure time of the file
+	// FileEtdUtc departure time of the `.flightplan` file
 	FileEtdUtc *time.Time `json:"file_etd_utc"`
 
-	// FileRegistration aircraft of the file
-	FileRegistration *string    `json:"file_registration"`
-	Legs             []RouteLeg `json:"legs"`
-	Name             string     `json:"name"`
+	// FileRegistration aircraft of the `.flightplan` file
+	FileRegistration *string `json:"file_registration"`
 
-	// NameFromFile the name is the one of the `.gpx` file, not built from departure and destination
+	// LastPointHint what the route name suggests the last point is, only with `last_point_required`; never to be preselected
+	LastPointHint *RouteLastPoint `json:"last_point_hint"`
+
+	// LastPointRequired `last_point` has to be sent first: `points` holds all points of the file, `legs` is empty and there is no destination, alternate or totals
+	LastPointRequired bool       `json:"last_point_required"`
+	Legs              []RouteLeg `json:"legs"`
+	Name              string     `json:"name"`
+
+	// NameFromFile the name is the one of the `.gpx` file. Else it is built from departure and destination, with `last_point_required` from the departure alone
 	NameFromFile bool `json:"name_from_file"`
 
 	// PerfOptions the cruise settings of the times, `null` without any
 	PerfOptions *PerfOptions `json:"perf_options"`
 
-	// Points departure, points along the route and destination
+	// Points departure, points along the route and destination; with `last_point_required` all points of the `.gpx` file, of which the last may be the alternate
 	Points   []RoutePoint   `json:"points"`
-	Totals   RouteTotals    `json:"totals"`
+	Totals   *RouteTotals   `json:"totals"`
 	Warnings []RouteWarning `json:"warnings"`
 }
 
 // RoutePreviewRequest defines model for RoutePreviewRequest.
 type RoutePreviewRequest struct {
-	// AlternateIcao the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty text means no alternate
+	// AlternateIcao the alternate, instead of the one of the files. A missing field keeps the one of the `.flightplan` file, else the last point when `last_point` is `alternate`; `null` or an empty text means no alternate
 	AlternateIcao TextPatch `json:"alternate_icao,omitempty"`
 
-	// EtdUtc the departure time, instead of the one of the file; `null` keeps the one of the file
+	// EtdUtc the departure time, instead of the one of the `.flightplan` file; `null` takes that one
 	EtdUtc *time.Time `json:"etd_utc"`
 
-	// FlightplanXml content of the SkyDemon `.flightplan` file
-	FlightplanXml string `json:"flightplan_xml"`
+	// FlightplanXml content of the `.flightplan` file of the same route, which pre-fills aircraft, departure time and alternate and says where the route ends; `null` means no file
+	FlightplanXml *string `json:"flightplan_xml"`
 
-	// GpxXml content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
-	GpxXml *string `json:"gpx_xml"`
+	// GpxXml content of the SkyDemon `.gpx` file, which gives the route: positions, route name, point names and codes and leg altitudes
+	GpxXml string `json:"gpx_xml"`
+
+	// LastPoint what the last point of the `.gpx` file is, on 3 or more points. Ignored with a `.flightplan` file, which decides it, and on 2 points, which are departure and destination; an answer which contradicts either gives the warning `last_point_replaced`
+	LastPoint *RouteLastPoint `json:"last_point"`
+
+	// MissingAltitudeFt altitude above mean sea level of every leg for which the `.gpx` file has none; ignored when all legs have one
+	MissingAltitudeFt *int `json:"missing_altitude_ft"`
 
 	// PerfOptions the cruise settings of the times; `null` takes the preferred ones of the aircraft, else the default of its type. Ignored without an aircraft
 	PerfOptions *PerfOptions `json:"perf_options"`
 
-	// RegistrationId the aircraft of the times, instead of the one of the file. `null` keeps the active aircraft of the file, else the preferred or the last used one is chosen
+	// RegistrationId the aircraft of the times, instead of the one of the `.flightplan` file. `null` takes the active aircraft of that file, else the preferred or the last used one
 	RegistrationId *openapi_types.UUID `json:"registration_id"`
 }
 

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
-	"github.com/muhlba91/flight-briefing-backend/internal/logging"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
 )
 
@@ -384,9 +382,8 @@ func (s *Service) checkRouteChange(
 	if err != nil {
 		return fmt.Errorf("failed to list seed aerodromes: %w", err)
 	}
-	// without an alternate nothing of the stored name is shown
-	if next.AlternateIcao != nil && !strPtrEqual(flight.AlternateIcao, next.AlternateIcao) {
-		if err = s.replaceAlternate(ctx, q, next, stored.meta, aerodromes); err != nil {
+	if !strPtrEqual(flight.AlternateIcao, next.AlternateIcao) {
+		if err = replaceAlternate(ctx, q, flight, next, stored.meta, aerodromes); err != nil {
 			return err
 		}
 	}
@@ -411,18 +408,34 @@ func (s *Service) checkRouteChange(
 
 // replaceAlternate gives the flight the position of its new alternate as the creation of a flight does, and stores
 // its name with the route, so that it does not appear under the name of the one before.
-func (s *Service) replaceAlternate(
+func replaceAlternate(
 	ctx context.Context,
 	q *sqlc.Queries,
+	before sqlc.AppFlight,
 	flight *sqlc.AppFlight,
 	meta routeMeta,
 	aerodromes []sqlc.ListCurrentSeedAerodromesRow,
 ) error {
-	alternate, err := s.alternateOfCode(ctx, q, *flight, *flight.AlternateIcao, aerodromes)
-	if err != nil {
-		return err
+	// a route stored without the alternate of its files keeps the one of the flight, which can come from them
+	kept := meta.FileAlternate == nil && before.AlternateIcao != nil && before.AlternateLat != nil
+	if kept {
+		meta.FileAlternate = &filePoint{
+			Lat: *before.AlternateLat, Lon: *before.AlternateLon, Code: *before.AlternateIcao,
+		}
+		if meta.AlternateName != nil {
+			meta.FileAlternate.Name = *meta.AlternateName
+		}
 	}
-	flight.AlternateLat, flight.AlternateLon, meta.AlternateName = alternate.Lat, alternate.Lon, alternate.Name
+	switch {
+	case flight.AlternateIcao != nil:
+		// the alternate of the files gives an aerodrome without reference data its position and name
+		b := &routeBuilder{aerodromes: aerodromes, fileAlternate: meta.FileAlternate}
+		alternate := b.chosenAlternate(*flight.AlternateIcao)
+		flight.AlternateLat, flight.AlternateLon, meta.AlternateName = alternate.Lat, alternate.Lon, alternate.Name
+	// without an alternate nothing of the stored name is shown
+	case !kept:
+		return nil
+	}
 	encoded, err := json.Marshal(meta)
 	if err != nil {
 		return fmt.Errorf("failed to encode the route: %w", err)
@@ -433,41 +446,6 @@ func (s *Service) replaceAlternate(
 		return fmt.Errorf("failed to update the route: %w", err)
 	}
 	return nil
-}
-
-// alternateOfCode returns the alternate of a code as the creation of a route flight would. When the stored files
-// cannot be read anymore, only the code is known, as for one which they do not have.
-func (s *Service) alternateOfCode(
-	ctx context.Context,
-	q *sqlc.Queries,
-	flight sqlc.AppFlight,
-	code string,
-	aerodromes []sqlc.ListCurrentSeedAerodromesRow,
-) (*RouteAlternate, error) {
-	b := &routeBuilder{aerodromes: aerodromes}
-	if b.aerodrome(code) != nil {
-		return b.chosenAlternate(code), nil
-	}
-	// without reference data the files of the route can know the position and the name
-	files, err := q.GetRouteFiles(ctx, sqlc.GetRouteFilesParams{ID: *flight.RouteID, UserID: flight.UserID})
-	if err != nil {
-		return nil, fmt.Errorf("failed to load the route files: %w", err)
-	}
-	params := RoutePreviewParams{FlightPlanXML: string(files.SourceFile)}
-	if files.GpxFile != nil {
-		params.GPXXML = new(string(files.GpxFile))
-	}
-	if b, err = parseRouteFiles(params); err != nil {
-		// without the error, which can quote the file
-		s.logger.WarnContext(
-			ctx,
-			"failed to parse the stored route files",
-			slog.String(logging.KeyFlightID, flight.ID.String()),
-		)
-		return &RouteAlternate{ICAO: &code}, nil //nolint:nilerr // the code alone is a valid alternate
-	}
-	b.aerodromes = aerodromes
-	return b.chosenAlternate(code), nil
 }
 
 func saveFlight(

@@ -19,17 +19,22 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
-// RoutePreviewParams holds the files of a route and the values which replace those of the files.
+// RoutePreviewParams holds the files of a route and the values which complete or replace those of the files.
 type RoutePreviewParams struct {
-	// FlightPlanXML is the content of the .flightplan file.
-	FlightPlanXML string
-	// GPXXML is the content of the .gpx file, or nil.
-	GPXXML *string
-	// RegistrationID is the chosen aircraft, or nil for the one of the file.
+	// GPXXML is the content of the .gpx file.
+	GPXXML string
+	// FlightPlanXML is the content of the .flightplan file, or nil.
+	FlightPlanXML *string
+	// LastPoint is LastPointAlternate or LastPointDestination, or nil. A .flightplan file decides it instead.
+	LastPoint *string
+	// MissingAltitudeFt is the altitude of the legs for which the .gpx file has none, or nil.
+	MissingAltitudeFt *int
+	// RegistrationID is the chosen aircraft, or nil for the one of the .flightplan file.
 	RegistrationID *uuid.UUID
-	// ETDUTC is the chosen departure time, or nil for the one of the file.
+	// ETDUTC is the chosen departure time, or nil for the one of the .flightplan file.
 	ETDUTC *time.Time
-	// AlternateICAO is the chosen alternate, empty for none, or nil for the one of the file.
+	// AlternateICAO is the chosen alternate, empty for none, or nil for the one of the files: that of the
+	// .flightplan file, else the last point when LastPoint is LastPointAlternate.
 	AlternateICAO *string
 	// PerfOptions are the chosen cruise settings, or nil for those of the aircraft.
 	PerfOptions *PerfOptions
@@ -45,9 +50,9 @@ type RoutePoint struct {
 	Code *string
 	// ICAO is the code of the aerodrome.
 	ICAO *string
-	// Lat is the latitude of the file.
+	// Lat is the latitude of the .gpx file.
 	Lat float64
-	// Lon is the longitude of the file.
+	// Lon is the longitude of the .gpx file.
 	Lon float64
 	// Kind is one of the skydemon kinds.
 	Kind string
@@ -73,9 +78,11 @@ type RouteAlternate struct {
 type RouteLeg struct {
 	// Seq is 1 for the first leg, and the seq of the point it ends at.
 	Seq int
-	// AltitudeFt is the planned level in feet.
-	AltitudeFt int
-	// AltitudeRef is skydemon.RefAMSL or skydemon.RefFL.
+	// AltitudeFt is the planned level in feet, or nil when the file has none and none is given.
+	AltitudeFt *int
+	// AltitudeTyped reports whether the altitude is the one of the request.
+	AltitudeTyped bool
+	// AltitudeRef is skydemon.RefAMSL, or "fl" for a flight level of a route which was stored from a .flightplan file.
 	AltitudeRef string
 	// DistanceNM is the great circle distance.
 	DistanceNM float64
@@ -130,13 +137,14 @@ type RouteWarning struct {
 
 // RoutePreview is a route with its distances and times, of a preview or of a stored flight.
 type RoutePreview struct {
-	// Name is the name of the .gpx file, else built from departure and destination.
+	// Name is the name of the .gpx file, else built from departure and destination, while LastPointRequired from
+	// the departure alone.
 	Name string
 	// NameFromFile reports whether the name is the one of the .gpx file.
 	NameFromFile bool
 	// Points holds departure, points along the route and destination.
 	Points []RoutePoint
-	// Legs holds one leg less than Points.
+	// Legs holds one leg less than Points, none while LastPointRequired.
 	Legs []RouteLeg
 	// Totals holds the sums.
 	Totals RouteTotals
@@ -144,9 +152,9 @@ type RoutePreview struct {
 	Alternate *RouteAlternate
 	// ETDUTC is the departure time of the arrival times, or nil.
 	ETDUTC *time.Time
-	// FileETDUTC is the departure time of the file, or nil.
+	// FileETDUTC is the departure time of the .flightplan file, or nil.
 	FileETDUTC *time.Time
-	// FileRegistration is the aircraft of the file, or nil.
+	// FileRegistration is the aircraft of the .flightplan file, or nil.
 	FileRegistration *string
 	// PerfOptions are the cruise settings of the times, or nil.
 	PerfOptions *PerfOptions
@@ -154,6 +162,11 @@ type RoutePreview struct {
 	Aircraft *RouteAircraft
 	// Warnings lists what has to be checked.
 	Warnings []RouteWarning
+	// LastPointRequired reports that it is not known where the route ends: Points holds all points of the file,
+	// and there are no legs, totals or alternate.
+	LastPointRequired bool
+	// LastPointHint is what the route name suggests the last point is, or nil.
+	LastPointHint *string
 }
 
 // routeData is what a preview reads from the database.
@@ -164,13 +177,31 @@ type routeData struct {
 	source     string
 }
 
+// legLevel is the planned level of a leg.
+type legLevel struct {
+	altitudeFt *int
+	ref        string
+	typed      bool
+}
+
+// filePoint is the alternate of the files before its match with the reference data, its texts as written.
+type filePoint struct {
+	Lat  float64 `json:"lat"`
+	Lon  float64 `json:"lon"`
+	Name string  `json:"name,omitempty"`
+	Code string  `json:"code,omitempty"`
+}
+
 type routeBuilder struct {
-	plan       skydemon.Plan
-	gpxName    string
-	gpxPoints  []skydemon.GPXPoint
-	gpxAlt     *skydemon.GPXPoint
-	aerodromes []sqlc.ListCurrentSeedAerodromesRow
-	preview    RoutePreview
+	// plan is nil without a .flightplan file.
+	plan    *skydemon.Plan
+	gpxName string
+	// gpxPoints are those of the route, so without an alternate.
+	gpxPoints     []skydemon.GPXPoint
+	fileAlternate *filePoint
+	levels        []legLevel
+	aerodromes    []sqlc.ListCurrentSeedAerodromesRow
+	preview       RoutePreview
 }
 
 // PreviewRoute reads the route files and returns distances and still air times without storing anything.
@@ -189,7 +220,9 @@ func (s *Service) PreviewRoute(ctx context.Context, userID uuid.UUID, params Rou
 	if err != nil {
 		return RoutePreview{}, err
 	}
-	b.preview.FileRegistration = b.text(b.plan.Registration, "the registration in the .flightplan file")
+	if b.plan != nil {
+		b.preview.FileRegistration = b.text(b.plan.Registration, "the registration in the .flightplan file")
+	}
 	data, err := s.loadRouteData(ctx, userID, params.RegistrationID, b.preview.FileRegistration, false)
 	if err != nil {
 		return RoutePreview{}, err
@@ -204,8 +237,10 @@ func (s *Service) PreviewRoute(ctx context.Context, userID uuid.UUID, params Rou
 	if err = b.perfOptions(data.aircraft, params.PerfOptions); err != nil {
 		return RoutePreview{}, err
 	}
-	b.legs(data.aircraft)
-	b.totals(etd)
+	if !b.preview.LastPointRequired {
+		b.legs(data.aircraft)
+		b.totals(etd)
+	}
 
 	at := s.now().UTC()
 	if etd != nil {
@@ -219,9 +254,17 @@ func (s *Service) PreviewRoute(ctx context.Context, userID uuid.UUID, params Rou
 
 func validateRoutePreviewParams(params RoutePreviewParams) (RoutePreviewParams, error) {
 	msgs := make([]profiles.Message, 0)
-	if params.FlightPlanXML == "" {
-		msgs = append(msgs, invalidText(skydemon.FieldFlightPlan, "flightplan_required",
-			"choose the .flightplan file of the route; a .gpx file alone is not enough")...)
+	if params.GPXXML == "" {
+		msgs = append(msgs, invalidText(skydemon.FieldGPX, "gpx_required",
+			"choose the .gpx file of the route; a .flightplan file alone is not enough")...)
+	}
+	if last := params.LastPoint; last != nil && *last != LastPointAlternate && *last != LastPointDestination {
+		msgs = append(msgs, invalidText(fieldLastPoint, "invalid_last_point",
+			"the last point is the alternate or the destination")...)
+	}
+	if ft := params.MissingAltitudeFt; ft != nil && (*ft < 0 || *ft > skydemon.MaxAltitudeFt) {
+		msgs = append(msgs, invalidText(fieldMissingAltitude, "invalid_altitude",
+			fmt.Sprintf("enter an altitude from 0 to %d ft", skydemon.MaxAltitudeFt))...)
 	}
 	if params.ETDUTC != nil {
 		msgs = appendETDRangeValidation(msgs, *params.ETDUTC)
@@ -240,25 +283,112 @@ func validateRoutePreviewParams(params RoutePreviewParams) (RoutePreviewParams, 
 	return params, nil
 }
 
+// parseRouteFiles reads the files and decides where the route ends and the altitudes of its legs.
 func parseRouteFiles(params RoutePreviewParams) (*routeBuilder, error) {
-	plan, err := skydemon.ParseFlightPlan(params.FlightPlanXML)
+	gpx, err := skydemon.ParseGPX(params.GPXXML)
 	if err != nil {
 		return nil, routeFileError(err)
 	}
-	b := &routeBuilder{plan: plan, preview: RoutePreview{Warnings: []RouteWarning{}}}
-	if params.GPXXML == nil {
-		return b, nil
+	b := &routeBuilder{gpxName: gpx.Name, gpxPoints: gpx.Points, preview: RoutePreview{Warnings: []RouteWarning{}}}
+	if params.FlightPlanXML != nil {
+		err = b.endByFlightPlan(*params.FlightPlanXML, gpx, params.LastPoint)
+	} else {
+		b.endByAnswer(params.LastPoint)
 	}
-	gpx, err := skydemon.ParseGPX(*params.GPXXML)
 	if err != nil {
 		return nil, routeFileError(err)
 	}
-	b.gpxName = gpx.Name
-	b.gpxPoints, b.gpxAlt, err = skydemon.Match(plan, gpx)
-	if err != nil {
+	if err = b.altitudes(params.MissingAltitudeFt); err != nil {
 		return nil, routeFileError(err)
 	}
 	return b, nil
+}
+
+func (b *routeBuilder) endByFlightPlan(content string, gpx skydemon.GPX, answer *string) error {
+	plan, err := skydemon.ParseFlightPlan(content)
+	if err != nil {
+		return err
+	}
+	points, alternate, err := skydemon.Match(plan, gpx)
+	if err != nil {
+		return err
+	}
+	b.plan, b.gpxPoints = &plan, points
+	switch {
+	case alternate != nil:
+		b.fileAlternate = alternateOfGPX(*alternate)
+	case plan.Alternate != nil:
+		b.fileAlternate = &filePoint{Lat: plan.Alternate.Lat, Lon: plan.Alternate.Lon}
+	}
+	// whether the .gpx file ends with the alternate is what the pilot was asked
+	if answer != nil && (alternate != nil) != (*answer == LastPointAlternate) {
+		b.warn("last_point_replaced",
+			"the .flightplan file says otherwise than your answer what the last point is, the file is used")
+	}
+	return nil
+}
+
+func alternateOfGPX(p skydemon.GPXPoint) *filePoint {
+	return &filePoint{Lat: p.Lat, Lon: p.Lon, Name: p.Name, Code: p.Code}
+}
+
+// endByAnswer ends the route where the pilot says. Two points are a departure and a destination.
+func (b *routeBuilder) endByAnswer(answer *string) {
+	last := len(b.gpxPoints) - 1
+	switch {
+	case len(b.gpxPoints) <= minRoutePoints:
+		if answer != nil && *answer == LastPointAlternate {
+			b.warn("last_point_replaced",
+				"the .gpx file has only 2 points, so the last one is the destination and not the alternate")
+		}
+	case answer == nil:
+		b.preview.LastPointRequired = true
+		b.preview.LastPointHint = lastPointHint(b.gpxName, b.gpxPoints)
+	case *answer == LastPointAlternate:
+		b.fileAlternate = alternateOfGPX(b.gpxPoints[last])
+		b.gpxPoints = b.gpxPoints[:last]
+	}
+}
+
+// lastPointHint reads a route name of SkyDemon, which ends with the name of the destination.
+func lastPointHint(route string, points []skydemon.GPXPoint) *string {
+	route = strings.ToLower(strings.TrimSpace(route))
+	endsWith := func(p skydemon.GPXPoint) bool {
+		name := strings.ToLower(strings.TrimSpace(p.Name))
+		return name != "" && strings.HasSuffix(route, " "+name)
+	}
+	last, previous := endsWith(points[len(points)-1]), endsWith(points[len(points)-2])
+	switch {
+	case previous && !last:
+		return new(LastPointAlternate)
+	case last && !previous:
+		return new(LastPointDestination)
+	}
+	return nil
+}
+
+func (b *routeBuilder) altitudes(typed *int) error {
+	points := b.gpxPoints
+	// the legs which the route has whatever the last point is
+	if b.preview.LastPointRequired {
+		points = points[:len(points)-1]
+	}
+	altitudes, err := skydemon.Altitudes(points)
+	if err != nil {
+		return err
+	}
+	for _, altitude := range altitudes {
+		level := legLevel{altitudeFt: altitude, ref: skydemon.RefAMSL}
+		if altitude == nil && typed != nil {
+			level.altitudeFt, level.typed = typed, true
+		}
+		b.levels = append(b.levels, level)
+	}
+	return nil
+}
+
+func (b *routeBuilder) missingAltitude() bool {
+	return slices.ContainsFunc(b.levels, func(l legLevel) bool { return l.altitudeFt == nil })
 }
 
 func routeFileError(err error) error {
@@ -301,7 +431,7 @@ func (s *Service) loadRouteData(
 	return data, err
 }
 
-// resolveRouteAircraft picks the requested aircraft, else the one of the file, the preferred or the last used
+// resolveRouteAircraft picks the requested aircraft, else the one of the .flightplan file, the preferred or the last used
 // one.
 func resolveRouteAircraft(
 	ctx context.Context,
@@ -355,8 +485,11 @@ func (b *routeBuilder) text(raw, subject string) *string {
 }
 
 func (b *routeBuilder) departureTime(chosen *time.Time, now time.Time) *time.Time {
-	b.preview.FileETDUTC = b.plan.ETD
-	etd := b.plan.ETD
+	var etd *time.Time
+	if b.plan != nil {
+		etd = b.plan.ETD
+	}
+	b.preview.FileETDUTC = etd
 	if chosen != nil {
 		utc := chosen.UTC()
 		etd = &utc
@@ -373,40 +506,41 @@ func (b *routeBuilder) departureTime(chosen *time.Time, now time.Time) *time.Tim
 }
 
 func (b *routeBuilder) points() {
-	last := len(b.plan.Points) - 1
-	for i, p := range b.plan.Points {
-		point := RoutePoint{Seq: i, Lat: p.Lat, Lon: p.Lon, Kind: p.Kind}
+	last := len(b.gpxPoints) - 1
+	for i, p := range b.gpxPoints {
+		point := RoutePoint{Seq: i, Lat: p.Lat, Lon: p.Lon, Kind: skydemon.KindUnknown}
 		role := fmt.Sprintf("point %d", i+1)
 		where := role
 		switch i {
 		case 0:
 			role, where = RoleDeparture, "the departure"
 		case last:
-			role, where = RoleDestination, "the destination"
+			if !b.preview.LastPointRequired {
+				role, where = RoleDestination, "the destination"
+			}
 		}
-		if b.gpxPoints != nil {
-			point.Name = b.text(b.gpxPoints[i].Name, "the name of "+where+" in the .gpx file")
-			point.Code = b.text(b.gpxPoints[i].Code, "the code of "+where+" in the .gpx file")
-		}
-		landing := i == 0 || i == last
-		if landing || p.Kind == skydemon.KindAerodrome {
-			b.matchAerodrome(&point, role, landing)
+		point.Name = b.text(p.Name, "the name of "+where+" in the .gpx file")
+		point.Code = b.text(p.Code, "the code of "+where+" in the .gpx file")
+		switch {
+		case b.preview.LastPointRequired && i >= last-1:
+			// one of the two is the destination, so both match like it; the warnings follow the answer
+			warnings := len(b.preview.Warnings)
+			b.matchAerodrome(&point, role, true)
+			b.preview.Warnings = b.preview.Warnings[:warnings]
+		default:
+			b.matchAerodrome(&point, role, i == 0 || i == last)
 		}
 		b.preview.Points = append(b.preview.Points, point)
 	}
 }
 
-// icaoOfFile returns the ICAO code which the .gpx file gives an aerodrome, or an empty text. The code of
-// another kind of point only looks like one.
+// icaoOfFile returns the code of the .gpx file when it is written like an ICAO code, or an empty text. Only that
+// of a departure, destination or alternate counts, as the code of another point only looks like one.
 func icaoOfFile(point RoutePoint) string {
-	if point.Kind != skydemon.KindAerodrome || point.Code == nil {
+	if point.Code == nil || !profiles.IsValidICAO(*point.Code) {
 		return ""
 	}
-	icao := strings.ToUpper(*point.Code)
-	if !profiles.IsValidICAO(icao) {
-		return ""
-	}
-	return icao
+	return *point.Code
 }
 
 func (b *routeBuilder) aerodrome(icao string) *sqlc.ListCurrentSeedAerodromesRow {
@@ -419,7 +553,7 @@ func (b *routeBuilder) aerodrome(icao string) *sqlc.ListCurrentSeedAerodromesRow
 
 // aerodromeAt returns the aerodrome of the reference data at a point, and how many are close to it. The one
 // which the file names goes before a nearer one.
-func (b *routeBuilder) aerodromeAt(point RoutePoint) (*sqlc.ListCurrentSeedAerodromesRow, int) {
+func (b *routeBuilder) aerodromeAt(point RoutePoint, fileICAO string) (*sqlc.ListCurrentSeedAerodromesRow, int) {
 	var match *sqlc.ListCurrentSeedAerodromesRow
 	nearest, inRange := math.Inf(1), 0
 	for i, ad := range b.aerodromes {
@@ -428,7 +562,7 @@ func (b *routeBuilder) aerodromeAt(point RoutePoint) (*sqlc.ListCurrentSeedAerod
 			continue
 		}
 		inRange++
-		if ad.Icao == icaoOfFile(point) {
+		if ad.Icao == fileICAO {
 			distance = -1
 		}
 		if distance < nearest {
@@ -441,10 +575,13 @@ func (b *routeBuilder) aerodromeAt(point RoutePoint) (*sqlc.ListCurrentSeedAerod
 // matchAerodrome takes the aerodrome at a point from the reference data. A departure, destination or alternate
 // without data keeps the code of the .gpx file, unless that aerodrome is elsewhere.
 func (b *routeBuilder) matchAerodrome(point *RoutePoint, role string, landing bool) {
-	fileICAO := icaoOfFile(*point)
-	match, inRange := b.aerodromeAt(*point)
+	var fileICAO string
+	if landing {
+		fileICAO = icaoOfFile(*point)
+	}
+	match, inRange := b.aerodromeAt(*point, fileICAO)
 	if match != nil {
-		point.ICAO, point.ReferenceData = &match.Icao, true
+		point.ICAO, point.ReferenceData, point.Kind = &match.Icao, true, skydemon.KindAerodrome
 		if point.Name == nil {
 			point.Name = &match.Name
 		}
@@ -484,25 +621,25 @@ func routeLabel(icao *string, lat, lon float64) string {
 	return fmt.Sprintf("%.4f, %.4f", lat, lon)
 }
 
-// fileAlternate returns the alternate of the file before its match, or nil.
-func (b *routeBuilder) fileAlternate() *RoutePoint {
-	p := b.plan.Alternate
+// alternatePoint returns the alternate of the files before its match, or nil.
+func (b *routeBuilder) alternatePoint() *RoutePoint {
+	p := b.fileAlternate
 	if p == nil {
 		return nil
 	}
-	point := RoutePoint{Lat: p.Lat, Lon: p.Lon, Kind: p.Kind}
-	if b.gpxAlt != nil {
-		point.Name = b.text(b.gpxAlt.Name, "the name of the alternate in the .gpx file")
-		point.Code = b.text(b.gpxAlt.Code, "the code of the alternate in the .gpx file")
+	return &RoutePoint{
+		Lat: p.Lat, Lon: p.Lon, Kind: skydemon.KindUnknown,
+		Name: b.text(p.Name, "the name of the alternate in the .gpx file"),
+		Code: b.text(p.Code, "the code of the alternate in the .gpx file"),
 	}
-	return &point
 }
 
 func (b *routeBuilder) alternate(chosen *string) {
 	var alternate *RouteAlternate
 	switch {
+	case b.preview.LastPointRequired:
 	case chosen == nil:
-		if point := b.fileAlternate(); point != nil {
+		if point := b.alternatePoint(); point != nil {
 			alternate = b.matchAlternate(point)
 		}
 	case *chosen != "":
@@ -541,25 +678,25 @@ func (b *routeBuilder) chosenAlternate(icao string) *RouteAlternate {
 		return &RouteAlternate{Name: &ad.Name, ICAO: &ad.Icao, Lat: &ad.Lat, Lon: &ad.Lon, ReferenceData: true}
 	}
 	if b.fileLocates(icao) {
-		return b.matchAlternate(b.fileAlternate())
+		return b.matchAlternate(b.alternatePoint())
 	}
 	b.warnUnknownAerodrome(RoleAlternate, icao)
 	return &RouteAlternate{ICAO: &icao}
 }
 
-// fileLocates reports whether the alternate of the file has this code and no other aerodrome is at its point. It
-// warns about nothing, as another alternate of the file is not used.
+// fileLocates reports whether the alternate of the files has this code and no other aerodrome is at its point. It
+// warns about nothing, as another alternate of the files is not used.
 func (b *routeBuilder) fileLocates(icao string) bool {
-	p := b.plan.Alternate
-	if p == nil || b.gpxAlt == nil {
+	p := b.fileAlternate
+	if p == nil {
 		return false
 	}
-	code, msgs := validateFlightTitle(b.gpxAlt.Code)
+	code, msgs := validateFlightTitle(p.Code)
 	if len(msgs) > 0 {
 		return false
 	}
-	point := RoutePoint{Lat: p.Lat, Lon: p.Lon, Kind: p.Kind, Code: &code}
-	match, _ := b.aerodromeAt(point)
+	point := RoutePoint{Lat: p.Lat, Lon: p.Lon, Code: &code}
+	match, _ := b.aerodromeAt(point, icaoOfFile(point))
 	return match == nil && icaoOfFile(point) == icao
 }
 
@@ -570,6 +707,11 @@ func (b *routeBuilder) name() {
 	}
 	first, last := b.preview.Points[0], b.preview.Points[len(b.preview.Points)-1]
 	departure := routeLabel(first.ICAO, first.Lat, first.Lon)
+	// the last point may be the alternate, which is no part of a name
+	if b.preview.LastPointRequired {
+		b.preview.Name = departure
+		return
+	}
 	destination := routeLabel(last.ICAO, last.Lat, last.Lon)
 	if departure == destination {
 		b.preview.Name = departure + " local"
@@ -579,7 +721,7 @@ func (b *routeBuilder) name() {
 }
 
 func (b *routeBuilder) aircraft(data routeData, requested bool) {
-	if !requested && data.source != RouteAircraftFile {
+	if b.plan != nil && !requested && data.source != RouteAircraftFile {
 		b.warn("unmatched_registration", "the file names no active aircraft of yours")
 	}
 	if data.aircraft == nil {
@@ -620,22 +762,29 @@ func (b *routeBuilder) perfOptions(aircraft *AircraftInput, chosen *PerfOptions)
 	return nil
 }
 
+// legs gives each leg its distance and, when every altitude is known, its time.
 func (b *routeBuilder) legs(aircraft *AircraftInput) {
 	var table []tablePoint
 	if settings := b.preview.PerfOptions; aircraft != nil && settings != nil {
 		table = cruiseTable(aircraft, settings.Default)
 	}
-	for i, level := range b.plan.Levels {
-		from, to := b.plan.Points[i], b.plan.Points[i+1]
+	timed := aircraft != nil
+	if b.missingAltitude() {
+		timed = false
+		b.warn("missing_altitude", "the .gpx file has no altitude for every leg, so no times are computed")
+	}
+	for i, level := range b.levels {
+		from, to := b.preview.Points[i], b.preview.Points[i+1]
 		leg := RouteLeg{
-			Seq:         i + 1,
-			AltitudeFt:  level.AltitudeFt,
-			AltitudeRef: level.Ref,
-			DistanceNM:  weather.GreatCircleDistanceNM(from.Lat, from.Lon, to.Lat, to.Lon),
-			CourseDeg:   weather.InitialBearingDeg(from.Lat, from.Lon, to.Lat, to.Lon),
+			Seq:           i + 1,
+			AltitudeFt:    level.altitudeFt,
+			AltitudeTyped: level.typed,
+			AltitudeRef:   level.ref,
+			DistanceNM:    weather.GreatCircleDistanceNM(from.Lat, from.Lon, to.Lat, to.Lon),
+			CourseDeg:     weather.InitialBearingDeg(from.Lat, from.Lon, to.Lat, to.Lon),
 		}
-		if aircraft != nil {
-			b.legTime(&leg, aircraft, cruiseSpeed(table, aircraft.CruiseDefault.TASKt, leg.AltitudeFt))
+		if timed {
+			b.legTime(&leg, aircraft, cruiseSpeed(table, aircraft.CruiseDefault.TASKt, *level.altitudeFt))
 		}
 		b.preview.Legs = append(b.preview.Legs, leg)
 	}

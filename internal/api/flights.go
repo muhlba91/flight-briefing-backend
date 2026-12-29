@@ -154,19 +154,24 @@ func (h Handler) createFlight(
 			PerfOptions:     (*briefing.PerfOptions)(body.PerfOptions),
 			Title:           body.Title,
 			Description:     body.Description,
+
+			LastPoint:         (*string)(body.LastPoint),
+			MissingAltitudeFt: body.MissingAltitudeFt,
 		})
 	}
-	var flightPlan string
-	if body.FlightplanXml != nil {
-		flightPlan = *body.FlightplanXml
+	var gpx string
+	if body.GpxXml != nil {
+		gpx = *body.GpxXml
 	}
 	return h.jobs.CreateRouteFlight(ctx, userID, briefing.CreateRouteFlightParams{
 		Route: briefing.RoutePreviewParams{
-			FlightPlanXML:  flightPlan,
-			GPXXML:         body.GpxXml,
-			RegistrationID: openAPIUUIDPtrToStd(body.RegistrationId),
-			AlternateICAO:  body.AlternateIcao.Value,
-			PerfOptions:    (*briefing.PerfOptions)(body.PerfOptions),
+			GPXXML:            gpx,
+			FlightPlanXML:     body.FlightplanXml,
+			LastPoint:         (*string)(body.LastPoint),
+			MissingAltitudeFt: body.MissingAltitudeFt,
+			RegistrationID:    openAPIUUIDPtrToStd(body.RegistrationId),
+			AlternateICAO:     body.AlternateIcao.Value,
+			PerfOptions:       (*briefing.PerfOptions)(body.PerfOptions),
 		},
 		TargetAerodrome: body.TargetAerodrome,
 		ETDUTC:          body.EtdUtc,

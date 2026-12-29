@@ -179,6 +179,11 @@ const (
 	// ResolutionSourceNone indicates no active aircraft could be pre-filled.
 	ResolutionSourceNone = "none"
 
+	// LastPointAlternate says that the last point of the .gpx file is the alternate.
+	LastPointAlternate = "alternate"
+	// LastPointDestination says that it is the destination.
+	LastPointDestination = "destination"
+
 	// RouteAircraftRequested marks the aircraft which the request names.
 	RouteAircraftRequested = "requested"
 	// RouteAircraftFile marks the aircraft of the .flightplan file.
@@ -237,6 +242,8 @@ const (
 	fieldTargetAerodrome      = "target_aerodrome"
 	fieldETDUTC               = "etd_utc"
 	fieldAlternateICAO        = "alternate_icao"
+	fieldLastPoint            = "last_point"
+	fieldMissingAltitude      = "missing_altitude_ft"
 	fieldPerfOptions          = "perf_options"
 	fieldETDBeforeMin         = "etd_before_min"
 	fieldETDAfterMin          = "etd_after_min"

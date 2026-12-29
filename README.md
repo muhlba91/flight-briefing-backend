@@ -35,7 +35,7 @@ The project is not affiliated with or endorsed by these providers.
 
 ## Route Import
 
-Route flights use files exported from [SkyDemon](https://www.skydemon.aero/) and uploaded by the user. The app does not connect to SkyDemon or fetch anything from it. SkyDemon's [subscription terms](https://www.skydemon.aero/Store/subscriptionterms_1.htm) apply to the exported files.
+Route flights use files exported from [SkyDemon](https://www.skydemon.aero/) and uploaded by the user: the `.gpx` file gives the route, and the optional `.flightplan` file pre-fills aircraft, departure time and alternate. The app does not connect to SkyDemon or fetch anything from it. SkyDemon's [subscription terms](https://www.skydemon.aero/Store/subscriptionterms_1.htm) apply to the exported files.
 
 ---
 

@@ -441,30 +441,6 @@ func (q *Queries) GetRoute(ctx context.Context, arg GetRouteParams) (GetRouteRow
 	return i, err
 }
 
-const getRouteFiles = `-- name: GetRouteFiles :one
-SELECT r.source_file, r.gpx_file
-FROM app.route r
-WHERE r.id = $1 AND r.user_id = $2
-`
-
-type GetRouteFilesParams struct {
-	ID     uuid.UUID `json:"id"`
-	UserID uuid.UUID `json:"user_id"`
-}
-
-type GetRouteFilesRow struct {
-	SourceFile []byte `json:"source_file"`
-	GpxFile    []byte `json:"gpx_file"`
-}
-
-// only for a new alternate which the reference data does not have, as the files can give it a position
-func (q *Queries) GetRouteFiles(ctx context.Context, arg GetRouteFilesParams) (GetRouteFilesRow, error) {
-	row := q.db.QueryRow(ctx, getRouteFiles, arg.ID, arg.UserID)
-	var i GetRouteFilesRow
-	err := row.Scan(&i.SourceFile, &i.GpxFile)
-	return i, err
-}
-
 const listFlightsByUser = `-- name: ListFlightsByUser :many
 SELECT
     f.id,

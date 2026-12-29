@@ -1667,6 +1667,14 @@ func validateCreateQuickCheckParams(params CreateQuickCheckParams) (CreateQuickC
 	if SelectedPerfOptions(params.PerfOptions) != nil {
 		msgs = append(msgs, perfOptionsWithoutRoute()...)
 	}
+	if params.LastPoint != nil {
+		msgs = append(msgs, invalidText(fieldLastPoint, "last_point_without_route",
+			"only a route has a last point, remove last_point")...)
+	}
+	if params.MissingAltitudeFt != nil {
+		msgs = append(msgs, invalidText(fieldMissingAltitude, "altitude_without_route",
+			"only a route has altitudes, remove missing_altitude_ft")...)
+	}
 	msgs = appendETDValidation(msgs, params.ETDUTC)
 	msgs = appendETDWindowValidation(msgs, fieldETDBeforeMin, params.ETDBeforeMin)
 	msgs = appendETDWindowValidation(msgs, fieldETDAfterMin, params.ETDAfterMin)

@@ -59,10 +59,6 @@ func TestParseFlightPlan(t *testing.T) {
 			require.Len(t, plan.Points, 3)
 			assert.InDelta(t, 46.65, plan.Points[1].Lat, 1e-9)
 			assert.InDelta(t, 10.85, plan.Points[1].Lon, 1e-9)
-			assert.Equal(t, skydemon.KindTown, plan.Points[1].Kind)
-			assert.Equal(t, []skydemon.Level{
-				{AltitudeFt: 3000, Ref: skydemon.RefAMSL}, {AltitudeFt: 6500, Ref: skydemon.RefFL},
-			}, plan.Levels)
 			require.NotNil(t, plan.Alternate)
 			assert.InDelta(t, 46.2, plan.Alternate.Lat, 1e-9)
 		})
@@ -70,7 +66,7 @@ func TestParseFlightPlan(t *testing.T) {
 }
 
 func TestParseFlightPlan_Optional(t *testing.T) {
-	south := `Start="S010000.00 W0020000.00" StartType="Unknown" Level="FL100"`
+	south := `Start="S010000.00 W0020000.00"`
 
 	plan, err := skydemon.ParseFlightPlan(flightPlan(south, legB))
 
@@ -79,13 +75,23 @@ func TestParseFlightPlan_Optional(t *testing.T) {
 	assert.Nil(t, plan.Alternate)
 	assert.InDelta(t, -1, plan.Points[0].Lat, 1e-9)
 	assert.InDelta(t, -2, plan.Points[0].Lon, 1e-9)
-	assert.Equal(t, skydemon.Level{AltitudeFt: 10000, Ref: skydemon.RefFL}, plan.Levels[0])
+}
+
+// levels, point types and the cruise setting are not needed, so their content does not matter.
+func TestParseFlightPlan_IgnoresWhatItDoesNotNeed(t *testing.T) {
+	plan, err := skydemon.ParseFlightPlan(flightPlan(
+		`Start="`+posA+`" StartType="secret" Level="secret" CruiseProfile="secret"`,
+		`<RhumbLineRoute To="`+posB+`" ToType="secret" Level="secret" />`,
+	))
+
+	require.NoError(t, err)
+	assert.Len(t, plan.Points, 2)
 }
 
 func TestParseFlightPlan_LegLimit(t *testing.T) {
 	plan, err := skydemon.ParseFlightPlan(flightPlan(head, strings.Repeat(legB, skydemon.MaxLegs)))
 	require.NoError(t, err)
-	assert.Len(t, plan.Levels, skydemon.MaxLegs)
+	assert.Len(t, plan.Points, skydemon.MaxLegs+1)
 
 	_, err = skydemon.ParseFlightPlan(flightPlan(head, strings.Repeat(legB, skydemon.MaxLegs+1)))
 	requireCode(t, err, "too_many_legs", skydemon.FieldFlightPlan)
@@ -139,16 +145,6 @@ func TestParseFlightPlan_Rejects(t *testing.T) {
 		"seconds of 60":        {replaced(posB, "N463960.00 E0105100.00"), "invalid_coordinates"},
 		"latitude above 90":    {replaced(posB, "N900000.01 E0105100.00"), "invalid_coordinates"},
 		"longitude above 180":  {replaced(posB, "N463900.00 E1800000.01"), "invalid_coordinates"},
-		"no route level":       {replaced(`Level="3000"`, ""), "missing_level"},
-		"no leg level":         {replaced(`Level="FL065"`, ""), "missing_level"},
-		"no alternate level":   {replaced(alt, `<Alternate To="`+posAlt+`" ToType="Town"/>`), "missing_level"},
-		"route level MSL":      {replaced(`Level="3000"`, `Level="MSL"`), "invalid_level"},
-		"negative level":       {replaced(`Level="FL065"`, `Level="-100"`), "invalid_level"},
-		"level above limit":    {replaced(`Level="FL065"`, `Level="60001"`), "invalid_level"},
-		"flight level above":   {replaced(`Level="FL065"`, `Level="FL601"`), "invalid_level"},
-		"level with a unit":    {replaced(`Level="FL065"`, `Level="3000ft"`), "invalid_level"},
-		"no point type":        {replaced(`ToType="Town"`, ""), "missing_point_type"},
-		"other point type":     {replaced(`ToType="Town"`, `ToType="Secret"`), "invalid_point_type"},
 		"time not a number":    {replaced("134427528000000000", "soon"), "invalid_etd_filetime"},
 		"time of zero":         {replaced("134427528000000000", "0"), "invalid_etd_filetime"},
 		"time before 2000":     {replaced("134427528000000000", "125000000000000000"), "invalid_etd_filetime"},
@@ -192,8 +188,8 @@ func requireRejection(t *testing.T, err error, field string) {
 func requireWithinLimits(t *testing.T, plan skydemon.Plan) {
 	t.Helper()
 
-	if len(plan.Levels) < 1 || len(plan.Levels) > skydemon.MaxLegs || len(plan.Points) != len(plan.Levels)+1 {
-		t.Fatalf("%d points and %d levels", len(plan.Points), len(plan.Levels))
+	if len(plan.Points) < 2 || len(plan.Points) > skydemon.MaxLegs+1 {
+		t.Fatalf("%d points", len(plan.Points))
 	}
 	points := plan.Points
 	if plan.Alternate != nil {
@@ -206,10 +202,5 @@ func requireWithinLimits(t *testing.T, plan skydemon.Plan) {
 	}
 	if plan.ETD != nil && (plan.ETD.Year() < 2000 || plan.ETD.Year() > 2100) {
 		t.Fatalf("departure time %s is out of range", plan.ETD)
-	}
-	for _, level := range plan.Levels {
-		if level.AltitudeFt < 0 || level.AltitudeFt > 60000 {
-			t.Fatalf("level %d is out of range", level.AltitudeFt)
-		}
 	}
 }

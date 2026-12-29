@@ -29,6 +29,70 @@ func validPoints() []string {
 	}
 }
 
+func leveled(extensions, lat string) string {
+	return `<rtept lat="` + lat + `" lon="10.5"><ele>1234</ele><extensions>` + extensions + `</extensions></rtept>`
+}
+
+func level(kind, value string) string {
+	return `<level xmlns="http://www.skydemon.aero/gpxextensions" type="` + kind + `" value="` + value + `" />`
+}
+
+func TestAltitudes(t *testing.T) {
+	gpx, err := skydemon.ParseGPX(gpxFile(
+		leveled(level("A", "0"), "46.1"),
+		leveled("", "46.2"),
+		leveled(`<level type="A" value="100" />`, "46.3"),
+		leveled(level("A", "60000"), "46.4"),
+		// the last point starts no leg, so its level is not read
+		leveled(level("F", "secret"), "46.5"),
+	))
+	require.NoError(t, err)
+
+	altitudes, err := skydemon.Altitudes(gpx.Points)
+
+	require.NoError(t, err)
+	assert.Equal(t, []*int{new(0), nil, nil, new(60000)}, altitudes)
+}
+
+func TestAltitudes_Prefixed(t *testing.T) {
+	content := strings.Replace(gpxFile(leveled(`<skd:level type="A" value="3000" />`, "46.1"), leveled("", "46.2")),
+		"<gpx ", `<gpx xmlns:skd="http://www.skydemon.aero/gpxextensions" `, 1)
+	gpx, err := skydemon.ParseGPX(content)
+	require.NoError(t, err)
+
+	altitudes, err := skydemon.Altitudes(gpx.Points)
+
+	require.NoError(t, err)
+	assert.Equal(t, []*int{new(3000)}, altitudes)
+}
+
+func TestAltitudes_Rejects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		level string
+		code  string
+	}{
+		"flight level":  {level("F", "65"), "unknown_altitude_type"},
+		"small letter":  {level("a", "3000"), "unknown_altitude_type"},
+		"without type":  {`<level xmlns="http://www.skydemon.aero/gpxextensions" value="1" />`, "unknown_altitude_type"},
+		"without value": {level("A", ""), "invalid_altitude"},
+		"negative":      {level("A", "-1"), "invalid_altitude"},
+		"above limit":   {level("A", "60001"), "invalid_altitude"},
+		"with a unit":   {level("A", "3000ft"), "invalid_altitude"},
+		"not a number":  {level("A", "secret"), "invalid_altitude"},
+		"decimals":      {level("A", "3000.5"), "invalid_altitude"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gpx, err := skydemon.ParseGPX(gpxFile(leveled(tc.level, "46.1"), leveled("", "46.2")))
+			require.NoError(t, err)
+
+			_, err = skydemon.Altitudes(gpx.Points)
+
+			requireCode(t, err, tc.code, skydemon.FieldGPX)
+			assert.NotContains(t, err.Error(), "secret")
+		})
+	}
+}
+
 func TestParseGPX(t *testing.T) {
 	gpx, err := skydemon.ParseGPX("\ufeff" + gpxFile(validPoints()...))
 
@@ -55,6 +119,11 @@ func TestParseGPX_Rejects(t *testing.T) {
 		"two routes":      {replaced("</gpx>", "<rte/></gpx>"), "duplicate_element"},
 		"two names":       {replaced("<sym>", "<name>b</name><sym>"), "duplicate_element"},
 		"no latitude":     {replaced(`lat="46.5"`, ""), "missing_coordinates"},
+		"one point":       {gpxFile(validPoints()[0]), "empty_route"},
+		"two levels": {
+			gpxFile(leveled(level("A", "1")+level("A", "2"), "46.1"), leveled("", "46.2")), "duplicate_element",
+		},
+		"two extensions":  {replaced("<sym>", "<extensions/><extensions/><sym>"), "duplicate_element"},
 		"not a number":    {replaced(`lat="46.5"`, `lat="NaN"`), "invalid_coordinates"},
 		"out of range":    {replaced(`lon="10.5"`, `lon="180.5"`), "invalid_coordinates"},
 		"too many points": {gpxFile(strings.Repeat(validPoints()[0], skydemon.MaxLegs+3)), "too_many_legs"},
@@ -136,7 +205,7 @@ func FuzzParseGPX(f *testing.F) {
 }
 
 func TestMatch_AcrossTheAntimeridian(t *testing.T) {
-	plan := skydemon.Plan{Points: []skydemon.Point{{Lat: 46, Lon: 180}, {Lat: 46, Lon: -179.9995}}}
+	plan := skydemon.Plan{Points: []skydemon.Position{{Lat: 46, Lon: 180}, {Lat: 46, Lon: -179.9995}}}
 
 	_, _, err := skydemon.Match(plan, skydemon.GPX{Points: []skydemon.GPXPoint{
 		{Lat: 46, Lon: -180}, {Lat: 46, Lon: 179.9995},

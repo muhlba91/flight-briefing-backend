@@ -35,13 +35,17 @@ func routeRequest(registrationID uuid.UUID, changes map[string]any) map[string]a
 			delete(body, name)
 		}
 	}
+	body = withGPX(body)
+	if _, sent := body["gpx_xml"]; !sent && changes["gpx_xml"] == nil {
+		body["gpx_xml"], _ = gpxOf(routePlan(""))
+	}
 	return body
 }
 
 func createRoute(t *testing.T, send sender, fields map[string]any) api.FlightDetail {
 	t.Helper()
 
-	w := send(http.MethodPost, "/api/flights", routeBody(t, fields))
+	w := send(http.MethodPost, "/api/flights", routeBody(t, withGPX(fields)))
 	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
 	var accepted api.BriefingRunAccepted
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &accepted))
@@ -109,7 +113,7 @@ func TestRouteFlights_EndToEnd(t *testing.T) {
 	assert.Equal(t, "T", *created.Route.Points[1].Code)
 	assert.Equal(t, "Old town", *created.Route.Points[1].Name)
 	require.Len(t, created.Route.Legs, 2)
-	assert.Equal(t, 6000, created.Route.Legs[1].AltitudeFt)
+	assert.Equal(t, 6000, *created.Route.Legs[1].AltitudeFt)
 	assert.Equal(t, 19, *created.Route.Totals.EteMin)
 	assert.Equal(t, "Spare field", *created.Route.Alternate.Name)
 	assert.Nil(t, created.LatestSnapshot)
@@ -350,9 +354,9 @@ func TestRouteFlights_RejectedRequestsStoreNothing(t *testing.T) {
 			map[string]any{"target_aerodrome": "LZZ1", "etd_utc": quick["etd_utc"], "alternate_icao": "LZZ2"},
 			http.StatusUnprocessableEntity, "alternate_without_route",
 		},
-		"gpx alone": {
-			routeRequest(regID, map[string]any{"flightplan_xml": "", "gpx_xml": routeGPX("", routePoints()...)}),
-			http.StatusUnprocessableEntity, "flightplan_required",
+		"flight plan alone": {
+			map[string]any{"flightplan_xml": routePlan(""), "etd_utc": quick["etd_utc"], "registration_id": regID},
+			http.StatusUnprocessableEntity, "gpx_required",
 		},
 		"not xml":     {routeRequest(regID, map[string]any{"flightplan_xml": "<a"}), http.StatusUnprocessableEntity, "invalid_route_xml"},
 		"no aircraft": {routeRequest(regID, map[string]any{"registration_id": ""}), http.StatusUnprocessableEntity, "no_aircraft"},

@@ -610,6 +610,10 @@ type CreateQuickCheckParams struct {
 	RegistrationID *uuid.UUID
 	// AlternateICAO must be nil or empty, as only a route has an alternate.
 	AlternateICAO *string
+	// LastPoint must be nil, as only a route has points.
+	LastPoint *string
+	// MissingAltitudeFt must be nil, as only a route has legs.
+	MissingAltitudeFt *int
 	// Title optionally overrides the default quick-check title.
 	Title *string
 	// Description is an optional free text of the pilot.

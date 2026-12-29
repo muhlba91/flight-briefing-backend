@@ -8,42 +8,27 @@ import (
 	"time"
 )
 
-var (
-	coordinatePattern = regexp.MustCompile(
-		`^([NS])(\d{2})(\d{2})(\d{2}\.\d+)\s+([EW])(\d{3})(\d{2})(\d{2}\.\d+)$`)
-	levelPattern = regexp.MustCompile(`^(FL\d{2,3}|\d{1,5})$`)
-)
+var coordinatePattern = regexp.MustCompile(
+	`^([NS])(\d{2})(\d{2})(\d{2}\.\d+)\s+([EW])(\d{3})(\d{2})(\d{2}\.\d+)$`)
 
-// Point is a position of a route.
-type Point struct {
+// Position is a position of a route.
+type Position struct {
 	// Lat is the latitude in decimal degrees.
 	Lat float64
 	// Lon is the longitude in decimal degrees.
 	Lon float64
-	// Kind is one of the Kind constants.
-	Kind string
 }
 
-// Level is the planned altitude of a leg.
-type Level struct {
-	// AltitudeFt is the altitude in feet, for a flight level its number times 100.
-	AltitudeFt int
-	// Ref is RefAMSL or RefFL.
-	Ref string
-}
-
-// Plan is the content of a .flightplan file.
+// Plan is what of a .flightplan file pre-fills a route and checks that both files are of the same one.
 type Plan struct {
 	// Registration is the aircraft of the file as written, or empty.
 	Registration string
 	// ETD is the departure time of the file, or nil.
 	ETD *time.Time
 	// Points holds the departure, the points along the route and the destination.
-	Points []Point
-	// Levels holds one level per leg, so one less than Points.
-	Levels []Level
+	Points []Position
 	// Alternate is the alternate of the file, or nil.
-	Alternate *Point
+	Alternate *Position
 }
 
 // ParseFlightPlan reads a .flightplan file, and rejects anything which could give a wrong route.
@@ -108,30 +93,24 @@ func (f file) route(route *element, plan *Plan) *Error {
 		return f.reject(codeTooManyLegs, "has more than %d legs", MaxLegs)
 	}
 
-	start, rejection := f.point(route, "Start", "StartType", "at the departure")
+	start, rejection := f.point(route, "Start", "at the departure")
 	if rejection != nil {
 		return rejection
 	}
-	routeLevel, rejection := f.level(route.attrs["Level"], "for the route")
-	if rejection != nil {
-		return rejection
-	}
-	plan.Points = []Point{start}
+	plan.Points = []Position{start}
 	for i, leg := range legs {
-		where := "on leg " + strconv.Itoa(i+1)
-		point, level, legRejection := f.leg(leg, routeLevel, where)
+		point, legRejection := f.point(leg, "To", "on leg "+strconv.Itoa(i+1))
 		if legRejection != nil {
 			return legRejection
 		}
 		plan.Points = append(plan.Points, point)
-		plan.Levels = append(plan.Levels, level)
 	}
 
 	alternate, rejection := f.single(route, elementAlt)
 	if rejection != nil || alternate == nil {
 		return rejection
 	}
-	point, _, rejection := f.leg(alternate, routeLevel, "at the alternate")
+	point, rejection := f.point(alternate, "To", "at the alternate")
 	if rejection != nil {
 		return rejection
 	}
@@ -140,70 +119,22 @@ func (f file) route(route *element, plan *Plan) *Error {
 }
 
 // hidesTarget reports whether a child of the route leads to a point which is not read, and so would be missing
-// in the distances.
+// in the check against the .gpx file.
 func hidesTarget(child *element) bool {
 	known := child.name.Space == "" && (child.name.Local == elementLeg || child.name.Local == elementAlt)
 	return !known && child.hasTarget() || slices.ContainsFunc(child.children, (*element).hasTarget)
 }
 
-// leg reads the target and level of a leg; the level MSL takes the one of the route.
-func (f file) leg(leg *element, routeLevel Level, where string) (Point, Level, *Error) {
-	point, rejection := f.point(leg, "To", "ToType", where)
-	if rejection != nil {
-		return Point{}, Level{}, rejection
-	}
-	if leg.attrs["Level"] == "MSL" {
-		return point, routeLevel, nil
-	}
-	level, rejection := f.level(leg.attrs["Level"], where)
-	return point, level, rejection
-}
-
-func (f file) point(e *element, positionAttr, kindAttr, where string) (Point, *Error) {
+func (f file) point(e *element, positionAttr, where string) (Position, *Error) {
 	raw := e.attrs[positionAttr]
 	if raw == "" {
-		return Point{}, f.reject(codeMissingCoords, "has no position %s", where)
+		return Position{}, f.reject(codeMissingCoords, "has no position %s", where)
 	}
 	lat, lon, ok := parseCoordinates(raw)
 	if !ok {
-		return Point{}, f.reject(codeInvalidCoords, "has an invalid position %s", where)
+		return Position{}, f.reject(codeInvalidCoords, "has an invalid position %s", where)
 	}
-	kinds := map[string]string{
-		"Aerodrome":      KindAerodrome,
-		"ReportingPoint": KindReportingPoint,
-		"Town":           KindTown,
-		"Unknown":        KindUnknown,
-	}
-	rawKind := e.attrs[kindAttr]
-	if rawKind == "" {
-		return Point{}, f.reject(codeMissingPointType, "has no point type %s", where)
-	}
-	kind, ok := kinds[rawKind]
-	if !ok {
-		return Point{}, f.reject(codeInvalidPointType, "has an unknown point type %s", where)
-	}
-	return Point{Lat: lat, Lon: lon, Kind: kind}, nil
-}
-
-func (f file) level(raw, where string) (Level, *Error) {
-	if raw == "" {
-		return Level{}, f.reject(codeMissingLevel, "has no level %s", where)
-	}
-	if !levelPattern.MatchString(raw) {
-		return Level{}, f.reject(codeInvalidLevel, "has an invalid level %s", where)
-	}
-	number, isFL := strings.CutPrefix(raw, "FL")
-	level := Level{Ref: RefAMSL}
-	feet, err := strconv.Atoi(number)
-	if isFL {
-		level.Ref = RefFL
-		feet *= feetPerFL
-	}
-	if err != nil || feet > maxLevelFt {
-		return Level{}, f.reject(codeInvalidLevel, "has an invalid level %s", where)
-	}
-	level.AltitudeFt = feet
-	return level, nil
+	return Position{Lat: lat, Lon: lon}, nil
 }
 
 // filetime converts the 100 ns ticks since 1601 of a departure time.

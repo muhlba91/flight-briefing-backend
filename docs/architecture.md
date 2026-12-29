@@ -91,7 +91,7 @@ flowchart TD
 - `internal/daylight`: Meeus/NOAA solar ephemeris for BCMT, sunrise, sunset, ECET and daylight margin checks
 - `internal/crosswind`: runway filtering, analytical worst-case wind sweeps, conservative rounding and tie-breaking
 - `internal/sources`: the kinds of data source, the name and page of the weather source and the name of reference data without an attribution
-- `internal/skydemon`: strict readers of the SkyDemon `.flightplan` and `.gpx` route files
+- `internal/skydemon`: strict readers of the SkyDemon `.gpx` and `.flightplan` route files, which read only what a route needs
 - `internal/weather`: NOAA AWC single-station HTTP client with a request rate limit, a pause of all requests after a 429 and a cache which follows the report schedule, strict METAR/TAF parsers, station selector with a station limit per briefing and TAF timeline evaluator
 - `internal/briefing`: deterministic minima engine, quick-check and route flight orchestration, snapshot persistence, change-since-mark diffing, the route preview and the briefing job worker
 - `internal/auth`: generic OIDC PKCE login with lazy discovery, server-side sessions, CSRF protection, auth rate limiting per client (IPv4 address or IPv6 `/64`) and auth metrics
@@ -101,11 +101,11 @@ flowchart TD
 
 ## Route Preview
 
-`POST /api/routes/preview` takes the content of a SkyDemon `.flightplan` file and optionally of the `.gpx` file of the same route as JSON text, as `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md` decides, and returns the route with its distances and still air times. It stores nothing and fetches nothing: the files are parsed, and the reference aerodromes and the user's aircraft are read in one read-only transaction. [`rules.md`](rules.md#route-preview) specifies the values.
+`POST /api/routes/preview` takes the content of a SkyDemon `.gpx` file and optionally of the `.flightplan` file of the same route as JSON text, as `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md` and [`adr/0023-the-gpx-file-carries-the-route.md`](adr/0023-the-gpx-file-carries-the-route.md) decide, and returns the route with its distances and still air times. It stores nothing and fetches nothing: the files are parsed, and the reference aerodromes and the user's aircraft are read in one read-only transaction. [`rules.md`](rules.md#route-preview) specifies the values.
 
 ## Route Flights
 
-`POST /api/flights` takes the same files and parses them with the same code. It writes `app.route`, with the files as uploaded, its `app.route_waypoint` rows, the flight and its first job in one transaction, and deleting the flight deletes the route. Briefings and flight detail compute distances and times from the stored points, never from the files. A change of the alternate reads the files only for a code without reference data, and rewrites the alternate name in `plan_meta`. [`rules.md`](rules.md#route-briefing) specifies the rating.
+`POST /api/flights` takes the same files and parses them with the same code. It writes `app.route`, with the files as uploaded, its `app.route_waypoint` rows, the flight and its first job in one transaction, and deleting the flight deletes the route. `source_file` holds the `.gpx` file when it is the only one (`source_format` `gpx`), else the `.flightplan` file with the `.gpx` file in `gpx_file`. `plan_meta` keeps the codes, the name of the alternate, the legs with a typed altitude and the alternate of the files, so the files are not read again. Briefings and flight detail compute distances and times from the stored points. [`rules.md`](rules.md#route-briefing) specifies the rating.
 
 ## Data Model
 

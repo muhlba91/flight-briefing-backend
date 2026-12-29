@@ -2,8 +2,10 @@ package api_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/muhlba91/flight-briefing-backend/internal/api"
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
+	"github.com/muhlba91/flight-briefing-backend/internal/skydemon"
 )
 
 const (
@@ -39,12 +42,60 @@ func routePlan(attributes string) string {
 </PrimaryRoute></DivelementsFlightPlanner>`
 }
 
+// routeAltitude is that of a leg of routePlan, and of the leg to its alternate.
+func routeAltitude(leg int) string {
+	if leg == 1 {
+		return "6000"
+	}
+	return "3000"
+}
+
+// gpxOf returns the .gpx file of the route of a .flightplan file, without names and codes.
+func gpxOf(plan string) (string, bool) {
+	parsed, err := skydemon.ParseFlightPlan(plan)
+	if err != nil {
+		return "", false
+	}
+	positions := parsed.Points
+	if parsed.Alternate != nil {
+		positions = append(positions, *parsed.Alternate)
+	}
+	points := make([][4]string, 0, len(positions))
+	for _, p := range positions {
+		points = append(points, [4]string{
+			strconv.FormatFloat(p.Lat, 'f', 6, 64), strconv.FormatFloat(p.Lon, 'f', 6, 64), "", "",
+		})
+	}
+	return routeGPX("", points...), true
+}
+
+// withGPX adds the .gpx file of the .flightplan file of a request which has none.
+func withGPX(fields map[string]any) map[string]any {
+	plan, _ := fields["flightplan_xml"].(string)
+	if _, sent := fields["gpx_xml"]; sent {
+		return fields
+	}
+	gpx, ok := gpxOf(plan)
+	if !ok {
+		return fields
+	}
+	out := maps.Clone(fields)
+	out["gpx_xml"] = gpx
+	return out
+}
+
 func routeGPX(name string, points ...[4]string) string {
 	var out strings.Builder
 	out.WriteString(`<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1"><rte><name>` + name + `</name>`)
-	for _, p := range points {
+	for i, p := range points {
 		out.WriteString(`<rtept lat="` + p[0] + `" lon="` + p[1] + `"><name>` + p[2] + `</name><sym>` + p[3] +
-			`</sym></rtept>`)
+			`</sym>`)
+		// the last point starts no leg
+		if i < len(points)-1 {
+			out.WriteString(`<extensions><level xmlns="http://www.skydemon.aero/gpxextensions" type="A" value="` +
+				routeAltitude(i) + `" /></extensions>`)
+		}
+		out.WriteString(`</rtept>`)
 	}
 	out.WriteString(`</rte></gpx>`)
 	return out.String()
@@ -70,7 +121,7 @@ func routeBody(t *testing.T, fields map[string]any) string {
 func previewRoute(t *testing.T, send sender, fields map[string]any) api.RoutePreview {
 	t.Helper()
 
-	w := send(http.MethodPost, "/api/routes/preview", routeBody(t, fields))
+	w := send(http.MethodPost, "/api/routes/preview", routeBody(t, withGPX(fields)))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var preview api.RoutePreview
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &preview))
@@ -158,13 +209,13 @@ func TestPreviewRoute_DistancesAndTimes(t *testing.T) {
 	assert.Equal(t, "Alpha Airfield", *preview.Departure.Name)
 	assert.True(t, preview.Departure.ReferenceData)
 	assert.Equal(t, "LZZ2", *preview.Destination.Icao)
-	assert.Equal(t, api.RoutePointKindTown, preview.Points[1].Kind)
+	assert.Equal(t, api.RoutePointKindUnknown, preview.Points[1].Kind)
 	assert.Nil(t, preview.Points[1].Icao)
 
 	require.Len(t, preview.Legs, 2)
 	assert.InDelta(t, 17.0227, preview.Legs[0].DistanceNm, 1e-3)
 	assert.Equal(t, 58, preview.Legs[0].CourseDeg)
-	assert.Equal(t, 3000, preview.Legs[0].AltitudeFt)
+	assert.Equal(t, 3000, *preview.Legs[0].AltitudeFt)
 	assert.Equal(t, api.RouteAltitudeRefAmsl, preview.Legs[0].AltitudeRef)
 	assert.InDelta(t, 105, *preview.Legs[0].TasKt, 1e-9)
 	assert.Equal(t, api.RouteTASSourceCruiseProfile, *preview.Legs[0].TasSource)
@@ -311,13 +362,14 @@ func TestPreviewRoute_AerodromeMatch(t *testing.T) {
 	assert.False(t, departure("N463030.60 E0103000.00", nil).Departure.ReferenceData)
 
 	points := routePoints()
-	points[0][0], points[0][3] = "46.6", "ECHO"
-	plan := strings.Replace(routePlan(""), `StartType="Aerodrome"`, `StartType="ReportingPoint"`, 1)
-	reportingPoint := previewRoute(t, send, map[string]any{
+	// a code which is not written in capitals is no ICAO code
+	points[0][0], points[0][3] = "46.6", "Echo"
+	plan := routePlan("")
+	other := previewRoute(t, send, map[string]any{
 		"flightplan_xml": strings.ReplaceAll(plan, "N463000", "N463600"), "gpx_xml": routeGPX("", points...),
 	})
-	assert.Nil(t, reportingPoint.Departure.Icao)
-	assert.Contains(t, warningCodes(reportingPoint), api.RouteWarningCodeUnknownAerodrome)
+	assert.Nil(t, other.Departure.Icao)
+	assert.Contains(t, warningCodes(other), api.RouteWarningCodeUnknownAerodrome)
 
 	points[0][0], points[0][3] = "46.5", "LZZX"
 	preview := departure(routeStart, points)
@@ -329,12 +381,14 @@ func TestPreviewRoute_AerodromesAlongTheRoute(t *testing.T) {
 	e := newJobsEnv(t, nil)
 	send := e.signIn(e.ctx, t, "along")
 	along := func(position string) api.RoutePreview {
-		return previewRoute(t, send, map[string]any{"flightplan_xml": strings.NewReplacer(
-			routeTown, position, `ToType="Town"`, `ToType="Aerodrome"`).Replace(routePlan(""))})
+		return previewRoute(t, send, map[string]any{
+			"flightplan_xml": strings.ReplaceAll(routePlan(""), routeTown, position),
+		})
 	}
 
 	known := along(routeAlternate)
 	assert.Equal(t, "LZZ3", *known.Points[1].Icao)
+	assert.Equal(t, api.RoutePointKindAerodrome, known.Points[1].Kind)
 	assert.True(t, known.Points[1].ReferenceData)
 	assert.Equal(t, "LZZ2", *known.Destination.Icao)
 
@@ -375,8 +429,9 @@ func TestPreviewRoute_CloseAerodromes(t *testing.T) {
 	assert.NotContains(t, warningCodes(other), api.RouteWarningCodeAmbiguousAerodrome)
 
 	// only the departure is a landing, not the aerodrome along the route
-	along := previewRoute(t, send, map[string]any{"flightplan_xml": strings.NewReplacer(
-		routeTown, routeStart, `ToType="Town"`, `ToType="Aerodrome"`).Replace(routePlan(""))})
+	along := previewRoute(t, send, map[string]any{
+		"flightplan_xml": strings.ReplaceAll(routePlan(""), routeTown, routeStart),
+	})
 	assert.Equal(t, "LZZ1", *along.Points[1].Icao)
 	ambiguous := 0
 	for _, code := range warningCodes(along) {
@@ -499,7 +554,7 @@ func TestPreviewRoute_MalformedOrWithoutSession(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, send(http.MethodPost, "/api/routes/preview", `{"flightplan_xml":`).Code)
 
 	response, err := e.h.PreviewRoute(t.Context(), api.PreviewRouteRequestObject{
-		Body: &api.RoutePreviewRequest{FlightplanXml: routePlan("")},
+		Body: &api.RoutePreviewRequest{GpxXml: routeGPX("", routePoints()...)},
 	})
 	require.NoError(t, err)
 	assert.IsType(t, api.PreviewRoute401JSONResponse{}, response)
@@ -522,7 +577,7 @@ func TestPreviewRoute_ReplacedValues(t *testing.T) {
 	assert.Equal(t, time.Date(2026, time.December, 27, 8, 19, 0, 0, time.UTC), preview.Totals.EtaUtc.UTC())
 	assert.Equal(t, time.Date(2026, time.December, 26, 10, 0, 0, 0, time.UTC), preview.FileEtdUtc.UTC())
 
-	for _, name := range []string{"gpx_xml", "registration_id", "etd_utc"} {
+	for _, name := range []string{"registration_id", "etd_utc"} {
 		preview = previewRoute(t, send, fields(name, nil))
 		assert.Equal(t, api.RouteAircraftSourceFlightplan, preview.Aircraft.Source)
 		assert.Equal(t, preview.FileEtdUtc, preview.EtdUtc)
@@ -648,8 +703,11 @@ func TestPreviewRoute_SpeedWarnings(t *testing.T) {
 	assert.Equal(t, "65_performance", preview.PerfOptions.Default)
 	assert.Empty(t, preview.Warnings)
 
+	gpx, ok := gpxOf(routePlan(routeTime))
+	require.True(t, ok)
 	preview = previewRoute(t, send, map[string]any{
-		"flightplan_xml": strings.ReplaceAll(routePlan(routeTime), `Level="6000"`, `Level="FL095"`),
+		"flightplan_xml": routePlan(routeTime),
+		"gpx_xml":        strings.ReplaceAll(gpx, `value="6000"`, `value="9500"`),
 	})
 	assert.InDelta(t, 130, *preview.Legs[1].TasKt, 1e-9)
 	assert.Equal(t, api.RouteTASSourceCruiseProfileClamped, *preview.Legs[1].TasSource)
@@ -709,6 +767,7 @@ func TestPreviewRoute_Rejects(t *testing.T) {
 	_, err := e.h.DeleteRegistration(e.ctx, api.DeleteRegistrationRequestObject{Id: deleted})
 	require.NoError(t, err)
 	plan := routePlan("")
+	gpx := routeGPX("", routePoints()...)
 	large := strings.Repeat(" ", 2<<20)
 
 	for name, tc := range map[string]struct {
@@ -718,30 +777,35 @@ func TestPreviewRoute_Rejects(t *testing.T) {
 		code   string
 		field  string
 	}{
-		"only a gpx file": {
+		"only a flight plan": {
 			send,
-			map[string]any{"gpx_xml": routeGPX("", routePoints()...)},
+			map[string]any{"flightplan_xml": plan},
 			http.StatusUnprocessableEntity,
-			"missing_required_field", "flightplan_xml",
+			"missing_required_field", "gpx_xml",
 		},
-		"empty flight plan": {send, map[string]any{"flightplan_xml": ""}, http.StatusUnprocessableEntity, "flightplan_required", "flightplan_xml"},
-		"large flight plan": {send, map[string]any{"flightplan_xml": plan + large}, http.StatusUnprocessableEntity, "file_too_large", "flightplan_xml"},
+		"empty flight plan": {
+			send,
+			map[string]any{"flightplan_xml": "", "gpx_xml": gpx},
+			http.StatusUnprocessableEntity,
+			"invalid_route_xml", "flightplan_xml",
+		},
+		"large flight plan": {send, map[string]any{"flightplan_xml": plan + large, "gpx_xml": gpx}, http.StatusUnprocessableEntity, "file_too_large", "flightplan_xml"},
 		"large gpx": {
 			send, map[string]any{"flightplan_xml": plan, "gpx_xml": large + " "}, http.StatusUnprocessableEntity, "file_too_large", "gpx_xml",
 		},
 		"DTD": {
-			send, map[string]any{"flightplan_xml": "<!DOCTYPE secret><a/>"}, http.StatusUnprocessableEntity, "dtd_not_allowed", "flightplan_xml",
+			send, map[string]any{"flightplan_xml": "<!DOCTYPE secret><a/>", "gpx_xml": gpx}, http.StatusUnprocessableEntity, "dtd_not_allowed", "flightplan_xml",
 		},
 		"wrong root": {
-			send, map[string]any{"flightplan_xml": "<secret/>"}, http.StatusUnprocessableEntity, "wrong_root_element", "flightplan_xml",
+			send, map[string]any{"flightplan_xml": "<secret/>", "gpx_xml": gpx}, http.StatusUnprocessableEntity, "wrong_root_element", "flightplan_xml",
 		},
 		"IFR": {
 			send,
-			map[string]any{"flightplan_xml": strings.ReplaceAll(plan, `"Vfr"`, `"secret"`)},
+			map[string]any{"flightplan_xml": strings.ReplaceAll(plan, `"Vfr"`, `"secret"`), "gpx_xml": gpx},
 			http.StatusUnprocessableEntity,
 			"unsupported_flight_rules", "flightplan_xml",
 		},
-		"empty gpx": {send, map[string]any{"flightplan_xml": plan, "gpx_xml": ""}, http.StatusUnprocessableEntity, "invalid_route_xml", "gpx_xml"},
+		"empty gpx": {send, map[string]any{"flightplan_xml": plan, "gpx_xml": ""}, http.StatusUnprocessableEntity, "gpx_required", "gpx_xml"},
 		"gpx of another route": {
 			send,
 			map[string]any{"flightplan_xml": plan, "gpx_xml": routeGPX("secret", routePoints()[:2]...)},
@@ -785,7 +849,11 @@ func TestPreviewRoute_Rejects(t *testing.T) {
 		"stored field": {send, map[string]any{"flightplan_xml": plan, "title": "a"}, http.StatusUnprocessableEntity, "unknown_field", "title"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := tc.send(http.MethodPost, "/api/routes/preview", routeBody(t, tc.fields))
+			fields := tc.fields
+			if tc.field != "gpx_xml" {
+				fields = withGPX(fields)
+			}
+			w := tc.send(http.MethodPost, "/api/routes/preview", routeBody(t, fields))
 
 			require.Equal(t, tc.status, w.Code, w.Body.String())
 			assert.NotContains(t, w.Body.String(), "secret")
