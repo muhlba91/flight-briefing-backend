@@ -1679,3 +1679,53 @@ func TestEvaluate_WindVariationWithoutSpanIsAFullCircle(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluate_ARunwayEndShowsItsWorstRatingAcrossAllWinds(t *testing.T) {
+	t.Parallel()
+
+	r := loadTestRules(t)
+	runway := func(designator string, heading float64) crosswind.Runway {
+		return crosswind.Runway{
+			Designator: designator, Status: "open", Usage: "normal", TrueHeading: f64Ptr(heading),
+			HeadingSource: "published", LengthM: 800, Surface: "Grass",
+		}
+	}
+	// the strong wind is across runway 36/18 and along runway 27/09
+	strong := crosswind.WindInput{
+		StationICAO: "LZA1", StationCategory: crosswind.StationCategoryOwn,
+		SourceKind: crosswind.SourceTafPrevailing, DirTrueDeg: f64Ptr(270), SpeedKt: f64Ptr(25),
+	}
+	// the light variable wind makes the chosen runway worse than the strong one does
+	light := crosswind.WindInput{
+		StationICAO: "LZA1", StationCategory: crosswind.StationCategoryOwn,
+		SourceKind: crosswind.SourceMetar, IsVariable: true, SpeedKt: f64Ptr(5),
+	}
+	for name, winds := range map[string][]crosswind.WindInput{
+		"strong first":       {strong, light},
+		"light first":        {light, strong},
+		"between light ones": {light, strong, light},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res, err := crosswind.Evaluate(crosswind.EvalInput{
+				AerodromeICAO: "LZA1",
+				Runways:       []crosswind.Runway{runway("36", 360), runway("27", 270)},
+				WindCases:     winds,
+				Aircraft:      paTstAircraft(),
+				Fixed:         fixedFromRules(r),
+				Personal:      personalFromRules(r),
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, "27", res.ChosenDesignator, name)
+			ends := map[string]crosswind.RunwayEvaluation{}
+			for _, end := range res.RunwayEvaluations {
+				ends[end.Runway.Designator] = end
+			}
+			assert.Equal(t, crosswind.RatingRed, ends["36"].Crosswind.Rating, name)
+			assert.InDelta(t, 25, ends["36"].Components.CrosswindDisplayKt, 8, name)
+			assert.NotEqual(t, crosswind.RatingRed, ends["27"].Crosswind.Rating, name)
+		})
+	}
+}
