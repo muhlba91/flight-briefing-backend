@@ -1,0 +1,182 @@
+package briefing
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/daylight"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
+)
+
+const hazardFog = "fog"
+
+// namedHazards holds hazards in the order of their first group.
+type namedHazards struct {
+	names  []string
+	groups map[string][]string
+}
+
+func (h *namedHazards) add(name, group string) {
+	if h.groups == nil {
+		h.groups = map[string][]string{}
+	}
+	if !slices.Contains(h.names, name) {
+		h.names = append(h.names, name)
+	}
+	if !slices.Contains(h.groups[name], group) {
+		h.groups[name] = append(h.groups[name], group)
+	}
+}
+
+func (h *namedHazards) addUnrated(groups []string) {
+	for _, group := range groups {
+		for _, name := range weather.HazardNames(group) {
+			h.add(name, group)
+		}
+	}
+}
+
+// addUnratedFog adds fog which no visibility rates red: without one, or with a higher one from before.
+func (h *namedHazards) addUnratedFog(el weather.Elements, redM int) {
+	if el.VisibilityM != nil && (*el.VisibilityM < redM || !el.VisibilityUnknown) {
+		return
+	}
+	for _, group := range el.FogGroups() {
+		h.add(hazardFog, group)
+	}
+}
+
+// hazardSource is a report which forecasts hazards shortly after the window.
+type hazardSource struct {
+	inputID uuid.UUID
+	station string
+	kind    string
+	issued  time.Time
+}
+
+// reportAfterWindowHazards returns a note with the hazards shortly after the window which no check rates there and
+// which the window itself does not name. It changes no rating.
+func reportAfterWindowHazards(wctx *aerodromeWeatherContext, in EvalInput) []Finding {
+	if len(wctx.afterMetars)+len(wctx.afterTafs) == 0 {
+		return nil
+	}
+	greenMinM := int(math.Round(in.Minima.Data.VisibilityGreenMinKm * metersPerKilometer))
+	window := windowHazards(wctx, greenMinM)
+	redM := in.Rules.VisibilityLegalRedM()
+
+	var after namedHazards
+	var sources []hazardSource
+	collect := func(source hazardSource, elements []weather.Elements) {
+		var found namedHazards
+		for _, el := range elements {
+			found.addUnrated(el.UnratedHazards())
+			found.addUnratedFog(el, redM)
+		}
+		added := false
+		for _, name := range found.names {
+			if slices.Contains(window.names, name) {
+				continue
+			}
+			for _, group := range found.groups[name] {
+				after.add(name, group)
+			}
+			added = true
+		}
+		if added {
+			sources = append(sources, source)
+		}
+	}
+	for _, pm := range wctx.afterMetars {
+		collect(hazardSource{pm.inputID, pm.selected.Station.ICAO, sourceMetar, pm.metar.IssuedAtUTC.UTC()},
+			trendElements(pm.eval.OverlappingTrends))
+	}
+	for _, pt := range wctx.afterTafs {
+		collect(hazardSource{pt.inputID, pt.selected.Station.ICAO, sourceTaf, pt.taf.IssuedAtUTC.UTC()},
+			tafElements(pt.eval))
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	return []Finding{afterWindowNote(wctx.aerodrome.Aerodrome.ICAO, after, sources, in.TimeDisplay)}
+}
+
+// windowHazards returns what the reports of the window itself hold. Fog counts only where their checks show it: without
+// a visibility or with one below the green limit.
+func windowHazards(wctx *aerodromeWeatherContext, greenMinM int) namedHazards {
+	var elements []weather.Elements
+	var window namedHazards
+	for _, pm := range wctx.ratedMetars {
+		elements = append(elements, pm.metar.Elements)
+		elements = append(elements, trendElements(pm.eval.OverlappingTrends)...)
+		window.addUnrated(pm.metar.RecentHazards())
+	}
+	for _, pt := range wctx.overlappingTafs {
+		elements = append(elements, tafElements(pt.eval)...)
+	}
+	for _, el := range elements {
+		window.addUnrated(el.UnratedHazards())
+		if el.VisibilityM != nil && *el.VisibilityM >= greenMinM && !el.VisibilityUnknown {
+			continue
+		}
+		for _, group := range el.FogGroups() {
+			window.add(hazardFog, group)
+		}
+	}
+	return window
+}
+
+func trendElements(trends []weather.MetarTrend) []weather.Elements {
+	elements := make([]weather.Elements, 0, len(trends))
+	for _, trend := range trends {
+		elements = append(elements, trend.Elements)
+	}
+	return elements
+}
+
+func tafElements(eval weather.TafEvalResult) []weather.Elements {
+	var elements []weather.Elements
+	for _, seg := range eval.PrevailingSegments {
+		if seg.Before != nil {
+			elements = append(elements, *seg.Before)
+		}
+		elements = append(elements, seg.Elements)
+	}
+	for _, group := range eval.OverlappingChangeGroups {
+		elements = append(elements, group.Elements)
+	}
+	return elements
+}
+
+func afterWindowNote(subject string, hazards namedHazards, sources []hazardSource, timeDisplay string) Finding {
+	noteID := NoteIDAfterWindowHazard
+	named := make([]string, 0, len(hazards.names))
+	for _, name := range hazards.names {
+		named = append(named, fmt.Sprintf("%s (%s)", name, strings.Join(hazards.groups[name], ", ")))
+	}
+	from := make([]string, 0, len(sources))
+	inputIDs := make([]uuid.UUID, 0, len(sources))
+	for _, source := range sources {
+		from = append(from, fmt.Sprintf("%s, %s",
+			formatSourceLabel(source.station, source.kind),
+			daylight.FormatDisplay(source.issued, timeDisplay, nil)))
+		inputIDs = append(inputIDs, source.inputID)
+	}
+	return Finding{
+		ID:      mustUUIDv7(),
+		Kind:    KindNote,
+		NoteID:  &noteID,
+		Subject: subject,
+		Reason: fmt.Sprintf("Shortly after your window: %s. From %s. Not part of the rating.",
+			strings.Join(named, ", "), strings.Join(from, " and ")),
+		Values: map[string]any{
+			valKeyStationICAO: sources[0].station,
+			valKeyIssuedAt:    sources[0].issued.Format(time.RFC3339),
+		},
+		InputIDs: dedupUUIDs(inputIDs),
+	}
+}

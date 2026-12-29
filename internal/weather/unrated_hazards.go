@@ -28,6 +28,17 @@ func (m *Metar) RecentHazards() []string {
 	return groups
 }
 
+// RecentRatedHazards returns the recent weather groups with a thunderstorm or freezing precipitation, as reported.
+func (m *Metar) RecentRatedHazards() []string {
+	var groups []string
+	for _, tok := range m.RecentWeather {
+		if w, ok := parseRecentWeather(tok); ok && (isThunderstorm(w) || isFreezingPrecip(w)) {
+			groups = append(groups, tok)
+		}
+	}
+	return groups
+}
+
 // hasRecentWeather reports whether a recent weather group of the report matches.
 func (m *Metar) hasRecentWeather(match func(Phenomenon) bool) bool {
 	return slices.ContainsFunc(m.RecentWeather, func(tok string) bool {

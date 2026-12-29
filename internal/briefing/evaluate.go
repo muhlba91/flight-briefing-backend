@@ -270,6 +270,11 @@ func evaluateAerodrome(
 ) ([]SnapshotInput, []Finding, []NotCheckedItem, []InputsStatusMissingItem, error) {
 	wctx := prepareAerodromeWeather(ad, in)
 	findings := make([]Finding, 0)
+	// before the unchecked items are taken over, as it names the hazards in those of stale reports
+	notes, notesErr := reportUnratedMetars(&wctx, in)
+	if notesErr != nil {
+		return nil, nil, nil, nil, notesErr
+	}
 	notChecked := append([]NotCheckedItem(nil), wctx.notChecked...)
 
 	weatherFindings, weatherNC := evaluateNonWindWeatherChecks(&wctx, in, seedInvalid, seedCapReason)
@@ -286,6 +291,8 @@ func evaluateAerodrome(
 	endGreenAtDeparturePhase(findings, ad, in)
 
 	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
+	findings = append(findings, notes...)
+	findings = append(findings, reportAfterWindowHazards(&wctx, in)...)
 	for i := range findings {
 		findings[i].SubjectRole = &ad.Role
 	}

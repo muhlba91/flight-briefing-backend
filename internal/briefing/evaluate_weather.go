@@ -72,6 +72,7 @@ type aerodromeWeatherContext struct {
 	afterEnd              time.Time
 	afterMetars           []preparedMetar
 	afterTafs             []preparedTaf
+	unratedMetars         []unratedMetar
 	hasCoveringTaf        bool
 	tafSubstitute         string
 	metarSubstitute       string
@@ -444,18 +445,25 @@ func processStationMetar(
 		rec.Payload = &raw
 	}
 
+	reports := append([]*weather.Metar{sr.Metar}, sr.Metar.SameTime...)
+	unrated := unratedMetar{inputID: inputID, station: st, issued: issued, reports: reports}
+
 	if !nowUTC.UTC().Before(staleAt) {
 		rec.Status = InputStatusStale
 		wctx.inputs = append(wctx.inputs, rec)
 		recordMissingInput(wctx, stICAO, sourceMetar, InputStatusStale, nil)
+		keepStaleMetar(wctx, unrated)
 		return
 	}
 
 	rec.Status = InputStatusOK
 	wctx.inputs = append(wctx.inputs, rec)
+	if !counts {
+		wctx.unratedMetars = append(wctx.unratedMetars, unrated)
+	}
 
 	// which of several reports with one issue time holds is unknown: the hazards of all count
-	for _, metar := range append([]*weather.Metar{sr.Metar}, sr.Metar.SameTime...) {
+	for _, metar := range reports {
 		hasUnknown := recordUnknownMetarTokens(wctx, stICAO, metar)
 		if counts {
 			recordRatedMetar(wctx, inputID, st, metar, ad, staleAt, hasUnknown, mode, thresholds)

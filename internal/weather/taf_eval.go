@@ -597,9 +597,7 @@ func applyBecmgWeatherSky(after *Elements, g TafGroup) {
 
 // fogAtAerodrome reports fog which limits the visibility there, unlike shallow fog and fog in the vicinity.
 func fogAtAerodrome(el Elements) bool {
-	return slices.ContainsFunc(el.Weather, func(w Phenomenon) bool {
-		return w.Intensity != "VC" && !slices.Contains(w.Descriptors, "MI") && slices.Contains(w.Obscuration, "FG")
-	})
+	return len(el.FogGroups()) > 0
 }
 
 func clearWeather(el *Elements) {

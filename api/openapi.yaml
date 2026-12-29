@@ -3680,6 +3680,10 @@ components:
             the departure of a route has no sunset margin (`margin_before_sunset_min`, `margin_before_sunset_min_raw`
             and `margin_display` are absent). It names the latest takeoff with which the departure, destination and
             alternate are reached in civil daylight in `latest_takeoff_utc` (date-time), when one can be given.
+            The note with `note_id` `latest_report` names the red conditions and hazards of a METAR which does not count
+            for the rating, with `station_icao` and `issued_at_utc` (date-time).
+            The note with `note_id` `after_window_hazard` names the hazards without a rating which are forecast shortly
+            after the departure window, with `station_icao` and `issued_at_utc` (date-time) of the first report named.
           properties:
             ceiling_state:
               $ref: "#/components/schemas/CeilingState"
