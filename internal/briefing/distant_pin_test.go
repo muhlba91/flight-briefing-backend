@@ -151,3 +151,61 @@ func TestEvaluate_ADistantPinIsCalledThatWhereItCapsGreen(t *testing.T) {
 		assert.NotContains(t, finding.Reason, "proxy", check)
 	}
 }
+
+func TestEvaluate_AGoodWindOfADistantPinDecidesNothing(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	const (
+		ownTaf = "TAF LZA1 260800Z 2609/2712 31004KT 9999 FEW040"
+		other  = "METAR LZT3 260900Z 16008KT 9999 FEW040 10/02 Q1013"
+	)
+	// only the METAR of the distant station, so that no TAF of it can decide a check
+	metarOnly := func(t *testing.T, role string) briefing.StationReportInput {
+		t.Helper()
+		rep := distantPin(t, now, role, 200, other)
+		rep.Taf, rep.TafFetched, rep.TafRaw = nil, false, ""
+		rep.Selected.Station.Reports = []string{"metar"}
+		return rep
+	}
+	own := reportsAt(t, now, ownHead+"31004KT 9999 FEW040 10/02 Q1013", ownTaf)
+	for name, evaluate := range map[string]func(*testing.T) briefing.EvalResult{
+		"a distant pin": func(t *testing.T) briefing.EvalResult {
+			t.Helper()
+			return evaluateDeparting(t, own, metarOnly(t, "reference"))
+		},
+		// without an own METAR the one of the TAF station can make worse
+		"a distant TAF station": func(t *testing.T) briefing.EvalResult {
+			t.Helper()
+			return evaluateAhead(t, tafReport(now, ownTaf), metarOnly(t, "taf"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := evaluate(t)
+
+			for _, check := range []string{
+				rules.CheckCrosswind, rules.CheckTailwind, rules.CheckSurfaceWind, rules.CheckGustSpread,
+			} {
+				finding := findCheck(t, res.Findings, "LZA1", check)
+				assert.Equal(t, briefing.RatingGreen, *finding.Rating, check)
+				assert.Equal(t, "LZA1", finding.Values["station_icao"], check)
+				assert.NotContains(t, finding.Reason, "LZT3", check)
+				assert.LessOrEqual(t, len(finding.InputIDs), 2, check)
+			}
+			crosswindCheck := findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind)
+			assert.Equal(t, "31", crosswindCheck.Values["chosen_designator"])
+		})
+	}
+}
+
+func TestEvaluate_WithOnlyMetarsWhichNeverGiveGreenTheSpreadGapIsNamed(t *testing.T) {
+	t.Parallel()
+
+	res := evaluateDistant(t,
+		distantPin(t, atClock(9, 15), "reference", 200, "METAR LZT3 260900Z "+calmGroups))
+
+	assert.NotContains(t, notCheckedText(res), "TAF has no T/Td")
+	assert.Contains(t, notCheckedText(res), "LZA1 temp/dewpoint spread (no METAR which can give green)")
+}

@@ -486,6 +486,8 @@ func escalationWindApplies(
 	if !hasReadingSpeed(wc) && (!hazardsOnly || !hasReadingGust(wc)) {
 		return !hazardsOnly, nil
 	}
+	// alone, a distant station would get the cap for distant ones and rank worse than a green check of the others
+	wc.Covers = true
 	escRes, err := crosswind.Evaluate(crosswind.EvalInput{
 		AerodromeICAO: icao,
 		Runways:       runways,

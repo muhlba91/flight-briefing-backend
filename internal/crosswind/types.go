@@ -28,7 +28,8 @@ type WindInput struct {
 	StationICAO string
 	// StationCategory is "own", "reference", "distant_proxy" or "distant_pin".
 	StationCategory string
-	// Covers marks a distant pin whose forecast counts as one from nearby.
+	// Covers takes the cap for distant stations off: set for the forecast of a distant pin which counts as one
+	// from nearby.
 	Covers bool
 	// SourceKind identifies whether the wind comes from a METAR or a specific TAF segment type.
 	SourceKind string
