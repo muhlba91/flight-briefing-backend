@@ -1133,7 +1133,7 @@ func allDistantProxy(cases []WindInput) bool {
 		return false
 	}
 	for _, wc := range cases {
-		if wc.StationCategory != StationCategoryDistantProxy {
+		if wc.StationCategory != StationCategoryDistantProxy || wc.Covers {
 			return false
 		}
 	}

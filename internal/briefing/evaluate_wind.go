@@ -304,7 +304,7 @@ func collectWindCases(wctx *aerodromeWeatherContext, out *windInputs) ([]prepare
 		use := metarUse(wctx, pm, rules.CheckSurfaceWind)
 		switch {
 		case use == metarNote:
-		case isTafStation(pm.selected):
+		case isNeverGreen(pm.selected):
 			neverGreen = append(neverGreen, pm)
 		case use != metarRates:
 			escMetars = append(escMetars, pm)
@@ -542,7 +542,7 @@ func windOwnOrRefCoverage(cases []crosswind.WindInput) (bool, bool) {
 	hasWind := false
 	hasSteady := false
 	for _, wc := range cases {
-		if !isOwnOrRefCategory(wc.StationCategory) {
+		if !isOwnOrRefCategory(wc.StationCategory) && !wc.Covers {
 			continue
 		}
 		if hasReadingSpeed(wc) {
@@ -624,6 +624,9 @@ func extractTafWindInputs(pt preparedTaf, ad AerodromeEvalInput) []crosswind.Win
 		}
 		srcKind := mapTafOverlaySourceKind(g, ad.CoreStart.UTC(), ad.CoreEnd.UTC())
 		out = append(out, tafWindInputs(g.Elements.Wind, stICAO, stCat, srcKind, pt.taf.IssuedAtUTC, &stale)...)
+	}
+	for i := range out {
+		out[i].Covers = pt.distantCovers
 	}
 	return out
 }

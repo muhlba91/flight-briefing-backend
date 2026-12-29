@@ -3686,6 +3686,8 @@ components:
             `elev_diff_ft`.
             The note with `note_id` `taf_station_metar` says what the METAR of such a station reports and no check
             rates, with `station_icao` and, when it can be read, `issued_at_utc` (date-time).
+            The note with `note_id` `distant_forecast` says that the forecast is the one of a distant pinned station, with
+            `station_icao` and `distance_nm`.
             The note with `note_id` `after_window_hazard` names the hazards without a rating which are forecast shortly
             after the departure window, with `station_icao` and `issued_at_utc` (date-time) of the first report named.
           properties:

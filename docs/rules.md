@@ -141,7 +141,7 @@ The dates of a TAF name a day and hour without a month. No weather check rates `
 
 When two sources or groups rate a check the same, the worse value is shown, and a value is worse than none, as for `BKN030` next to `CAVOK`.
 
-Per aerodrome, a user's own station pins replace the default pins of the current version of an enabled reference seed. If a station pin references an ICAO code absent from the active reference seed, `not_checked` and the missing inputs record the missing pin (`missing`); when no valid pinned stations remain, station selection falls back to automatic `own`/`reference`/`distant_proxy` resolution. Fields served only by `distant_proxy` stations cap `green` at `purple` `incomplete` while preserving `red` and `amber`. Even when an aerodrome has `own` or `reference` coverage for other checks, any individual check whose rating evidence comes solely from `distant_proxy` stations caps its `green` rating at `purple` `incomplete` and names the distant proxy while keeping `red`, `amber` and `purple` `judgement` intact. If all stations fail or return no usable report, all nine weather checks become `unknown` while `daylight` still evaluates from coordinates.
+Per aerodrome, a user's own station pins replace the default pins of the current version of an enabled reference seed. If a station pin references an ICAO code absent from the active reference seed, `not_checked` and the missing inputs record the missing pin (`missing`); when no valid pinned stations remain, station selection falls back to automatic `own`/`reference`/`distant_proxy` resolution. Fields served only by automatically chosen `distant_proxy` stations, or by distant pins without a covering TAF ([Station Roles](#station-roles)), cap `green` at `purple` `incomplete` while preserving `red` and `amber`. Even when an aerodrome has `own` or `reference` coverage for other checks, any individual check whose rating evidence comes solely from `distant_proxy` stations caps its `green` rating at `purple` `incomplete` and names the distant proxy while keeping `red`, `amber` and `purple` `judgement` intact. If all stations fail or return no usable report, all nine weather checks become `unknown` while `daylight` still evaluates from coordinates.
 
 TAF change groups follow strict per-check precedence:
 
@@ -177,14 +177,19 @@ For a partial or expired TAF, the only path to `green` is a separate covering TA
 
 ## Station Roles
 
-What the METAR of a station may do depends on its pin role and on whether it lies within the reference limits. A TAF rates alike in every role.
+What the METAR of a station may do depends on its pin role and on whether it lies within the reference limits. A TAF rates alike in every role. A distant pin is a pinned station outside the limits for a `reference` station, whatever its role.
 
 | Role | Report | What it may do |
 | --- | --- | --- |
 | `taf`, another station than the aerodrome | TAF | rate every check like any TAF |
 | `taf`, another station than the aerodrome | METAR, own METAR complete for the check | thunderstorm, CB and freezing precipitation rate the check, recent ones too; a hazard without a check bars `green`; anything else is a note |
 | `taf`, another station than the aerodrome | METAR, own METAR not complete for the check | make the check worse |
+| distant pin, elevation within `reference_max_elev_diff_ft` of the aerodrome | TAF | cover the window at any distance, after the TAFs of `own` and `reference` stations |
+| distant pin, elevation further off | TAF | no `green` alone, as a distant proxy; `not_checked` names it |
+| distant pin | METAR | make departure, destination and alternate worse, never `green` and no current local METAR; with role `taf`, the `taf` rows apply too |
 
+- A forecast which rests on the TAF of a distant pin is named in a note (`note_id: distant_forecast`), which also says when no report of the aerodrome or of a `reference` station is there.
+- Automatically chosen distant proxies stay capped.
 - The METAR of a station pinned for its TAF never gives `green` and is no current local METAR: under 2 h it does not stand in for an `own` or `reference` METAR.
 - The own METAR is complete for a check when it counts, has no unrecognized group, its answer holds no line which is unreadable, from the future or of the same issue time, and it and its trends give the value: a readable sky for the ceiling, a visibility, present weather for thunderstorm and freezing precipitation, both temperatures for the dewpoint spread, and a direction or `VRB` with a speed for the wind checks.
 - While the own METAR is complete for a check, the METAR of a `reference` station which is older than the own one, or lacks the wind for a wind check, only makes the check worse. It sets no cap for a value it lacks and ends no check, and `not_checked` names what it lacks. An unreadable cloud base and an unrecognized group keep their cap.
