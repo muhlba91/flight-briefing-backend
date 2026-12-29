@@ -28,9 +28,9 @@ type EvalInput struct {
 	ETD time.Time
 	// ETA is the planned destination arrival timestamp in UTC for route flights.
 	ETA *time.Time
-	// ETDBeforeMin is the minutes before ETD checked in quick-check and departure mode.
+	// ETDBeforeMin is the minutes before ETD checked in quick-check mode.
 	ETDBeforeMin int
-	// ETDAfterMin is the minutes after ETD checked in quick-check and departure mode.
+	// ETDAfterMin is the minutes after ETD checked in quick-check mode.
 	ETDAfterMin int
 	// SunsetGreenMarginMin is the green sunset margin in minutes sourced from rules (must be > 0).
 	SunsetGreenMarginMin int
@@ -68,7 +68,8 @@ type EvalResult struct {
 	MarginBeforeECETMin int
 	// MarginDisplay is a human-readable summary of the sunset margin.
 	MarginDisplay string
-	// InCivilTwilight is true when arrival falls after sunset and on or before ECET.
+	// InCivilTwilight is true when the arrival, or the takeoff of a departure, falls after sunset and on or before
+	// ECET.
 	InCivilTwilight bool
 	// StaleAt is seed ValidTo at 23:59:59Z when SeedValidTo is provided.
 	StaleAt *time.Time
@@ -99,7 +100,9 @@ func Evaluate(in EvalInput) EvalResult {
 func resolveCheckedTimes(in EvalInput) (time.Time, time.Time, Aerodrome, string) {
 	etd := in.ETD.UTC()
 	switch in.FlightKind {
-	case FlightKindQuickCheck, FlightKindDeparture:
+	case FlightKindDeparture:
+		return etd, etd, in.Dep, ""
+	case FlightKindQuickCheck:
 		if in.ETDBeforeMin < 0 || in.ETDAfterMin < 0 {
 			return time.Time{}, time.Time{}, Aerodrome{}, "negative quick-check window offset"
 		}
@@ -153,6 +156,10 @@ func evaluatePair(
 		StaleAt:                  staleAt,
 	}
 
+	if in.FlightKind == FlightKindDeparture {
+		classifyTakeoff(&res, in)
+		return res
+	}
 	classifyDaylightWindow(&res, in, arrAD.ICAO)
 	return res
 }
@@ -181,10 +188,6 @@ func classifyDaylightWindow(res *EvalResult, in EvalInput, arrICAO string) {
 	arrSun := res.ArrSun
 
 	end := fmt.Sprintf("Landing %s is", FormatUTC(arrTime))
-	if in.FlightKind == FlightKindDeparture {
-		// nothing lands at the end of a departure window
-		end = fmt.Sprintf("Departure window ends %s,", FormatUTC(arrTime))
-	}
 
 	bcmtDisp := FormatDisplay(CeilMinute(depSun.BCMT), in.TimeDisplay, in.LocalLocation)
 	depEcetDisp := FormatDisplay(FloorMinute(depSun.ECET), in.TimeDisplay, in.LocalLocation)
@@ -246,6 +249,32 @@ func classifyDaylightWindow(res *EvalResult, in EvalInput, arrICAO string) {
 	res.Rating = RatingGreen
 	res.Basis = BasisPersonal
 	res.Reason = fmt.Sprintf("%s %s (%s)", end, res.MarginDisplay, sunsetDisp)
+}
+
+// classifyTakeoff rates the takeoff of a route at the ETD. The sunset margin of a landing does not apply to it.
+func classifyTakeoff(res *EvalResult, in EvalInput) {
+	sun := res.DepSun
+	takeoff := fmt.Sprintf("Takeoff %s", FormatUTC(res.DepTime))
+	sunsetDisp := FormatDisplay(FloorMinute(sun.Sunset), in.TimeDisplay, in.LocalLocation)
+	ecetDisp := FormatDisplay(FloorMinute(sun.ECET), in.TimeDisplay, in.LocalLocation)
+
+	switch {
+	case res.DepTime.Before(sun.BCMT):
+		bcmtDisp := FormatDisplay(CeilMinute(sun.BCMT), in.TimeDisplay, in.LocalLocation)
+		res.Rating, res.Basis = RatingRed, BasisLegal
+		res.Reason = fmt.Sprintf("%s is before BCMT (%s) at %s", takeoff, bcmtDisp, in.Dep.ICAO)
+	case res.DepTime.After(sun.ECET):
+		res.Rating, res.Basis = RatingRed, BasisLegal
+		res.Reason = fmt.Sprintf("%s is after ECET (%s) at %s", takeoff, ecetDisp, in.Dep.ICAO)
+	case res.DepTime.After(sun.Sunset):
+		res.Rating, res.Basis = RatingAmber, BasisPersonal
+		res.InCivilTwilight = true
+		res.Reason = fmt.Sprintf("%s is after sunset (%s), %d min before ECET (%s); civil twilight at %s",
+			takeoff, sunsetDisp, res.MarginBeforeECETMin, ecetDisp, in.Dep.ICAO)
+	default:
+		res.Rating, res.Basis = RatingGreen, BasisPersonal
+		res.Reason = fmt.Sprintf("%s is in daylight at %s", takeoff, in.Dep.ICAO)
+	}
 }
 
 // spansNight reports whether a night lies between departure and arrival, both of which are in daylight.

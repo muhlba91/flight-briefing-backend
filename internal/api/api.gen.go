@@ -1625,11 +1625,11 @@ type Finding struct {
 	// SubjectRole `null` in snapshots created before the field was added
 	SubjectRole *SubjectRole `json:"subject_role"`
 
-	// Values Check-specific structured values. Ceiling check findings include `ceiling_state`.
+	// Values Check-specific structured values. Ceiling check findings include `ceiling_state`. The `daylight` check of the departure of a route has no sunset margin (`margin_before_sunset_min`, `margin_before_sunset_min_raw` and `margin_display` are absent).
 	Values *Finding_Values `json:"values"`
 }
 
-// Finding_Values Check-specific structured values. Ceiling check findings include `ceiling_state`.
+// Finding_Values Check-specific structured values. Ceiling check findings include `ceiling_state`. The `daylight` check of the departure of a route has no sunset margin (`margin_before_sunset_min`, `margin_before_sunset_min_raw` and `margin_display` are absent).
 type Finding_Values struct {
 	// CeilingState Resolution state for a ceiling check finding: `measured` when a numeric cloud ceiling or vertical visibility resolved without being degraded by an unreadable ceiling group; `no_ceiling` when clear sky or no BKN/OVC/VV ceiling layer was reported; `unreadable` when a cloud or vertical visibility group was unreadable or degraded a clear measured ceiling to `purple` (`incomplete`); `unavailable` when no usable ceiling data covered the evaluation window.
 	CeilingState         *CeilingState  `json:"ceiling_state,omitempty"`

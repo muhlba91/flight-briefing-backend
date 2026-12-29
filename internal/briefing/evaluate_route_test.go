@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/briefing"
-	"github.com/muhlba91/flight-briefing-backend/internal/daylight"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
@@ -364,76 +363,28 @@ func atETD(in briefing.EvalInput, etd time.Time) briefing.EvalInput {
 	return in
 }
 
-func TestEvaluate_RouteDepartureDaylightEqualsQuickCheck(t *testing.T) {
+// sun times of LZX1 on 2026-12-26 in UTC, from the NOAA general solar position equations, which the ephemeris under
+// test does not use: BCMT 0620Z, sunrise 0654Z, sunset 1536Z, ECET 1611Z.
+func TestEvaluate_RouteTakeoffDaylightGolden(t *testing.T) {
 	t.Parallel()
 
-	route := routeInput(t, windGreen, windGreen, noAlternate)
-	quick := routeInput(t, windGreen, windGreen, noAlternate)
-	quick.FlightKind = briefing.FlightKindQuickCheck
-	quick.Aerodromes = quick.Aerodromes[:1]
-	quick.Aerodromes[0].Role = briefing.RoleQuickCheck
-	midnight := utcTime(2026, time.December, 26, 0, 0)
-	// no window of the day has ended, which would cap its green
-	route.NowUTC, quick.NowUTC = midnight.Add(-2*time.Hour), midnight.Add(-2*time.Hour)
-	seen := map[string]bool{}
-	for step := time.Duration(0); step < 24*time.Hour; step += 3 * time.Minute {
-		etd := midnight.Add(step)
-		ofRoute, _ := departureDaylight(t, atETD(route, etd))
-		ofQuick, _ := departureDaylight(t, atETD(quick, etd))
-
-		assert.Equal(t, *ofQuick.Rating, *ofRoute.Rating, etd)
-		assert.Equal(t, ofQuick.Basis, ofRoute.Basis, etd)
-		assert.NotContains(t, ofRoute.Reason, "Landing", etd)
-		seen[*ofRoute.Rating] = true
-	}
-	assert.Len(t, seen, 3, "the day has green, amber and red departures")
-}
-
-func TestEvaluate_RouteDepartureDaylightGolden(t *testing.T) {
-	t.Parallel()
-
-	ref := regionalFieldRef()
-	sun, err := daylight.ComputeSunTimes(ref.Lat, ref.Lon, utcTime(2026, time.December, 26, 12, 0))
-	require.NoError(t, err)
-	bcmt, sunset, ecet := daylight.CeilMinute(sun.BCMT), daylight.FloorMinute(sun.Sunset),
-		daylight.FloorMinute(sun.ECET)
-	clock := func(at time.Time) string { return at.UTC().Format("1504Z") }
-	ending := func(end time.Time) string { return "Departure window ends " + clock(end) + ", " }
-
-	cases := []struct {
-		name   string
+	for name, tc := range map[string]struct {
 		etd    time.Time
 		rating string
 		reason string
 	}{
-		{
-			// the ETD is after BCMT, only the start of the window is before it
-			"near BCMT", bcmt.Add(5 * time.Minute), briefing.RatingRed,
-			"Departure " + clock(bcmt.Add(-10*time.Minute)) + " is before BCMT (" + clock(bcmt) + ") at LZX1",
-		},
-		{
-			"near sunset", sunset.Add(-72 * time.Minute), briefing.RatingAmber,
-			ending(sunset.Add(-12*time.Minute)) + "12 min before sunset (" + clock(sunset) + ")",
-		},
-		{
-			"civil twilight", sunset.Add(-50 * time.Minute), briefing.RatingAmber,
-			ending(sunset.Add(10 * time.Minute)),
-		},
-		{
-			"after ECET",
-			ecet.Add(-50 * time.Minute),
-			briefing.RatingRed,
-			ending(ecet.Add(10*time.Minute)) + "after ECET",
-		},
-		{"green", sunset.Add(-4 * time.Hour), briefing.RatingGreen, ending(sunset.Add(-3 * time.Hour))},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		"before BCMT":                   {atClock(6, 17), briefing.RatingRed, "is before BCMT ("},
+		"right after BCMT":              {atClock(6, 23), briefing.RatingGreen, "Takeoff 0623Z is in daylight"},
+		"20 min before sunset":          {atClock(15, 16), briefing.RatingGreen, "Takeoff 1516Z is in daylight"},
+		"between sunset and civil dusk": {atClock(15, 45), briefing.RatingAmber, "Takeoff 1545Z is after sunset ("},
+		"after ECET":                    {atClock(16, 14), briefing.RatingRed, "is after ECET ("},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			in := atETD(routeInput(t, windGreen, windGreen, noAlternate), tc.etd)
 			// the destination is reached at noon or right after the departure, so that it has daylight
-			arrival := utcTime(2026, time.December, 26, 12, 0)
+			arrival := atClock(12, 0)
 			if tc.etd.After(arrival) {
 				arrival = tc.etd.Add(5 * time.Minute)
 			}
@@ -442,16 +393,45 @@ func TestEvaluate_RouteDepartureDaylightGolden(t *testing.T) {
 
 			finding, res := departureDaylight(t, in)
 
-			assert.Equal(t, tc.rating, *finding.Rating)
+			assert.Equal(t, tc.rating, *finding.Rating, finding.Reason)
 			assert.Contains(t, finding.Reason, tc.reason)
-			destination := findCheck(t, res.Findings, "LZX2", "daylight")
-			if arrival.Before(sunset.Add(-30 * time.Minute)) {
-				assert.Equal(t, briefing.RatingGreen, *destination.Rating, destination.Reason)
-			}
+			assert.Contains(t, finding.Reason, "LZX1")
+			assert.NotContains(t, finding.Values, "margin_before_sunset_min")
+			assert.NotContains(t, finding.Values, "margin_display")
 			if tc.rating != briefing.RatingGreen {
 				assert.NotEqual(t, briefing.RatingGreen, res.Overall.Rating)
-				assert.Equal(t, briefing.RoleDeparture, res.Deciding.Role)
 			}
+		})
+	}
+}
+
+func TestEvaluate_QuickCheckDaylightKeepsItsWindow(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		etd    time.Time
+		rating string
+		reason string
+	}{
+		"window starts before BCMT": {atClock(6, 23), briefing.RatingRed, "Departure 0608Z is before BCMT"},
+		"window ends before sunset": {atClock(14, 16), briefing.RatingAmber, "Landing 1516Z is"},
+		"window ends after ECET":    {atClock(15, 45), briefing.RatingRed, "after ECET"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			in := routeInput(t, windGreen, windGreen, noAlternate)
+			in.FlightKind = briefing.FlightKindQuickCheck
+			in.Aerodromes = in.Aerodromes[:1]
+			in.Aerodromes[0].Role = briefing.RoleQuickCheck
+			in = atETD(in, tc.etd)
+			in.NowUTC = tc.etd.Add(-time.Hour)
+
+			finding, _ := departureDaylight(t, in)
+
+			assert.Equal(t, tc.rating, *finding.Rating, name)
+			assert.Contains(t, finding.Reason, tc.reason, name)
+			assert.Contains(t, finding.Values, "margin_before_sunset_min", name)
 		})
 	}
 }
