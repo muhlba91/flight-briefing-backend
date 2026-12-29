@@ -318,7 +318,7 @@ func evaluateSegmentInto(
 	th TafThresholds,
 ) {
 	if seg.Kind == GroupKindBECMGTransition && seg.Before != nil {
-		if seg.OutOfValidity {
+		if seg.OutOfValidity || in.FullBecmg {
 			res.Ceiling = mergeCheck(res.Ceiling, mergeCheck(
 				rateCeiling(*seg.Before, in, th, GroupKindBECMGTransition, true),
 				rateCeiling(seg.Elements, in, th, GroupKindBECMGTransition, true),

@@ -69,19 +69,9 @@ func EvaluateMetarWithTrendsAt(in MetarEvalInput) (MetarEvalResult, error) {
 		Thresholds:    th,
 	}
 
-	baseEl := in.Metar.Elements
-	res := MetarEvalResult{
-		Ceiling:        rateCeiling(baseEl, tafIn, th, ReportKindMetar, true),
-		Visibility:     rateVisibility(baseEl, th, ReportKindMetar, true),
-		Thunderstorm:   rateThunderstorm(baseEl, ReportKindMetar),
-		FreezingPrecip: rateFreezingPrecip(baseEl, ReportKindMetar),
-	}
-
-	if in.Metar.hasRecentWeather(isThunderstorm) {
-		res.Thunderstorm = mergeCheck(res.Thunderstorm, recentWeatherRating())
-	}
-	if in.Metar.hasRecentWeather(isFreezingPrecip) {
-		res.FreezingPrecip = mergeCheck(res.FreezingPrecip, recentWeatherRating())
+	var res MetarEvalResult
+	if !in.TrendsAfterWindow {
+		res = rateObservation(in.Metar, tafIn, th)
 	}
 
 	obs := in.Metar.IssuedAtUTC.UTC()
@@ -93,11 +83,32 @@ func EvaluateMetarWithTrendsAt(in MetarEvalInput) (MetarEvalResult, error) {
 			continue
 		}
 		tStart, tEnd, hasTL := resolvedTrendBounds(obs, trend)
+		if in.TrendsAfterWindow && trend.Kind == GroupKindBECMG {
+			// the new values hold from the start of the change on, so that no transition is left to downgrade
+			tEnd, hasTL = trendEnd, false
+		}
 		evaluateMetarTrendInto(&res, trend, tStart, tEnd, trendEnd, hasTL, in.WindowStartUTC, in.WindowEndUTC,
 			coreStart, coreEnd, tafIn, th)
 	}
 
 	return res, nil
+}
+
+// rateObservation rates what the report observed, without its trends.
+func rateObservation(m *Metar, tafIn TafEvalInput, th TafThresholds) MetarEvalResult {
+	res := MetarEvalResult{
+		Ceiling:        rateCeiling(m.Elements, tafIn, th, ReportKindMetar, true),
+		Visibility:     rateVisibility(m.Elements, th, ReportKindMetar, true),
+		Thunderstorm:   rateThunderstorm(m.Elements, ReportKindMetar),
+		FreezingPrecip: rateFreezingPrecip(m.Elements, ReportKindMetar),
+	}
+	if m.hasRecentWeather(isThunderstorm) {
+		res.Thunderstorm = mergeCheck(res.Thunderstorm, recentWeatherRating())
+	}
+	if m.hasRecentWeather(isFreezingPrecip) {
+		res.FreezingPrecip = mergeCheck(res.FreezingPrecip, recentWeatherRating())
+	}
+	return res
 }
 
 // recentWeatherRating rates a thunderstorm or freezing precipitation which has ended since the last report.

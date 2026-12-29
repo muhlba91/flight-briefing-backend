@@ -3407,12 +3407,12 @@ func TestEvaluate_MetarTrends(t *testing.T) {
 
 	t.Run("BECMG with FM, TL, and AT honors window overlap", func(t *testing.T) {
 		t.Parallel()
-		// FM1030: outside [09:15, 10:15] stays green, inside [10:30, 11:00] turns red
+		// FM1030: more than 30 min after [09:15, 09:59] stays green, inside [10:30, 11:00] turns red
 		resFMOut := evalWithWindow(
 			t,
 			"METAR LZA1 260900Z 31006KT 9999 FEW045 04/M02 Q1022 BECMG FM1030 27040KT 0500 OVC003",
-			utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 10, 15),
-			utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 10, 15),
+			utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 9, 59),
+			utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 9, 59),
 		)
 		assert.Equal(t, briefing.RatingGreen, resFMOut.AutoDirection.Rating)
 
@@ -3447,12 +3447,12 @@ func TestEvaluate_MetarTrends(t *testing.T) {
 		)
 		assert.Equal(t, briefing.RatingRed, resTLSettled.AutoDirection.Rating)
 
-		// AT1030: before AT stays green, at/after AT turns red
+		// AT1030: more than 30 min before AT stays green, at/after AT turns red
 		resATOut := evalWithWindow(
 			t,
 			"METAR LZA1 260900Z 31006KT 9999 FEW045 04/M02 Q1022 BECMG AT1030 27040KT TSRA",
-			utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 10, 15),
-			utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 10, 15),
+			utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 9, 59),
+			utcTime(2026, time.December, 26, 9, 15), utcTime(2026, time.December, 26, 9, 59),
 		)
 		assert.Equal(t, briefing.RatingGreen, resATOut.AutoDirection.Rating)
 

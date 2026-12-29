@@ -75,6 +75,7 @@ const (
 	maxDaylightMarginM  = 360.0
 	maxWindowMin        = 1440
 	maxMetarStaleMin    = 1440
+	maxShortlyAfterMin  = 180
 	maxRefDistanceNM    = 500.0
 	maxRefElevDiffFt    = 20000
 	maxCrosswindMarginK = 30.0

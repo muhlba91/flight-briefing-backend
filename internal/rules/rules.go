@@ -30,6 +30,9 @@ type Defaults struct {
 	AircraftCrosswindRedMarginKt float64 `yaml:"aircraft_crosswind_red_margin_kt"`
 	// MetarStaleAfterMin is the age in minutes after which a METAR is considered stale.
 	MetarStaleAfterMin int `yaml:"metar_stale_after_min"`
+	// ShortlyAfterWindowMin is the number of minutes after a departure window in which a forecast red condition
+	// still counts.
+	ShortlyAfterWindowMin int `yaml:"shortly_after_window_min"`
 }
 
 // FixedLimits holds all fixed legal, aircraft, and safety red boundaries derived from limits.yaml.
@@ -232,6 +235,11 @@ func (r *Rules) MetarStaleAfterMin() int {
 	return r.Defaults.MetarStaleAfterMin
 }
 
+// ShortlyAfterWindowMin returns the minutes after a departure window in which a forecast red condition counts.
+func (r *Rules) ShortlyAfterWindowMin() int {
+	return r.Defaults.ShortlyAfterWindowMin
+}
+
 // ReferenceMaxDistanceNM returns the maximum great-circle distance in NM for reference stations.
 func (r *Rules) ReferenceMaxDistanceNM() float64 {
 	return r.Defaults.ReferenceMaxDistanceNM
@@ -387,6 +395,9 @@ func validateDefaults(d Defaults) error {
 	}
 	if d.MetarStaleAfterMin <= 0 || d.MetarStaleAfterMin > maxMetarStaleMin {
 		return fmt.Errorf("%w: metar_stale_after_min out of range", ErrInvalidRules)
+	}
+	if d.ShortlyAfterWindowMin <= 0 || d.ShortlyAfterWindowMin > maxShortlyAfterMin {
+		return fmt.Errorf("%w: shortly_after_window_min out of range", ErrInvalidRules)
 	}
 	return nil
 }

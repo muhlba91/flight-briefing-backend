@@ -33,6 +33,10 @@ const (
 	// BasisPersonal identifies a pilot personal minimum.
 	BasisPersonal = "personal"
 
+	// calloutAfterWindow marks a red condition forecast to start shortly after the departure window, which rates
+	// amber.
+	calloutAfterWindow = "after the window"
+
 	// KindCheck identifies a rated briefing check finding.
 	KindCheck = "check"
 	// KindNote identifies an unrated informational awareness note.

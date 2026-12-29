@@ -84,6 +84,11 @@ func evaluateWindChecks(
 	swStale := windStaleAt(cwRes.SurfaceWind, base.SurfaceWind, cwRes.StaleAt, base.StaleAt, staleAt)
 	gsStale := windStaleAt(cwRes.GustSpread, base.GustSpread, cwRes.StaleAt, base.StaleAt, staleAt)
 
+	after, err := addAfterWindowWind(&cwRes, wctx, acLimits, fixedLimits, personal)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	hasOwnOrRefWind, hasOwnOrRefSteady := windOwnOrRefCoverage(wind.cases)
 	xwFinding := buildCrosswindFinding(
 		icao, cwRes, in, wctx, missingMetarWindReason, seedInvalid, seedCapReason, hasOwnOrRefWind, xwStale, dedupIDs,
@@ -99,6 +104,7 @@ func evaluateWindChecks(
 	)
 
 	findings := []Finding{xwFinding, twFinding, swFinding, gsFinding}
+	after.addSources(findings, wctx)
 	if note := buildEstimatedHeadingNote(icao, cwRes); note != nil {
 		findings = append(findings, *note)
 	}
