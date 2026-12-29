@@ -19,7 +19,10 @@ func distantPin(t *testing.T, now time.Time, role string, elevDiff int, metar st
 	t.Helper()
 	rep := pinnedReport(t, now, "LZT3", role, metar, distantTaf)
 	rep.Selected.DistanceNM, rep.Selected.ElevDiffFt = 37, elevDiff
-	rep.Selected.Category = weather.StationCategoryDistantProxy
+	rep.Selected.Category = weather.StationCategoryDistantPin
+	if role == "" {
+		rep.Selected.Category = weather.StationCategoryDistantProxy
+	}
 	return rep
 }
 
@@ -134,5 +137,17 @@ func TestEvaluate_TheMetarOfADistantPinOnlyMakesWorse(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, briefing.RatingRed, ratingOf(t, res, rules.CheckThunderstorm), role)
 		})
+	}
+}
+
+func TestEvaluate_ADistantPinIsCalledThatWhereItCapsGreen(t *testing.T) {
+	t.Parallel()
+
+	res := evaluateDistant(t, distantPin(t, atClock(9, 15), "reference", 1600, ""))
+
+	for _, check := range []string{rules.CheckCeiling, rules.CheckCrosswind, rules.CheckSurfaceWind} {
+		finding := findCheck(t, res.Findings, "LZA1", check)
+		assert.Contains(t, finding.Reason, "only distant pin", check)
+		assert.NotContains(t, finding.Reason, "proxy", check)
 	}
 }

@@ -1008,6 +1008,11 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 	switch {
 	case wctx.distantProxyOnly:
 		wctx.weatherGapCapReason = "only distant proxy station available"
+		if slices.ContainsFunc(wctx.aerodrome.Stations, func(sr StationReportInput) bool {
+			return isDistantPin(sr.Selected)
+		}) {
+			wctx.weatherGapCapReason = "only distant pin station available"
+		}
 	case wctx.failedCapReason != "":
 		wctx.weatherGapCapReason = wctx.failedCapReason
 	case wctx.hasUnratedHazards:
@@ -1099,7 +1104,7 @@ func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
 		if isTafStation(pm.selected) {
 			continue
 		}
-		if pm.selected.Category != weather.StationCategoryDistantProxy {
+		if !isDistantCategory(pm.selected.Category) {
 			allDistant = false
 		}
 		if pm.hasUnknownToks {
@@ -1108,7 +1113,7 @@ func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
 	}
 	for _, pt := range wctx.overlappingTafs {
 		usableCount++
-		if pt.selected.Category != weather.StationCategoryDistantProxy || pt.distantCovers {
+		if !isDistantCategory(pt.selected.Category) || pt.distantCovers {
 			allDistant = false
 		}
 		if pt.hasUnknownToks {
@@ -1925,7 +1930,7 @@ func applyWeatherGapCap(m *mergedWeatherCheck, wctx *aerodromeWeatherContext, ch
 		sub := SubTypeIncomplete
 		m.rating = RatingPurple
 		m.subType = &sub
-		m.capReason = fmt.Sprintf("only distant proxy station %s available", m.stationICAO)
+		m.capReason = fmt.Sprintf("only %s station %s available", distantName(m.stationCategory), m.stationICAO)
 	}
 }
 

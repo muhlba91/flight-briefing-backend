@@ -26,9 +26,9 @@ type Runway struct {
 type WindInput struct {
 	// StationICAO is the four-letter ICAO code of the reporting station.
 	StationICAO string
-	// StationCategory is "own", "reference", or "distant_proxy".
+	// StationCategory is "own", "reference", "distant_proxy" or "distant_pin".
 	StationCategory string
-	// Covers marks a distant proxy whose forecast counts as one from nearby.
+	// Covers marks a distant pin whose forecast counts as one from nearby.
 	Covers bool
 	// SourceKind identifies whether the wind comes from a METAR or a specific TAF segment type.
 	SourceKind string

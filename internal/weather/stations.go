@@ -342,6 +342,9 @@ func buildSelectedStation(
 	} else if maxDistNM > 0 && maxElevDiffFt > 0 && dist <= maxDistNM && absElev <= maxElevDiffFt {
 		cat = StationCategoryReference
 	}
+	if cat == StationCategoryDistantProxy && pinRole != "" {
+		cat = StationCategoryDistantPin
+	}
 
 	return SelectedStation{
 		Station:    st,

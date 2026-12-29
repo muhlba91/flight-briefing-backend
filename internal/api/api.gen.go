@@ -995,6 +995,7 @@ func (e SourceMode) Valid() bool {
 
 // Defines values for StationCategory.
 const (
+	StationCategoryDistantPin   StationCategory = "distant_pin"
 	StationCategoryDistantProxy StationCategory = "distant_proxy"
 	StationCategoryOwn          StationCategory = "own"
 	StationCategoryReference    StationCategory = "reference"
@@ -1003,6 +1004,8 @@ const (
 // Valid indicates whether the value is a known member of the StationCategory enum.
 func (e StationCategory) Valid() bool {
 	switch e {
+	case StationCategoryDistantPin:
+		return true
 	case StationCategoryDistantProxy:
 		return true
 	case StationCategoryOwn:

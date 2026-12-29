@@ -69,13 +69,13 @@ func TestSelectStations_PinsAndAutomaticFallback(t *testing.T) {
 		assert.Equal(t, -150, sel[0].ElevDiffFt)
 
 		assert.Equal(t, "LZA9", sel[1].Station.ICAO)
-		assert.Equal(t, weather.StationCategoryDistantProxy, sel[1].Category)
+		assert.Equal(t, weather.StationCategoryDistantPin, sel[1].Category)
 		assert.InDelta(t, 37.19, sel[1].DistanceNM, 0.2)
 		assert.Equal(t, 119, sel[1].BearingDeg)
 		assert.Equal(t, 600, sel[1].ElevDiffFt)
 
 		assert.Equal(t, "LZA5", sel[2].Station.ICAO)
-		assert.Equal(t, weather.StationCategoryDistantProxy, sel[2].Category)
+		assert.Equal(t, weather.StationCategoryDistantPin, sel[2].Category)
 		assert.InDelta(t, 41.04, sel[2].DistanceNM, 0.2)
 		assert.Equal(t, 262, sel[2].BearingDeg)
 		assert.Equal(t, 150, sel[2].ElevDiffFt)

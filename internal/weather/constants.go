@@ -50,6 +50,8 @@ const (
 	StationCategoryReference = "reference"
 	// StationCategoryDistantProxy marks a distant proxy weather station.
 	StationCategoryDistantProxy = "distant_proxy"
+	// StationCategoryDistantPin marks a pinned station outside the limits for a reference station.
+	StationCategoryDistantPin = "distant_pin"
 
 	// RatingGreen indicates values meet personal and legal/safety limits.
 	RatingGreen = "green"

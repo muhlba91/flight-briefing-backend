@@ -63,7 +63,7 @@ type SnapshotInput struct {
 	SubjectRole *string `json:"subject_role"`
 	// StationICAO is the reporting weather station ICAO code.
 	StationICAO *string `json:"station_icao,omitempty"`
-	// StationCategory is own, reference, or distant_proxy.
+	// StationCategory is own, reference, distant_proxy or distant_pin.
 	StationCategory *string `json:"station_category,omitempty"`
 	// Status is ok, missing, stale, not_yet_available, failed, or not_provided.
 	Status string `json:"status"`

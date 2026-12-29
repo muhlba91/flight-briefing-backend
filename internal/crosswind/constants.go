@@ -19,6 +19,8 @@ const (
 	StationCategoryReference = "reference"
 	// StationCategoryDistantProxy identifies a distant proxy station whose green results cap at purple incomplete.
 	StationCategoryDistantProxy = "distant_proxy"
+	// StationCategoryDistantPin identifies a distant pinned station, which counts as a distant proxy unless it covers.
+	StationCategoryDistantPin = "distant_pin"
 
 	// SourceMetar indicates a METAR or SPECI wind observation.
 	SourceMetar = "metar"

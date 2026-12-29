@@ -1028,7 +1028,8 @@ func finalizeWindCheck(
 		rating = RatingPurple
 		s := SubTypeIncomplete
 		subType = &s
-		reason = fmt.Sprintf("%s: only distant proxy station %s available", reason, check.StationICAO)
+		reason = fmt.Sprintf("%s: only %s station %s available",
+			reason, distantNameOf(wctx, check.StationICAO), check.StationICAO)
 	}
 	if rating == RatingGreen && windGapReason != "" {
 		rating = RatingPurple

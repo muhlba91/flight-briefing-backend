@@ -518,7 +518,7 @@ type SelectedStation struct {
 	BearingDeg int
 	// ElevDiffFt is station_elev_ft - aerodrome_elev_ft.
 	ElevDiffFt int
-	// Category is "own", "reference", or "distant_proxy".
+	// Category is "own", "reference", "distant_proxy" or "distant_pin".
 	Category string
 	// PinRole is the pin role when resolved from user pins, empty for automatic fallback.
 	PinRole string
