@@ -348,6 +348,8 @@ func TestUpdateFlight_AlternateOfTheFile(t *testing.T) {
 		}))
 		require.Equal(t, "Far field", *flight.Route.Alternate.Name)
 		path := flightPath(flight.Id)
+		// the alternate of the files is stored with the route, so a change does not need them again
+		e.exec(t, `UPDATE app.route SET source_file = 'broken', gpx_file = 'broken'`)
 
 		other := decodeFlight(t, send(http.MethodPatch, path, `{"alternate_icao": "LZZ3"}`))
 		assert.Equal(t, "Charlie Grass", *other.Route.Alternate.Name)
@@ -357,11 +359,11 @@ func TestUpdateFlight_AlternateOfTheFile(t *testing.T) {
 		assert.Equal(t, "Far tour", *decodeFlight(t, send(http.MethodPatch, path, `{"title": null}`)).Title)
 	})
 
-	t.Run("files which cannot be read anymore leave the code alone", func(t *testing.T) {
+	t.Run("a route without a stored alternate leaves the code alone", func(t *testing.T) {
 		e := newJobsEnv(t, nil)
-		send := e.signIn(e.ctx, t, "unreadable")
+		send := e.signIn(e.ctx, t, "earlier")
 		flight := createRoute(t, send, routeRequest(e.routeAircraft(t, "ZZT", "ZZ-TST1", true, true), nil))
-		e.exec(t, `UPDATE app.route SET source_file = 'broken'`)
+		e.exec(t, `UPDATE app.route SET plan_meta = plan_meta - 'file_alternate'`)
 
 		changed := decodeFlight(t, send(http.MethodPatch, flightPath(flight.Id), `{"alternate_icao": "LZY9"}`))
 

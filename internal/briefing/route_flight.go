@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,13 +16,12 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
-	"github.com/muhlba91/flight-briefing-backend/internal/skydemon"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
 // CreateRouteFlightParams holds the files and values of a new route flight.
 type CreateRouteFlightParams struct {
-	// Route holds the route files, the aircraft and the alternate. Its departure time is not used.
+	// Route holds the files and the values of the route. Its departure time is not used.
 	Route RoutePreviewParams
 	// TargetAerodrome must be empty, as a flight has either a route or a target.
 	TargetAerodrome string
@@ -41,6 +41,10 @@ type CreateRouteFlightParams struct {
 type routeMeta struct {
 	Codes         []*string `json:"codes,omitempty"`
 	AlternateName *string   `json:"alternate_name,omitempty"`
+	// TypedLegs holds the seq of each leg with a typed altitude.
+	TypedLegs []int `json:"typed_legs,omitempty"`
+	// FileAlternate is the alternate of the files, which a later change of the alternate can choose again.
+	FileAlternate *filePoint `json:"file_alternate,omitempty"`
 }
 
 // storedRoute is the route of a flight as the database holds it.
@@ -72,7 +76,8 @@ func (w *JobWorker) CreateRouteFlight(
 	if err != nil {
 		return FlightDetail{}, err
 	}
-	b, err := parseRouteFiles(params.Route)
+	// before anything is written
+	b, err := parseCompleteRoute(params.Route)
 	if err != nil {
 		return FlightDetail{}, err
 	}
@@ -100,6 +105,7 @@ func (w *JobWorker) CreateRouteFlight(
 		return FlightDetail{}, &ValidationError{Messages: noCruiseSpeed()}
 	}
 	stored := storedFromPreview(b.preview)
+	stored.meta.FileAlternate = b.storedFileAlternate()
 	flight := newRouteFlight(userID, params, b.preview, stored.name)
 	if flight.PerfOptions, err = encodePerfOptions(b.preview.PerfOptions); err != nil {
 		return FlightDetail{}, err
@@ -147,6 +153,44 @@ func (w *JobWorker) CreateRouteFlight(
 	}
 	w.Publish(detail.Flight.ID, sequence)
 	return detail, nil
+}
+
+// parseCompleteRoute reads the route files and rejects a route of which the end or an altitude is not known.
+func parseCompleteRoute(params RoutePreviewParams) (*routeBuilder, error) {
+	b, err := parseRouteFiles(params)
+	if err != nil {
+		return nil, err
+	}
+	msgs := make([]profiles.Message, 0)
+	if b.preview.LastPointRequired {
+		msgs = append(msgs, invalidText(fieldLastPoint, "last_point_required",
+			"say whether the last point is the alternate or the destination")...)
+	}
+	if b.missingAltitude() {
+		msgs = append(msgs, invalidText(fieldMissingAltitude, "altitude_required",
+			"the .gpx file has no altitude for every leg, enter one for those legs")...)
+	}
+	if len(msgs) > 0 {
+		return nil, &ValidationError{Messages: msgs}
+	}
+	return b, nil
+}
+
+// storedFileAlternate returns the alternate of the files with the texts which may be shown.
+func (b *routeBuilder) storedFileAlternate() *filePoint {
+	if b.fileAlternate == nil {
+		return nil
+	}
+	usable := func(raw string) string {
+		value, msgs := validateFlightTitle(raw)
+		if len(msgs) > 0 {
+			return ""
+		}
+		return value
+	}
+	p := *b.fileAlternate
+	p.Name, p.Code = usable(p.Name), usable(p.Code)
+	return &p
 }
 
 func validateCreateRouteFlightParams(params CreateRouteFlightParams) (CreateRouteFlightParams, error) {
@@ -218,7 +262,10 @@ func storedFromPreview(preview RoutePreview) storedRoute {
 		}
 		if i > 0 {
 			leg := preview.Legs[i-1]
-			waypoint.AltitudeFt, waypoint.AltitudeRef = db.ToInt32Ptr(&leg.AltitudeFt), &leg.AltitudeRef
+			waypoint.AltitudeFt, waypoint.AltitudeRef = db.ToInt32Ptr(leg.AltitudeFt), &leg.AltitudeRef
+			if leg.AltitudeTyped {
+				stored.meta.TypedLegs = append(stored.meta.TypedLegs, leg.Seq)
+			}
 		}
 		stored.waypoints = append(stored.waypoints, waypoint)
 		stored.meta.Codes = append(stored.meta.Codes, p.Code)
@@ -245,16 +292,18 @@ func createRouteTx(
 		ID:           routeID,
 		UserID:       userID,
 		Name:         stored.name,
-		SourceFormat: "flightplan",
+		SourceFormat: "gpx",
 		PlanMeta:     meta,
-		SourceFile:   []byte(files.FlightPlanXML),
-		SourceSha256: fileHash(files.FlightPlanXML),
+		SourceFile:   []byte(files.GPXXML),
+		SourceSha256: fileHash(files.GPXXML),
 	}
-	if files.GPXXML != nil {
+	// with both files the .flightplan file is the source and the .gpx file is stored beside it
+	if files.FlightPlanXML != nil {
 		route.SourceFormat = "flightplan+gpx"
-		route.GpxFile = []byte(*files.GPXXML)
-		hash := fileHash(*files.GPXXML)
-		route.GpxSha256 = &hash
+		route.GpxFile = route.SourceFile
+		route.GpxSha256 = new(route.SourceSha256)
+		route.SourceFile = []byte(*files.FlightPlanXML)
+		route.SourceSha256 = fileHash(*files.FlightPlanXML)
 	}
 	if err = q.CreateRoute(ctx, route); err != nil {
 		return fmt.Errorf("failed to create route: %w", err)
@@ -368,9 +417,12 @@ func resolveStoredRoute(
 		Name: stored.name, PerfOptions: settings, Warnings: []RouteWarning{},
 	}}
 	for i, w := range stored.waypoints {
-		b.plan.Points = append(b.plan.Points, skydemon.Point{Lat: w.Lat, Lon: w.Lon, Kind: w.Kind})
 		if i > 0 {
-			b.plan.Levels = append(b.plan.Levels, skydemon.Level{AltitudeFt: int(*w.AltitudeFt), Ref: *w.AltitudeRef})
+			typed := slices.Contains(stored.meta.TypedLegs, i)
+			b.levels = append(
+				b.levels,
+				legLevel{altitudeFt: db.ToIntPtr(w.AltitudeFt), ref: *w.AltitudeRef, typed: typed},
+			)
 		}
 		point := RoutePoint{Seq: i, Name: w.Name, ICAO: w.Icao, Lat: w.Lat, Lon: w.Lon, Kind: w.Kind}
 		if i < len(stored.meta.Codes) {

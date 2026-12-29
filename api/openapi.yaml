@@ -820,7 +820,10 @@ paths:
       description: >-
         Either `target_aerodrome` creates a quick check of one aerodrome, or the route files of SkyDemon create a route
         flight, which needs an aircraft with a cruise speed. The route is read like by `/api/routes/preview`, with the
-        same error codes. The request body is at most 5 MiB and each file at most 2 MiB.
+        same error codes. A route flight additionally needs an altitude for every leg (`altitude_required`) and, without
+        a `.flightplan` file and with 3 or more points, `last_point` (`last_point_required`); without them nothing is
+        stored. Aircraft and departure time are those of the request. The request body is at most 5 MiB and each file at
+        most 2 MiB.
       requestBody:
         required: true
         content:
@@ -856,10 +859,13 @@ paths:
       operationId: previewRoute
       summary: Read a SkyDemon route and return its distances and still air times without storing anything
       description: >-
-        The request body is at most 5 MiB and each file at most 2 MiB. `registration_id`, `etd_utc` and
-        `alternate_icao` replace the values of the `.flightplan` file; when one is missing, the file counts. When neither
+        The `.gpx` file gives the route; the `.flightplan` file is optional and only pre-fills. `registration_id`,
+        `etd_utc` and `alternate_icao` replace its values; when one is missing, the file counts. Without a `.flightplan`
+        file a missing `alternate_icao` takes the last point when `last_point` is `alternate`. When neither
         `registration_id` nor the file names an active aircraft of the user, the preferred one is chosen, else the one
-        used last.
+        used last. Without a `.flightplan` file a route of 3 or more points needs `last_point`: until then the answer
+        has `last_point_required`, all points of the file and no destination, alternate, legs or totals. The request
+        body is at most 5 MiB and each file at most 2 MiB.
       requestBody:
         required: true
         content:
@@ -1400,27 +1406,46 @@ components:
       type: object
       additionalProperties: false
       required:
-        - flightplan_xml
+        - gpx_xml
       properties:
-        flightplan_xml:
-          type: string
-          description: content of the SkyDemon `.flightplan` file
         gpx_xml:
           type: string
+          description: >-
+            content of the SkyDemon `.gpx` file, which gives the route: positions, route name, point names and codes and
+            leg altitudes
+        flightplan_xml:
+          type: string
           nullable: true
-          description: content of the `.gpx` file of the same route, which adds names and codes; `null` means no file
+          description: >-
+            content of the `.flightplan` file of the same route, which pre-fills aircraft, departure time and alternate
+            and says where the route ends; `null` means no file
+        last_point:
+          nullable: true
+          description: >-
+            what the last point of the `.gpx` file is, on 3 or more points. Ignored with a `.flightplan` file, which
+            decides it, and on 2 points, which are departure and destination; an answer which contradicts either gives
+            the warning `last_point_replaced`
+          allOf:
+            - $ref: "#/components/schemas/RouteLastPoint"
+        missing_altitude_ft:
+          type: integer
+          minimum: 0
+          maximum: 60000
+          nullable: true
+          description: >-
+            altitude above mean sea level of every leg for which the `.gpx` file has none; ignored when all legs have one
         registration_id:
           type: string
           format: uuid
           nullable: true
           description: >-
-            the aircraft of the times, instead of the one of the file. `null` keeps the active aircraft of the file, else
-            the preferred or the last used one is chosen
+            the aircraft of the times, instead of the one of the `.flightplan` file. `null` takes the active aircraft of
+            that file, else the preferred or the last used one
         etd_utc:
           type: string
           format: date-time
           nullable: true
-          description: the departure time, instead of the one of the file; `null` keeps the one of the file
+          description: the departure time, instead of the one of the `.flightplan` file; `null` takes that one
         alternate_icao:
           type: string
           nullable: true
@@ -1428,8 +1453,8 @@ components:
           x-go-type-skip-optional-pointer: true
           x-omitempty: true
           description: >-
-            the alternate, instead of the one of the file. A missing field keeps the one of the file, `null` or an empty
-            text means no alternate
+            the alternate, instead of the one of the files. A missing field keeps the one of the `.flightplan` file, else
+            the last point when `last_point` is `alternate`; `null` or an empty text means no alternate
         perf_options:
           nullable: true
           description: >-
@@ -1440,6 +1465,9 @@ components:
 
     RoutePointKind:
       type: string
+      description: >-
+        `reporting_point` and `town` come only from routes which were stored from a `.flightplan` file before the `.gpx`
+        file carried the route
       enum:
         - aerodrome
         - reporting_point
@@ -1451,10 +1479,20 @@ components:
         - RoutePointKindTown
         - RoutePointKindUnknown
 
+    RouteLastPoint:
+      type: string
+      enum:
+        - alternate
+        - destination
+      x-enum-varnames:
+        - RouteLastPointAlternate
+        - RouteLastPointDestination
+
     RouteAltitudeRef:
       type: string
       description: >-
-        `fl` is a flight level, with `altitude_ft` as its number times 100
+        `fl` is a flight level, with `altitude_ft` as its number times 100; only routes which were stored from a
+        `.flightplan` file have it
       enum:
         - amsl
         - fl
@@ -1505,6 +1543,8 @@ components:
         - ambiguous_aerodrome
         - cruise_setting_unavailable
         - cruise_settings_replaced
+        - missing_altitude
+        - last_point_replaced
       x-enum-varnames:
         - RouteWarningCodeMissingEtd
         - RouteWarningCodeEtdInPast
@@ -1522,6 +1562,8 @@ components:
         - RouteWarningCodeAmbiguousAerodrome
         - RouteWarningCodeCruiseSettingUnavailable
         - RouteWarningCodeCruiseSettingsReplaced
+        - RouteWarningCodeMissingAltitude
+        - RouteWarningCodeLastPointReplaced
 
     RoutePoint:
       type: object
@@ -1546,8 +1588,8 @@ components:
           type: string
           nullable: true
           description: >-
-            aerodrome code of the reference data; a departure or destination without data keeps the code which the
-            `.gpx` file gives an aerodrome, unless the reference data has that code at another place
+            aerodrome code of the reference data within 0.5 NM; a departure or destination without data keeps a code of
+            the `.gpx` file which is written as an ICAO code, unless the reference data has that code at another place
         lat:
           type: number
           format: double
@@ -1572,8 +1614,8 @@ components:
           type: string
           nullable: true
           description: >-
-            the chosen code, else the aerodrome code of the reference data; without data the code which the `.gpx`
-            file gives an aerodrome, unless the reference data has that code at another place
+            the chosen code, else the aerodrome code of the reference data; without data a code of the `.gpx` file which
+            is written as an ICAO code, unless the reference data has that code at another place
         lat:
           type: number
           format: double
@@ -1592,6 +1634,7 @@ components:
       required:
         - seq
         - altitude_ft
+        - altitude_typed
         - altitude_ref
         - distance_nm
         - course_deg
@@ -1601,6 +1644,13 @@ components:
           description: 1 for the first leg; the leg runs from point `seq - 1` to point `seq`
         altitude_ft:
           type: integer
+          nullable: true
+          description: >-
+            `null` only in a preview, for a leg without one; then no leg has a speed or a time, until
+            `missing_altitude_ft` is sent
+        altitude_typed:
+          type: boolean
+          description: the altitude is `missing_altitude_ft` of the request, not one of the `.gpx` file
         altitude_ref:
           $ref: "#/components/schemas/RouteAltitudeRef"
         distance_nm:
@@ -1768,7 +1818,19 @@ components:
         - destination
         - perf_options
         - warnings
+        - last_point_required
       properties:
+        last_point_required:
+          type: boolean
+          description: >-
+            `last_point` has to be sent first: `points` holds all points of the file, `legs` is empty and there is no
+            destination, alternate or totals
+        last_point_hint:
+          nullable: true
+          description: >-
+            what the route name suggests the last point is, only with `last_point_required`; never to be preselected
+          allOf:
+            - $ref: "#/components/schemas/RouteLastPoint"
         perf_options:
           nullable: true
           description: "the cruise settings of the times, `null` without any"
@@ -1778,10 +1840,14 @@ components:
           type: string
         name_from_file:
           type: boolean
-          description: the name is the one of the `.gpx` file, not built from departure and destination
+          description: >-
+            the name is the one of the `.gpx` file. Else it is built from departure and destination, with
+            `last_point_required` from the departure alone
         points:
           type: array
-          description: departure, points along the route and destination
+          description: >-
+            departure, points along the route and destination; with `last_point_required` all points of the `.gpx`
+            file, of which the last may be the alternate
           items:
             $ref: "#/components/schemas/RoutePoint"
         legs:
@@ -1789,11 +1855,15 @@ components:
           items:
             $ref: "#/components/schemas/RouteLeg"
         totals:
-          $ref: "#/components/schemas/RouteTotals"
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RouteTotals"
         departure:
           $ref: "#/components/schemas/RoutePoint"
         destination:
-          $ref: "#/components/schemas/RoutePoint"
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RoutePoint"
         alternate:
           nullable: true
           allOf:
@@ -1807,11 +1877,11 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: departure time of the file
+          description: departure time of the `.flightplan` file
         file_registration:
           type: string
           nullable: true
-          description: aircraft of the file
+          description: aircraft of the `.flightplan` file
         aircraft:
           nullable: true
           allOf:
@@ -4590,16 +4660,33 @@ components:
           description: >-
             4-character ICAO code of the target aerodrome in the active reference seed, of a quick check; missing for a
             route flight
+        gpx_xml:
+          type: string
+          nullable: true
+          description: >-
+            content of the SkyDemon `.gpx` file of a route flight; with it `registration_id` is required and
+            `target_aerodrome` is refused
         flightplan_xml:
           type: string
           nullable: true
           description: >-
-            content of the SkyDemon `.flightplan` file of a route flight; with it `registration_id` is required and
-            `target_aerodrome` is refused
-        gpx_xml:
-          type: string
+            content of the `.flightplan` file of the same route, which says where the route ends and pre-fills the
+            alternate; needs `gpx_xml`
+        last_point:
           nullable: true
-          description: content of the `.gpx` file of the same route, which adds names and codes
+          description: >-
+            what the last point of the `.gpx` file is, needed without a `.flightplan` file on 3 or more points. A quick
+            check takes none
+          allOf:
+            - $ref: "#/components/schemas/RouteLastPoint"
+        missing_altitude_ft:
+          type: integer
+          minimum: 0
+          maximum: 60000
+          nullable: true
+          description: >-
+            altitude above mean sea level of every leg for which the `.gpx` file has none. It cannot be changed later.
+            A quick check takes none
         alternate_icao:
           type: string
           nullable: true
@@ -4607,8 +4694,9 @@ components:
           x-go-type-skip-optional-pointer: true
           x-omitempty: true
           description: >-
-            the alternate of a route flight, instead of the one of the file. A missing field keeps the one of the file,
-            `null` or an empty text means no alternate. A quick check takes no code
+            the alternate of a route flight, instead of the one of the files. A missing field keeps the one of the
+            `.flightplan` file, else the last point when `last_point` is `alternate`; `null` or an empty text means no
+            alternate. A quick check takes no code
         perf_options:
           nullable: true
           description: >-

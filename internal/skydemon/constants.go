@@ -12,26 +12,21 @@ const (
 	// MaxLegs is the largest number of legs of a route.
 	MaxLegs = 500
 
-	// KindAerodrome marks a point which SkyDemon knows as an aerodrome.
+	// KindAerodrome marks a point which is an aerodrome.
 	KindAerodrome = "aerodrome"
-	// KindReportingPoint marks a reporting point.
-	KindReportingPoint = "reporting_point"
-	// KindTown marks a town.
-	KindTown = "town"
 	// KindUnknown marks any other point.
 	KindUnknown = "unknown"
 
 	// RefAMSL marks a level in feet above mean sea level.
 	RefAMSL = "amsl"
-	// RefFL marks a flight level.
-	RefFL = "fl"
+
+	// MaxAltitudeFt is the highest altitude of a leg in feet; the lowest is 0.
+	MaxAltitudeFt = 60000
 
 	rootFlightPlan = "DivelementsFlightPlanner"
 	elementLeg     = "RhumbLineRoute"
 	elementAlt     = "Alternate"
 
-	maxLevelFt     = 60000
-	feetPerFL      = 100
 	minutesPerDeg  = 60
 	secondsPerDeg  = 3600
 	maxLatitude    = 90
@@ -45,6 +40,11 @@ const (
 	maxETDYear          = 2100
 
 	namespaceGPX = "http://www.topografix.com/GPX/1/1"
+	namespaceSKD = "http://www.skydemon.aero/gpxextensions"
+	// the only type which is read: feet above mean sea level.
+	altitudeTypeAMSL = "A"
+	// a departure and a destination.
+	minPoints = 2
 	// largest difference in degrees between a point of both files.
 	pointTolerance = 0.002
 	// absorbs the rounding of the binary numbers.

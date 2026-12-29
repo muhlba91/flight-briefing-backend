@@ -34,12 +34,14 @@ func (h Handler) PreviewRoute(
 	}
 
 	preview, err := h.briefing.PreviewRoute(ctx, sess.UserID, briefing.RoutePreviewParams{
-		FlightPlanXML:  request.Body.FlightplanXml,
-		GPXXML:         request.Body.GpxXml,
-		RegistrationID: openAPIUUIDPtrToStd(request.Body.RegistrationId),
-		ETDUTC:         request.Body.EtdUtc,
-		AlternateICAO:  request.Body.AlternateIcao.Value,
-		PerfOptions:    (*briefing.PerfOptions)(request.Body.PerfOptions),
+		GPXXML:            request.Body.GpxXml,
+		FlightPlanXML:     request.Body.FlightplanXml,
+		LastPoint:         (*string)(request.Body.LastPoint),
+		MissingAltitudeFt: request.Body.MissingAltitudeFt,
+		RegistrationID:    openAPIUUIDPtrToStd(request.Body.RegistrationId),
+		ETDUTC:            request.Body.EtdUtc,
+		AlternateICAO:     request.Body.AlternateIcao.Value,
+		PerfOptions:       (*briefing.PerfOptions)(request.Body.PerfOptions),
 	})
 	if err != nil {
 		var invalid *briefing.ValidationError
@@ -90,14 +92,15 @@ func mapAPIRouteLegs(src []briefing.RouteLeg) []RouteLeg {
 			source = &s
 		}
 		legs = append(legs, RouteLeg{
-			Seq:         leg.Seq,
-			AltitudeFt:  leg.AltitudeFt,
-			AltitudeRef: RouteAltitudeRef(leg.AltitudeRef),
-			DistanceNm:  leg.DistanceNM,
-			CourseDeg:   leg.CourseDeg,
-			TasKt:       leg.TASKt,
-			TasSource:   source,
-			EteMin:      leg.ETEMin,
+			Seq:           leg.Seq,
+			AltitudeFt:    leg.AltitudeFt,
+			AltitudeTyped: leg.AltitudeTyped,
+			AltitudeRef:   RouteAltitudeRef(leg.AltitudeRef),
+			DistanceNm:    leg.DistanceNM,
+			CourseDeg:     leg.CourseDeg,
+			TasKt:         leg.TASKt,
+			TasSource:     source,
+			EteMin:        leg.ETEMin,
 		})
 	}
 	return legs
@@ -160,14 +163,19 @@ func mapAPIRoutePreview(p briefing.RoutePreview) RoutePreview {
 		Points:           points,
 		Legs:             mapAPIRouteLegs(p.Legs),
 		Departure:        points[0],
-		Destination:      points[len(points)-1],
-		Totals:           mapAPIRouteTotals(p.Totals),
 		Alternate:        mapAPIRouteAlternate(p.Alternate),
 		EtdUtc:           p.ETDUTC,
 		FileEtdUtc:       p.FileETDUTC,
 		FileRegistration: p.FileRegistration,
 		PerfOptions:      (*PerfOptions)(p.PerfOptions),
 		Warnings:         mapAPIRouteWarnings(p.Warnings),
+	}
+	if p.LastPointRequired {
+		out.LastPointRequired = true
+		out.LastPointHint = (*RouteLastPoint)(p.LastPointHint)
+	} else {
+		out.Destination = &points[len(points)-1]
+		out.Totals = new(mapAPIRouteTotals(p.Totals))
 	}
 	if a := p.Aircraft; a != nil {
 		out.Aircraft = &RouteAircraft{

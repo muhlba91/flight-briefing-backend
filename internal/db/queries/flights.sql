@@ -375,12 +375,6 @@ SELECT name, plan_meta
 FROM app.route
 WHERE id = $1 AND user_id = $2;
 
--- name: GetRouteFiles :one
--- only for a new alternate which the reference data does not have, as the files can give it a position
-SELECT r.source_file, r.gpx_file
-FROM app.route r
-WHERE r.id = $1 AND r.user_id = $2;
-
 -- name: UpdateRouteMeta :exec
 UPDATE app.route
 SET plan_meta = $3

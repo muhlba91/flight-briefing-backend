@@ -29,3 +29,4 @@
   - `adr/0020-a-failed-refresh-keeps-a-green.md`: a refresh during a weather outage keeps the briefing, and a failed refresh no longer ends its `green`
   - `adr/0021-briefings-name-their-sources-on-read.md`: a briefing names its sources when it is read, and the public `GET /api/about`
   - `adr/0022-flights-keep-their-own-cruise-settings.md`: a route flight keeps its own copy of the cruise settings, and each briefing records it
+  - `adr/0023-the-gpx-file-carries-the-route.md`: the `.gpx` file carries a route, and the `.flightplan` file only pre-fills

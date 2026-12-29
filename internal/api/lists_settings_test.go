@@ -193,9 +193,10 @@ func TestPreviewRoute_ReadsOneState(t *testing.T) {
 	h := api.NewHandler(traced, logging.New(io.Discard)).
 		WithBriefingService(briefing.NewService(traced, loadedRules, nil, nil, "test", logging.New(io.Discard)))
 	xml := routePlan("")
+	gpx := routeGPX("", routePoints()...)
 
 	resp, err := h.PreviewRoute(e.ctx, api.PreviewRouteRequestObject{
-		Body: &api.RoutePreviewRequest{FlightplanXml: xml, RegistrationId: &id},
+		Body: &api.RoutePreviewRequest{GpxXml: gpx, FlightplanXml: &xml, RegistrationId: &id},
 	})
 
 	require.NoError(t, err)
