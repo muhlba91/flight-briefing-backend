@@ -7,9 +7,6 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/db"
 )
 
-// pinRoleTaf is the role of a station pinned for its TAF.
-const pinRoleTaf = "taf"
-
 const (
 	// RatingGreen indicates values meet personal and fixed safety/legal/aircraft limits.
 	RatingGreen = "green"
@@ -243,6 +240,7 @@ const (
 	sourceMetar               = "metar"
 	sourceTaf                 = "taf"
 	sourceReference           = "reference"
+	pinRoleTaf                = "taf"
 	sourceAircraft            = "aircraft"
 	computedAerodromes        = "aerodromes"
 	computedDeciding          = "deciding"

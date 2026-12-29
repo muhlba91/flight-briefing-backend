@@ -1190,7 +1190,6 @@ func allDistant(cases []WindInput) bool {
 	return true
 }
 
-// distantStationName is what the distant stations of the cases are called.
 func distantStationName(cases []WindInput) string {
 	if slices.ContainsFunc(cases, func(wc WindInput) bool { return wc.StationCategory == StationCategoryDistantPin }) {
 		return "distant pin"

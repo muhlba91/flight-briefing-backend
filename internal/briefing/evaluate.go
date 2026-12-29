@@ -294,7 +294,7 @@ func evaluateAerodrome(
 		return nil, nil, nil, nil, stationNotesErr
 	}
 	notes = append(notes, stationNotes...)
-	notChecked = append(notChecked, listMissingSensors(&wctx)...)
+	notChecked = append(notChecked, listMissingSensors(&wctx, in.Minima.Data.TempDewpointSpreadGreenMinC)...)
 
 	endGreenAtDeparturePhase(findings, ad, in)
 

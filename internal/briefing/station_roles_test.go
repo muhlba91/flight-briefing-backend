@@ -48,7 +48,6 @@ func pinnedReport(t *testing.T, now time.Time, icao, role, metar, taf string) br
 	return rep
 }
 
-// tafStationReport is the METAR of a station which is pinned for its TAF.
 func tafStationReport(t *testing.T, now time.Time, metar string) briefing.StationReportInput {
 	t.Helper()
 	return pinnedReport(t, now, "LZT1", "taf", metar, "")
@@ -63,7 +62,6 @@ func evaluateDeparting(t *testing.T, reports ...briefing.StationReportInput) bri
 	return res
 }
 
-// evaluateWithTafStation evaluates the own METAR and TAF beside the METAR of a station pinned for its TAF.
 func evaluateWithTafStation(t *testing.T, own, other string) briefing.EvalResult {
 	t.Helper()
 	now := atClock(9, 15)

@@ -66,23 +66,10 @@ func evaluateWindChecks(
 	if wind.baseRes != nil {
 		base = *wind.baseRes
 	}
-	// inputsOf gives the inputs and the staleness of a check, without the stations which never give green when
-	// they do not make it worse
-	inputsOf := func(
-		code string,
-		check func(crosswind.EvalResult) crosswind.CheckResult,
-	) ([]uuid.UUID, *time.Time) {
-		ids, withStaleAt := wind.ids, cwRes.StaleAt
-		if without[code] && wind.before != nil {
-			ids, withStaleAt = wind.beforeIDs, wind.before.StaleAt
-		}
-		stale := windStaleAt(check(cwRes), check(base), withStaleAt, base.StaleAt, wind.baseStaleAt)
-		return dedupUUIDs(ids), stale
-	}
-	xwIDs, xwStale := inputsOf(rules.CheckCrosswind, crosswindOf)
-	twIDs, twStale := inputsOf(rules.CheckTailwind, tailwindOf)
-	swIDs, swStale := inputsOf(rules.CheckSurfaceWind, surfaceWindOf)
-	gsIDs, gsStale := inputsOf(rules.CheckGustSpread, gustSpreadOf)
+	xwIDs, xwStale := wind.inputsOf(rules.CheckCrosswind, crosswindOf, cwRes, base, without)
+	twIDs, twStale := wind.inputsOf(rules.CheckTailwind, tailwindOf, cwRes, base, without)
+	swIDs, swStale := wind.inputsOf(rules.CheckSurfaceWind, surfaceWindOf, cwRes, base, without)
+	gsIDs, gsStale := wind.inputsOf(rules.CheckGustSpread, gustSpreadOf, cwRes, base, without)
 	xwIDs = dedupUUIDs(append(xwIDs, endIDs...))
 	xwStale, twStale = minTimePtr(xwStale, seedStaleAt), minTimePtr(twStale, seedStaleAt)
 
@@ -223,11 +210,29 @@ type windInputs struct {
 	// neverGreen is set when a case of such a station is among cases, before rates the others, or is nil
 	neverGreen bool
 	before     *crosswind.EvalResult
-	// beforeIDs are the inputs of before
-	beforeIDs []uuid.UUID
+	beforeIDs  []uuid.UUID
 	// baseRes rates them without the METARs which only escalate, or is nil when there is no such METAR or nothing else
 	baseRes     *crosswind.EvalResult
 	baseStaleAt *time.Time
+}
+
+// inputsOf gives the inputs and the staleness of a check of res, without the METARs which only worsen when they do
+// not make it worse.
+func (w windInputs) inputsOf(
+	code string,
+	check func(crosswind.EvalResult) crosswind.CheckResult,
+	res, base crosswind.EvalResult,
+	without map[string]bool,
+) ([]uuid.UUID, *time.Time) {
+	ids, withStaleAt := w.ids, res.StaleAt
+	if without[code] {
+		ids, withStaleAt = w.beforeIDs, nil
+		if w.before != nil {
+			withStaleAt = w.before.StaleAt
+		}
+	}
+	stale := windStaleAt(check(res), check(base), withStaleAt, base.StaleAt, w.baseStaleAt)
+	return dedupUUIDs(ids), stale
 }
 
 // windStaleAt is the stale_at of one wind check. An escalating METAR which does not make the check worse must not
@@ -267,7 +272,6 @@ func extractWindInputs(
 ) (windInputs, error) {
 	out := windInputs{cases: make([]crosswind.WindInput, 0), ids: make([]uuid.UUID, 0)}
 	escMetars, neverGreen := collectWindCases(wctx, &out)
-	// evaluate rates the cases collected so far
 	evaluate := func(res **crosswind.EvalResult) error {
 		if len(out.cases) == 0 {
 			return nil
@@ -324,7 +328,7 @@ func collectWindCases(wctx *aerodromeWeatherContext, out *windInputs) ([]prepare
 		use := metarUse(wctx, pm, rules.CheckSurfaceWind)
 		switch {
 		case use == metarNote:
-		case isNeverGreen(pm.selected):
+		case onlyWorsens(pm, use):
 			neverGreen = append(neverGreen, pm)
 		case use != metarRates:
 			escMetars = append(escMetars, pm)
@@ -352,6 +356,12 @@ func collectWindCases(wctx *aerodromeWeatherContext, out *windInputs) ([]prepare
 		}
 	}
 	return escMetars, neverGreen
+}
+
+// onlyWorsens reports whether the wind of a METAR gives green to no check and leaves an unknown one unknown, as also
+// an automatically chosen distant station does from 2 h ahead.
+func onlyWorsens(pm preparedMetar, use metarUsage) bool {
+	return isNeverGreen(pm.selected) || use == metarWorsens
 }
 
 // appendWorseWinds adds the winds of a METAR where they make a check worse than base, and reports whether it did.
@@ -452,8 +462,8 @@ func worsenRunwayEnds(
 }
 
 // endsOfNeverGreen gives a crosswind check without any runway end, as no other report has a readable wind, the ends
-// of the METARs of the stations which never give green, without a green one. The check stays unknown. It returns the
-// inputs of these METARs.
+// of the METARs which only worsen, without a green one, and their wind with the runway it favours. The check stays
+// unknown. Ends which are no worse than incomplete say nothing and stay out. It returns the inputs of these METARs.
 func endsOfNeverGreen(
 	res *crosswind.EvalResult,
 	wctx *aerodromeWeatherContext,
@@ -467,7 +477,7 @@ func endsOfNeverGreen(
 	var cases []crosswind.WindInput
 	var ids []uuid.UUID
 	for _, pm := range wctx.ratedMetars {
-		if !isNeverGreen(pm.selected) || metarUse(wctx, pm, rules.CheckSurfaceWind) == metarNote {
+		if use := metarUse(wctx, pm, rules.CheckSurfaceWind); use == metarNote || !onlyWorsens(pm, use) {
 			continue
 		}
 		stale := pm.staleAt
@@ -488,9 +498,15 @@ func endsOfNeverGreen(
 	if err != nil {
 		return nil, fmt.Errorf("failed to evaluate the runway ends for %q: %w", wctx.aerodrome.Aerodrome.ICAO, err)
 	}
-	if len(further.RunwayEvaluations) == 0 {
+	worse := slices.ContainsFunc(further.RunwayEvaluations, func(ev crosswind.RunwayEvaluation) bool {
+		return isEscalatingWindCheck(ev.Crosswind) && !isIncomplete(ev.Crosswind.Rating, ev.Crosswind.SubType)
+	})
+	if !worse {
 		return nil, nil
 	}
+	res.Components, res.GoverningWind = further.Components, further.GoverningWind
+	res.ChosenDesignator, res.AssumedReason = further.ChosenDesignator, further.AssumedReason
+	res.HeadingTrueDeg, res.HeadingSource = further.HeadingTrueDeg, further.HeadingSource
 	res.RunwayEvaluations = further.RunwayEvaluations
 	capUnratedRunwayEnds(res.RunwayEvaluations)
 	return ids, nil
