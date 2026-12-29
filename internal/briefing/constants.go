@@ -44,6 +44,12 @@ const (
 
 	// NoteIDEstimatedHeading is the awareness note emitted for estimated runway headings.
 	NoteIDEstimatedHeading = crosswind.NoteIDEstimatedHeading
+	// NoteIDLatestReport is the awareness note with the red conditions and hazards of a METAR which does not count
+	// for the rating.
+	NoteIDLatestReport = "latest_report"
+	// NoteIDAfterWindowHazard is the awareness note with the hazards without a rating which are forecast shortly after
+	// the departure window.
+	NoteIDAfterWindowHazard = "after_window_hazard"
 
 	// TriggerCreate identifies the initial snapshot created with a flight.
 	TriggerCreate = "create"
@@ -255,6 +261,7 @@ const (
 	maxValidETDYear           = 2100
 	valCodeInvalidETDWin      = "invalid_etd_window"
 	valKeyStationICAO         = "station_icao"
+	valKeyIssuedAt            = "issued_at_utc"
 	valKeyStationCategory     = "station_category"
 	valKeyCeilingState        = "ceiling_state"
 	valKeyUnit                = "unit"

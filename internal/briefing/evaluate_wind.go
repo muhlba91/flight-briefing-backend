@@ -29,25 +29,7 @@ func evaluateWindChecks(
 		return findings, nc, nil
 	}
 
-	var acLimits *crosswind.AircraftLimits
-	if in.Aircraft != nil {
-		acLimits = &crosswind.AircraftLimits{
-			MaxDemonstratedCrosswindKt: in.Aircraft.MaxDemoCrosswindKt,
-			Unverified:                 in.Aircraft.TypeUnverified,
-		}
-	}
-	fixedLimits := crosswind.FixedLimits{
-		TailwindRedKt:                in.Rules.TailwindSafetyRedKt(),
-		SurfaceWindRedKt:             in.Rules.SurfaceWindSafetyRedKt(),
-		GustSpreadRedKt:              in.Rules.GustSpreadSafetyRedKt(),
-		AircraftCrosswindRedMarginKt: in.Rules.AircraftCrosswindRedMarginKt(),
-	}
-	personal := crosswind.PersonalMinima{
-		CrosswindGreenMaxKt:   float64(in.Minima.Data.CrosswindGreenMaxKt),
-		TailwindGreenMaxKt:    float64(in.Minima.Data.TailwindGreenMaxKt),
-		SurfaceWindGreenMaxKt: float64(in.Minima.Data.SurfaceWindGreenMaxKt),
-		GustSpreadGreenMaxKt:  float64(in.Minima.Data.GustSpreadGreenMaxKt),
-	}
+	acLimits, fixedLimits, personal := windLimits(in)
 
 	wind, err := extractWindInputs(wctx, icao, acLimits, fixedLimits, personal)
 	if err != nil {
@@ -110,6 +92,30 @@ func evaluateWindChecks(
 	}
 
 	return findings, windNotChecked(cwRes, missingMetarWindReason), nil
+}
+
+// windLimits returns the limits of a wind evaluation: of the aircraft, the fixed ones and those of the pilot.
+func windLimits(in EvalInput) (*crosswind.AircraftLimits, crosswind.FixedLimits, crosswind.PersonalMinima) {
+	var acLimits *crosswind.AircraftLimits
+	if in.Aircraft != nil {
+		acLimits = &crosswind.AircraftLimits{
+			MaxDemonstratedCrosswindKt: in.Aircraft.MaxDemoCrosswindKt,
+			Unverified:                 in.Aircraft.TypeUnverified,
+		}
+	}
+	fixedLimits := crosswind.FixedLimits{
+		TailwindRedKt:                in.Rules.TailwindSafetyRedKt(),
+		SurfaceWindRedKt:             in.Rules.SurfaceWindSafetyRedKt(),
+		GustSpreadRedKt:              in.Rules.GustSpreadSafetyRedKt(),
+		AircraftCrosswindRedMarginKt: in.Rules.AircraftCrosswindRedMarginKt(),
+	}
+	personal := crosswind.PersonalMinima{
+		CrosswindGreenMaxKt:   float64(in.Minima.Data.CrosswindGreenMaxKt),
+		TailwindGreenMaxKt:    float64(in.Minima.Data.TailwindGreenMaxKt),
+		SurfaceWindGreenMaxKt: float64(in.Minima.Data.SurfaceWindGreenMaxKt),
+		GustSpreadGreenMaxKt:  float64(in.Minima.Data.GustSpreadGreenMaxKt),
+	}
+	return acLimits, fixedLimits, personal
 }
 
 func windNotChecked(cwRes crosswind.EvalResult, missingMetarWindReason string) []NotCheckedItem {
