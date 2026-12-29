@@ -241,7 +241,7 @@ func extractWindInputs(
 	escMetars := make([]preparedMetar, 0)
 
 	for _, pm := range wctx.ratedMetars {
-		if pm.mode == metarModeEscalation {
+		if pm.use == metarWorsens {
 			escMetars = append(escMetars, pm)
 			continue
 		}

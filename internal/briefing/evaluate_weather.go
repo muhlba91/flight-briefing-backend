@@ -46,7 +46,7 @@ type preparedMetar struct {
 	eval           weather.MetarEvalResult
 	staleAt        time.Time
 	hasUnknownToks bool
-	mode           metarEvalMode
+	use            metarUsage
 }
 
 type preparedTaf struct {
@@ -120,7 +120,7 @@ type mergedWeatherCheck struct {
 	staleAt           *time.Time
 	tafTrendLabel     string
 	tafTrendRating    string
-	escalationOnly    bool
+	worsenOnly        bool
 	hasOwnOrRefSource bool
 }
 
@@ -385,7 +385,6 @@ func processStationMetar(
 	inputID := mustUUIDv7()
 	st := sr.Selected
 	stICAO := st.Station.ICAO
-	cat := st.Category
 	rec := newStationSnapshotInput(
 		inputID,
 		sourceMetar,
@@ -395,7 +394,8 @@ func processStationMetar(
 		nowUTC,
 	)
 
-	counts := shouldIncludeMetarForRating(wctx, cat, mode)
+	use := metarUse(wctx.aerodrome.Role, st, mode)
+	counts := use != metarNote
 	// an unreadable line may be the newest report, whether another one could be read or not
 	hasUnreadable := sr.MetarParseErr != nil || (sr.Metar != nil && len(sr.Metar.SkippedUnparseableLines) > 0)
 	if hasUnreadable && counts {
@@ -466,7 +466,7 @@ func processStationMetar(
 	for _, metar := range reports {
 		hasUnknown := recordUnknownMetarTokens(wctx, stICAO, metar)
 		if counts {
-			recordRatedMetar(wctx, inputID, st, metar, ad, staleAt, hasUnknown, mode, thresholds)
+			recordRatedMetar(wctx, inputID, st, metar, ad, staleAt, hasUnknown, use, thresholds)
 		}
 	}
 }
@@ -493,7 +493,7 @@ func recordRatedMetar(
 	ad AerodromeEvalInput,
 	staleAt time.Time,
 	hasUnknown bool,
-	mode metarEvalMode,
+	use metarUsage,
 	thresholds weather.TafThresholds,
 ) {
 	stICAO := st.Station.ICAO
@@ -535,7 +535,7 @@ func recordRatedMetar(
 		}
 	}
 
-	rememberAfterMetar(wctx, inputID, st, metar, ad, staleAt, mode, thresholds)
+	rememberAfterMetar(wctx, inputID, st, metar, ad, staleAt, use, thresholds)
 	wctx.ratedMetars = append(wctx.ratedMetars, preparedMetar{
 		inputID:        inputID,
 		selected:       st,
@@ -543,7 +543,7 @@ func recordRatedMetar(
 		eval:           evalRes,
 		staleAt:        staleAt,
 		hasUnknownToks: hasUnknown,
-		mode:           mode,
+		use:            use,
 	})
 }
 
@@ -710,15 +710,6 @@ func recordUnratedHazards(wctx *aerodromeWeatherContext, stICAO, source string, 
 		return
 	}
 	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonNotRated})
-}
-
-func shouldIncludeMetarForRating(wctx *aerodromeWeatherContext, cat string, mode metarEvalMode) bool {
-	if mode == metarModeContextOnly {
-		return false
-	}
-	// destination/alternate METAR co-primary inclusion uses own or reference stations
-	isDepOrQuickCheck := wctx.aerodrome.Role == RoleQuickCheck || wctx.aerodrome.Role == RoleDeparture
-	return isDepOrQuickCheck || cat != weather.StationCategoryDistantProxy
 }
 
 func processStationTaf(
@@ -1274,7 +1265,7 @@ func rateMetarCeiling(pm preparedMetar) mergedWeatherCheck {
 		cloudLabel:        describeMetarCeilingLabel(pm.metar.Elements, pm.eval, cr),
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		escalationOnly:    pm.mode == metarModeEscalation,
+		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
@@ -1412,7 +1403,7 @@ func rateMetarVisibility(pm preparedMetar) mergedWeatherCheck {
 		visM:              visM,
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		escalationOnly:    pm.mode == metarModeEscalation,
+		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
@@ -1536,7 +1527,7 @@ func rateMetarThunderstorm(pm preparedMetar) mergedWeatherCheck {
 		sourceKind:        sourceMetar,
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		escalationOnly:    pm.mode == metarModeEscalation,
+		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
@@ -1577,7 +1568,7 @@ func rateMetarFreezingPrecip(pm preparedMetar) mergedWeatherCheck {
 		sourceKind:        sourceMetar,
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		escalationOnly:    pm.mode == metarModeEscalation,
+		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 	applyTafCheckSubTypeAndBasis(&cand, cr)
@@ -1670,7 +1661,7 @@ func rateMetarDewpoint(pm preparedMetar, minSpread float64) mergedWeatherCheck {
 		dewpointC:         pm.metar.DewpointC,
 		inputIDs:          []uuid.UUID{pm.inputID},
 		staleAt:           &stale,
-		escalationOnly:    pm.mode == metarModeEscalation,
+		worsenOnly:        pm.use == metarWorsens,
 		hasOwnOrRefSource: isOwnOrRefCategory(pm.selected.Category),
 	}
 }
@@ -1777,14 +1768,14 @@ func isEscalatingWeatherRating(rating string) bool {
 
 func mergeWeatherCandidate(curr *mergedWeatherCheck, cand mergedWeatherCheck) *mergedWeatherCheck {
 	if curr == nil {
-		if cand.escalationOnly && !isEscalatingWeatherRating(cand.rating) {
+		if cand.worsenOnly && !isEscalatingWeatherRating(cand.rating) {
 			return nil
 		}
 		cp := cand
 		return &cp
 	}
 
-	if cand.escalationOnly && !isEscalatingWeatherRating(cand.rating) {
+	if cand.worsenOnly && !isEscalatingWeatherRating(cand.rating) {
 		return curr
 	}
 
