@@ -182,15 +182,14 @@ What the METAR of a station may do depends on its pin role and on whether it lie
 | Role | Report | What it may do |
 | --- | --- | --- |
 | `taf`, another station than the aerodrome | TAF | rate every check like any TAF |
-| `taf`, another station than the aerodrome | METAR, own METAR complete for the check | thunderstorm, CB and freezing precipitation rate the check, recent ones too; a hazard without a check bars `green`; anything else is a note |
-| `taf`, another station than the aerodrome | METAR, own METAR not complete for the check | make the check worse |
+| `taf`, another station than the aerodrome | METAR, own METAR complete for the check | thunderstorm, CB and freezing precipitation rate the check, never `green`, recent ones too; a hazard without a check bars `green`; anything else is a note |
+| `taf`, another station than the aerodrome | METAR, own METAR not complete for the check | make the check worse, never `green` |
 | distant pin, elevation within `reference_max_elev_diff_ft` of the aerodrome | TAF | cover the window at any distance, after the TAFs of `own` and `reference` stations |
 | distant pin, elevation further off | TAF | no `green` alone, as a distant proxy; `not_checked` names it |
 | distant pin | METAR | make departure, quick check, destination and alternate worse, never `green` and no current local METAR; with role `taf`, the `taf` rows apply too |
 
 - A forecast which rests on the TAF of a distant pin is named in a note (`note_id: distant_forecast`), which also says when no report of the aerodrome or of a `reference` station is there.
-- Automatically chosen distant proxies stay capped.
-- The METAR of a station pinned for its TAF never gives `green` and is no current local METAR: under 2 h it does not stand in for an `own` or `reference` METAR.
+- The METAR of a station pinned for its TAF is no current local METAR under 2 h.
 - The own METAR is complete for a check when it counts, has no unrecognized group, its answer holds no line which is unreadable, from the future or of the same issue time, and it and its trends give the value: a readable sky for the ceiling, a visibility, present weather for thunderstorm and freezing precipitation, both temperatures for the dewpoint spread, and a direction or `VRB` with a speed for the wind checks.
 - While the own METAR is complete for a check, the METAR of a `reference` station which is older than the own one, or lacks the wind for a wind check, only makes the check worse. It sets no cap for a value it lacks and ends no check, and `not_checked` names what it lacks. A missing or unreadable cloud base and an unrecognized group keep their cap.
 - While the own METAR is complete, unrecognized groups, unreadable, future or same-time lines and `//` present weather of a station pinned for its TAF set no cap. They are listed as usual.

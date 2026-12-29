@@ -165,7 +165,9 @@ func sensorMissing(pm preparedMetar, check string) bool {
 func listMissingSensors(wctx *aerodromeWeatherContext) []NotCheckedItem {
 	var items []NotCheckedItem
 	// without any spread the dewpoint check says so itself
-	hasSpread := slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool { return pm.metar.SpreadC != nil })
+	hasSpread := slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool {
+		return pm.metar.SpreadC != nil && !isNeverGreen(pm.selected)
+	})
 	list := func(item string) {
 		items = append(items, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonMissing})
 	}
