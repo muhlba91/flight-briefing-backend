@@ -45,7 +45,7 @@ func TestEvaluate_HazardsWithoutACheckAreListedAndPreventGreen(t *testing.T) {
 	soon, later := utcTime(2026, time.December, 26, 9, 45), utcTime(2026, time.December, 26, 14, 0)
 	present := []string{"+FC", "VCFC", "SQ", "GR", "SHGS", "VA", "SS", "+DS", "PL", "-RAPL", "PO"}
 	metarOnly := []string{
-		"RETS", "RETSRA", "REFZRA", "REFZDZ", "RESHGR", "RESQ", "REFC", "REVA", "RESS", "REDS", "REPL",
+		"RETSGR", "RESHGR", "RESQ", "REFC", "REVA", "RESS", "REDS", "REPL",
 		"WS R29", "WS ALL RWY",
 	}
 
@@ -150,7 +150,7 @@ func TestEvaluate_HazardsOfChangeGroupsAndRecentWeather(t *testing.T) {
 	})
 	t.Run("recent hazards of a METAR", func(t *testing.T) {
 		t.Parallel()
-		for _, code := range []string{"REFZUP", "REGS", "REPO"} {
+		for _, code := range []string{"REGS", "REPO"} {
 			res := evaluateHazards(t, soon, hazardMetar+" "+code, hazardTaf)
 			assert.Equal(t, []string{"LZA1 METAR: " + code}, unratedHazards(res), code)
 			assert.Empty(t, greenWeatherChecks(res), code)

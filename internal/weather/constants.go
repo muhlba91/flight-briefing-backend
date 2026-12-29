@@ -10,6 +10,9 @@ const (
 	// ReportKindTaf identifies a terminal aerodrome forecast.
 	ReportKindTaf = "TAF"
 
+	// CalloutRecentWeather marks a rating which rests on recent weather.
+	CalloutRecentWeather = "recent weather"
+
 	// FetchKindMetar identifies a METAR request kind for AWCClient.
 	FetchKindMetar = "metar"
 	// FetchKindTaf identifies a TAF request kind for AWCClient.

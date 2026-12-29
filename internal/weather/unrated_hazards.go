@@ -17,18 +17,35 @@ func (e Elements) UnratedHazards() []string {
 	return append(groups, e.WindShear...)
 }
 
-// RecentHazards returns the recent weather groups with a hazard, as reported: those of UnratedHazards, thunderstorms
-// and freezing precipitation, which the checks rate only while they last.
+// RecentHazards returns the recent weather groups with a hazard of UnratedHazards, as reported.
 func (m *Metar) RecentHazards() []string {
 	var groups []string
 	for _, tok := range m.RecentWeather {
-		w, ok := parseWeatherPhenomenon(strings.TrimPrefix(tok, "RE"))
-		isFreezing := slices.Contains(w.Descriptors, "FZ") && hasFreezingPrecipCode(w.Precipitation)
-		if ok && (isUnratedHazard(w) || isFreezing || slices.Contains(w.Descriptors, "TS")) {
+		if w, ok := parseRecentWeather(tok); ok && isUnratedHazard(w) {
 			groups = append(groups, tok)
 		}
 	}
 	return groups
+}
+
+// hasRecentWeather reports whether a recent weather group of the report matches.
+func (m *Metar) hasRecentWeather(match func(Phenomenon) bool) bool {
+	return slices.ContainsFunc(m.RecentWeather, func(tok string) bool {
+		w, ok := parseRecentWeather(tok)
+		return ok && match(w)
+	})
+}
+
+func parseRecentWeather(tok string) (Phenomenon, bool) {
+	return parseWeatherPhenomenon(strings.TrimPrefix(tok, "RE"))
+}
+
+func isThunderstorm(w Phenomenon) bool {
+	return slices.Contains(w.Descriptors, "TS")
+}
+
+func isFreezingPrecip(w Phenomenon) bool {
+	return slices.Contains(w.Descriptors, "FZ") && hasFreezingPrecipCode(w.Precipitation)
 }
 
 func isUnratedHazard(w Phenomenon) bool {
