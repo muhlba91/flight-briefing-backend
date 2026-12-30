@@ -67,6 +67,7 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `JOB_MAX_AGE` | `serve` | no | `6m` | Time from enqueue after which a job expires; must exceed `JOB_MAX_ATTEMPTS` * `40s` (fetch deadline) |
 | `JOB_RETENTION` | `serve` | no | `168h` | Time a finished job is kept; the last failed or expired job of a flight stays until a later run succeeds, fails or expires, or the flight is changed |
 | `JOB_REFRESH_COOLDOWN` | `serve` | no | `15s` | Time after a successful job of a flight before it can be refreshed again |
+| `DEPARTURE_REFRESH_WINDOW` | `serve` | no | `2h` | Time before departure from which a departure or quick check rests on the current METAR ([`rules.md`](rules.md#metar-and-taf-evaluation)); more than 0 and at most `3h` |
 | `JOB_MAX_QUEUED_PER_USER` | `serve` | no | `5` | Queued jobs one user may have |
 | `JOB_MAX_QUEUED` | `serve` | no | `50` | Queued jobs of all users |
 

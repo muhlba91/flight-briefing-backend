@@ -29,6 +29,7 @@ type loadedEvalInputs struct {
 	etdUTC          time.Time
 	effectiveBefore int
 	effectiveAfter  int
+	refreshWindow   time.Duration
 	timeDisplay     string
 	seed            SeedInfo
 	seedState       SeedSourceState
@@ -372,6 +373,7 @@ func (s *Service) loadTimeInputs(
 		etdUTC:          etdUTC.UTC(),
 		effectiveBefore: effBefore,
 		effectiveAfter:  effAfter,
+		refreshWindow:   s.refreshWindow,
 		timeDisplay:     settingsRow.TimeDisplay,
 	}, nil
 }
@@ -795,6 +797,7 @@ func buildEvalInput(
 		ETD:                 in.etdUTC,
 		ETDBeforeMin:        in.effectiveBefore,
 		ETDAfterMin:         in.effectiveAfter,
+		RefreshWindow:       in.refreshWindow,
 		PastDepartureWindow: wEnd.Before(in.nowUTC),
 		TimeDisplay:         in.timeDisplay,
 		Seed:                in.seed,

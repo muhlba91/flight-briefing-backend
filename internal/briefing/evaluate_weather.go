@@ -267,7 +267,7 @@ func resolveMetarMode(ad AerodromeEvalInput, in EvalInput) (metarEvalMode, bool)
 	isDepOrQuickCheck := ad.Role == RoleQuickCheck || ad.Role == RoleDeparture
 
 	if isDepOrQuickCheck {
-		if lead < departurePhaseMaxLead {
+		if lead < in.refreshWindow() {
 			return metarModePrimary, true
 		}
 		if lead <= metarEscalationMaxLead {

@@ -163,6 +163,9 @@ type Config struct {
 	JobRetention time.Duration `default:"${job_retention}" env:"JOB_RETENTION" help:"Time a finished job is kept."`
 	// JobRefreshCooldown is the time after a successful job of a flight before the next refresh, defaults to 15s.
 	JobRefreshCooldown time.Duration `default:"${job_refresh_cooldown}" env:"JOB_REFRESH_COOLDOWN" help:"Time after a successful job before the flight can be refreshed."`
+	// DepartureRefreshWindow is the time before ETD from which a departure rests on the METAR, defaults to 2h and at
+	// most 3h.
+	DepartureRefreshWindow time.Duration `default:"${departure_refresh_window}" env:"DEPARTURE_REFRESH_WINDOW" help:"Time before departure from which a current METAR is required, at most 3h."`
 	// JobMaxQueuedPerUser is the number of queued jobs one user may have, defaults to 5.
 	JobMaxQueuedPerUser int `default:"${job_max_queued_per_user}" env:"JOB_MAX_QUEUED_PER_USER" help:"Queued jobs one user may have."`
 	// JobMaxQueued is the number of queued jobs of all users, defaults to 50.
@@ -243,6 +246,7 @@ func Parse(args []string) (*CLI, error) {
 			"job_max_age":                defaultJobMaxAge.String(),
 			"job_retention":              defaultJobRetention.String(),
 			"job_refresh_cooldown":       defaultJobRefreshCooldown.String(),
+			"departure_refresh_window":   briefing.DefaultRefreshWindow.String(),
 			"job_max_queued_per_user":    strconv.Itoa(defaultJobMaxQueuedPerUser),
 			"job_max_queued":             strconv.Itoa(defaultJobMaxQueued),
 		},
@@ -390,11 +394,16 @@ func validateJobConfig(cfg Config) error {
 		{name: "job_refresh_cooldown", value: int64(cfg.JobRefreshCooldown)},
 		{name: "job_max_queued_per_user", value: int64(cfg.JobMaxQueuedPerUser)},
 		{name: "job_max_queued", value: int64(cfg.JobMaxQueued)},
+		{name: "departure_refresh_window", value: int64(cfg.DepartureRefreshWindow)},
 	}
 	for _, setting := range positive {
 		if setting.value <= 0 {
 			return fmt.Errorf("%w: %s must be positive", errInvalidConfig, setting.name)
 		}
+	}
+	if cfg.DepartureRefreshWindow > briefing.MaxRefreshWindow {
+		return fmt.Errorf("%w: departure_refresh_window (%s) must be at most %s",
+			errInvalidConfig, cfg.DepartureRefreshWindow, briefing.MaxRefreshWindow)
 	}
 	// written as differences and quotients, so that huge values cannot overflow
 	if cfg.JobLeaseTTL-cfg.JobRenewInterval <= briefing.JobFinalizeTimeout {

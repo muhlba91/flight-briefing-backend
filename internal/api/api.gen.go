@@ -1620,7 +1620,7 @@ type Finding struct {
 	Rating     *Rating              `json:"rating,omitempty"`
 	Reason     string               `json:"reason"`
 
-	// StaleAt When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the latest; when this limit applies, the value is exactly that time.
+	// StaleAt When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a departure or target aerodrome, evaluated before the departure refresh window (server setting, 2 h by default), ends at `etd_utc` minus that window at the latest; when this limit applies, the value is exactly that time.
 	StaleAt *time.Time     `json:"stale_at"`
 	SubType *RatingSubType `json:"sub_type,omitempty"`
 	Subject string         `json:"subject"`
