@@ -69,12 +69,12 @@ func TestEvaluate_ARunwayEndShowsAWindWhichMakesNoCheckWorse(t *testing.T) {
 		assert.Len(t, crosswindCheck.InputIDs, 2)
 		assert.Equal(t, "LZA1", crosswindCheck.Values["station_icao"])
 	})
-	t.Run("an older reference METAR", func(t *testing.T) {
+	t.Run("not a reference METAR beside a complete own one", func(t *testing.T) {
 		t.Parallel()
 		res := evaluateRunways(t, atClock(10, 0), true, reportsAt(t, now, ownHead+along, taf),
 			pinnedReport(t, now, "LZT2", "reference", "METAR LZT2 260850Z "+across, ""))
 
-		assert.Equal(t, briefing.RatingRed, runwayEnd31(t, res)["rating"])
+		assert.NotEqual(t, briefing.RatingRed, runwayEnd31(t, res)["rating"])
 	})
 	t.Run("a tailwind", func(t *testing.T) {
 		t.Parallel()
@@ -149,17 +149,17 @@ func TestEvaluate_AStrongerWindOfTheSameRatingIsShown(t *testing.T) {
 	// along runway 31, over the personal limit for the surface wind
 	const taf = "TAF LZA1 260800Z 2609/2712 31016KT 9999 FEW040"
 	stronger := func(icao string) string { return "METAR " + icao + " 260900Z 31022KT 9999 FEW040 10/02 Q1013" }
-	calmOwn := reportsAt(t, now, calmMetar, taf)
+	windless := reportsAt(t, now, ownHead+"/////KT 9999 FEW040 10/02 Q1013", taf)
 	for name, tc := range map[string]struct {
 		station string
 		reports []briefing.StationReportInput
 	}{
-		"a distant pin": {"LZT1", []briefing.StationReportInput{calmOwn, onlyMetar(t, "reference", true, stronger("LZT1"))}},
-		"a taf station while the own wind is incomplete": {"LZT1", []briefing.StationReportInput{
-			reportsAt(t, now, ownHead+"/////KT 9999 FEW040 10/02 Q1013", taf), onlyMetar(t, "taf", false, stronger("LZT1")),
+		"a distant pin": {"LZT1", []briefing.StationReportInput{
+			windless, onlyMetar(t, "reference", true, stronger("LZT1")),
 		}},
+		"a taf station": {"LZT1", []briefing.StationReportInput{windless, onlyMetar(t, "taf", false, stronger("LZT1"))}},
 		"an older reference METAR": {"LZT2", []briefing.StationReportInput{
-			calmOwn,
+			windless,
 			pinnedReport(t, now, "LZT2", "reference", strings.Replace(stronger("LZT2"), "0900Z", "0850Z", 1), ""),
 		}},
 	} {

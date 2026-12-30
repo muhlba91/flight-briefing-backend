@@ -218,48 +218,24 @@ func TestEvaluate_AStationWhichNeverGivesGreenDecidesOnlyTheChecksItMakesWorse(t
 
 	now := atClock(9, 15)
 	const other = "METAR LZT3 260900Z 11016KT 9999 FEW040 10/02 Q1013"
-	for name, tc := range map[string]struct {
-		own  string
-		role string
-		same []string
-		// stations are those of the checks which stay as without the other METAR
-		rating string
-	}{
-		"a distant pin": {
-			"31006KT", "reference",
-			[]string{rules.CheckCrosswind, rules.CheckGustSpread},
-			briefing.RatingGreen,
-		},
-		"a TAF station while the own wind is incomplete": {
-			"/////KT", "taf", []string{rules.CheckGustSpread}, briefing.RatingPurple,
-		},
-	} {
+	for name, role := range map[string]string{"a distant pin": "reference", "a TAF station": "taf"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			other := distantPin(t, now, tc.role, 200, other)
+			other := distantPin(t, now, role, 200, other)
 			other.Taf, other.TafFetched, other.TafRaw = nil, false, ""
 			other.Selected.Station.Reports = []string{"metar"}
 			res := evaluateDeparting(t,
-				reportsAt(t, now, ownHead+tc.own+" 9999 FEW040 10/02 Q1013",
+				reportsAt(t, now, ownHead+"/////KT 9999 FEW040 10/02 Q1013",
 					"TAF LZA1 260800Z 2609/2712 00000KT 9999 FEW040"), other)
 
 			assert.Equal(t, briefing.RatingAmber, ratingOf(t, res, rules.CheckSurfaceWind), name)
-			for _, check := range tc.same {
-				finding := findCheck(t, res.Findings, "LZA1", check)
-				assert.Equal(t, tc.rating, *finding.Rating, check)
-				assert.Equal(t, "LZA1", finding.Values["station_icao"], check)
-				assert.NotContains(t, finding.Reason, "LZT3", check)
-				assert.NotContains(t, finding.Values, "via_station", check)
-				if check != rules.CheckCrosswind {
-					assert.LessOrEqual(t, len(finding.InputIDs), 2, check)
-				}
-			}
-			if tc.rating == briefing.RatingGreen {
-				crosswindCheck := findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind)
-				assert.Equal(t, "31", crosswindCheck.Values["chosen_designator"])
-				assert.InDelta(t, 310, crosswindCheck.Values["wind_dir_true_deg"], 10)
-			}
+			gust := findCheck(t, res.Findings, "LZA1", rules.CheckGustSpread)
+			assert.Equal(t, briefing.RatingPurple, *gust.Rating, name)
+			assert.Equal(t, "LZA1", gust.Values["station_icao"], name)
+			assert.NotContains(t, gust.Reason, "LZT3", name)
+			assert.NotContains(t, gust.Values, "via_station", name)
+			assert.LessOrEqual(t, len(gust.InputIDs), 2, name)
 		})
 	}
 }

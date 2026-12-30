@@ -20,6 +20,8 @@ const (
 	metarWorsens
 	// metarWorsensHazards is metarWorsens without what the METAR cannot tell, as that makes no check worse.
 	metarWorsensHazards
+	// metarHazards lets only a red or amber rating of the METAR take part, never an incomplete one.
+	metarHazards
 	// metarNote leaves the METAR out of the rating.
 	metarNote
 )
@@ -33,6 +35,8 @@ func (u metarUsage) admits(rating string, subType *string, sensorMissing bool) b
 		return isEscalatingWeatherRating(rating)
 	case metarWorsensHazards:
 		return isEscalatingWeatherRating(rating) && (!sensorMissing || !isIncomplete(rating, deref(subType)))
+	case metarHazards:
+		return rating == RatingRed || rating == RatingAmber
 	case metarNote:
 	}
 	return false
@@ -76,27 +80,44 @@ func metarUse(wctx *aerodromeWeatherContext, pm preparedMetar, check string) met
 	if use == metarNote {
 		return use
 	}
+	if pm.selected.Category != weather.StationCategoryOwn && ownMetarComplete(wctx, check) {
+		return besideOwnUse(wctx, pm, check)
+	}
 	if pm.mode == metarModeEscalation {
 		use = escalationUse(wctx, pm, check)
 	} else if isThunderstormOrFreezing(check) && pm.metar.Elements.WeatherUnknown && anotherReportsWeather(wctx, pm) {
 		use = metarWorsensHazards
 	}
-	if !isTafStation(pm.selected) {
-		if isDistantPin(pm.selected) {
-			return max(use, metarWorsens)
-		}
-		if isReferenceGap(wctx, pm, check) {
-			return max(use, metarWorsensHazards)
-		}
-		return use
-	}
-	if !ownMetarComplete(wctx, check) {
+	if isTafStation(pm.selected) || isDistantPin(pm.selected) {
 		return max(use, metarWorsens)
 	}
-	if isThunderstormOrFreezing(check) {
+	return use
+}
+
+// besideOwnUse decides for the METAR of another station while the own one is complete for the check: its
+// thunderstorm and freezing precipitation still rate. From 2 h ahead the forecast station also makes a check worse
+// which a TAF can rate.
+func besideOwnUse(wctx *aerodromeWeatherContext, pm preparedMetar, check string) metarUsage {
+	switch {
+	case isThunderstormOrFreezing(check):
+		return metarHazards
+	// no TAF has a temperature or a dewpoint
+	case pm.mode == metarModeEscalation && check != rules.CheckDewpointSpread &&
+		givesForecast(wctx, pm.selected.Station.ICAO):
 		return metarWorsensHazards
+	default:
+		return metarNote
 	}
-	return metarNote
+}
+
+// givesForecast reports whether the TAF of the station may give the forecast: it is the one which stands in for the
+// window, or no TAF of another station covers it.
+func givesForecast(wctx *aerodromeWeatherContext, icao string) bool {
+	substitute := substituteTaf(wctx)
+	return (substitute == "" || substitute == icao) &&
+		slices.ContainsFunc(wctx.overlappingTafs, func(pt preparedTaf) bool {
+			return pt.selected.Station.ICAO == icao
+		})
 }
 
 func isThunderstormOrFreezing(check string) bool {
@@ -180,7 +201,7 @@ func listMissingSensors(wctx *aerodromeWeatherContext, minSpread float64) []NotC
 		if isTafStation(pm.selected) {
 			continue
 		}
-		if hasSpread && pm.metar.SpreadC == nil && metarUse(wctx, pm, rules.CheckDewpointSpread) != metarNote {
+		if hasSpread && pm.metar.SpreadC == nil {
 			list(pm.selected.Station.ICAO + " METAR without dewpoint")
 		}
 		for _, value := range []struct{ check, name string }{
@@ -188,7 +209,9 @@ func listMissingSensors(wctx *aerodromeWeatherContext, minSpread float64) []NotC
 			{rules.CheckSurfaceWind, "wind"},
 		} {
 			use := metarUse(wctx, pm, value.check)
-			counts := use != metarNote && (pm.mode == metarModeEscalation || use == metarWorsensHazards)
+			// what a reference station lacks is named also beside a complete own METAR, which leaves it out
+			counts := pm.mode == metarModeEscalation || use == metarWorsensHazards ||
+				use == metarNote && pm.selected.Category == weather.StationCategoryReference
 			if !counts || !sensorMissing(pm, value.check) {
 				continue
 			}
@@ -209,21 +232,6 @@ func rawWeather(el weather.Elements) string {
 		groups = append(groups, w.Raw)
 	}
 	return strings.Join(groups, " ")
-}
-
-// isReferenceGap reports whether the METAR of a reference station has nothing to add to a complete own one unless it
-// is worse: it is older, or lacks the wind for a wind check.
-func isReferenceGap(wctx *aerodromeWeatherContext, pm preparedMetar, check string) bool {
-	if pm.selected.Category != weather.StationCategoryReference || !ownMetarComplete(wctx, check) {
-		return false
-	}
-	if check == rules.CheckSurfaceWind && !isFullWind(pm.metar.Elements.Wind) {
-		return true
-	}
-	return slices.ContainsFunc(wctx.ratedMetars, func(own preparedMetar) bool {
-		return own.selected.Category == weather.StationCategoryOwn &&
-			pm.metar.IssuedAtUTC.Before(own.metar.IssuedAtUTC)
-	})
 }
 
 // ownMetarComplete reports whether the METAR of the aerodrome itself is current, read in full and gives the value

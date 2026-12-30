@@ -209,8 +209,10 @@ func TestEvaluate_AProxyWhichWorsensOneWindCheckChangesNoOther(t *testing.T) {
 
 	const stillTaf = "TAF LZA1 260800Z 2609/2712 00000KT 9999 FEW040"
 	now := atClock(9, 15)
-	without := evaluateAhead(t, reportsAt(t, now, calmMetar, stillTaf))
-	res := evaluateAhead(t, reportsAt(t, now, calmMetar, stillTaf),
+	// the own wind is incomplete, so that the proxy counts
+	const windless = ownHead + "/////KT 9999 FEW040 10/02 Q1013"
+	without := evaluateAhead(t, reportsAt(t, now, windless, stillTaf))
+	res := evaluateAhead(t, reportsAt(t, now, windless, stillTaf),
 		proxyMetar(t, tafHead+"11016KT 9999 FEW040 10/02 Q1013"))
 
 	assert.Equal(t, briefing.RatingAmber, ratingOf(t, res, rules.CheckSurfaceWind))

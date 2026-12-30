@@ -1,6 +1,7 @@
 package briefing
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,6 +36,7 @@ const (
 	capReasonSameTime     = "differing weather reports with the same issue time"
 	capReasonUnreadable   = "unreadable TAF"
 	capReasonUnknownGroup = "unrecognized group in weather report"
+	capReasonHazard       = "reported hazard without a check"
 
 	itemSameTime      = "further report with the same issue time"
 	conditionSameTime = "with the same issue time"
@@ -95,9 +97,9 @@ type aerodromeWeatherContext struct {
 	weatherGapCapReason string
 	// ownMetarDoubtful is set when a line of the METAR answer of the aerodrome itself cannot be read or trusted
 	ownMetarDoubtful bool
-	tafStations      []tafStationMetar
-	// tafStationCapReason bars green where the own METAR is not complete
-	tafStationCapReason    string
+	otherMetars      []otherMetar
+	// otherMetarCapReason bars green where the own METAR is not complete
+	otherMetarCapReason    string
 	metarStaleAfterMinutes int
 }
 
@@ -208,8 +210,8 @@ func prepareAerodromeWeather(
 		sr.MetarFetchErr, sr.MetarParseErr = classifyReportErrors(sr.MetarFetchErr, sr.MetarParseErr)
 		sr.TafFetchErr, sr.TafParseErr = classifyReportErrors(sr.TafFetchErr, sr.TafParseErr)
 		if sr.MetarFetched || sr.Selected.Station.SupportsReport(sourceMetar) {
-			if isTafStation(sr.Selected) {
-				processTafStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
+			if sr.Selected.Category != weather.StationCategoryOwn {
+				processOtherMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
 			} else {
 				processStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
 			}
@@ -732,6 +734,12 @@ func recordUnknownMetarTokens(wctx *aerodromeWeatherContext, stICAO string, m *w
 	return hasUnknown
 }
 
+// isRunwayShear reports whether a group is wind shear on a runway, which concerns that aerodrome only. The low-level
+// wind shear of a TAF has no space.
+func isRunwayShear(group string) bool {
+	return strings.HasPrefix(group, "WS ")
+}
+
 // recordUnratedHazards lists the hazards of a report which counts for the flight window and which no check rates. They
 // bar green.
 func recordUnratedHazards(wctx *aerodromeWeatherContext, stICAO, source string, groups []string) {
@@ -744,7 +752,12 @@ func recordUnratedHazards(wctx *aerodromeWeatherContext, stICAO, source string, 
 	if len(listed) == 0 {
 		return
 	}
-	wctx.hasUnratedHazards = true
+	other := source == sourceMetar && stICAO != wctx.aerodrome.Aerodrome.ICAO
+	if other && !slices.ContainsFunc(listed, func(group string) bool { return !isRunwayShear(group) }) {
+		wctx.otherMetarCapReason = cmp.Or(wctx.otherMetarCapReason, capReasonHazard)
+	} else {
+		wctx.hasUnratedHazards = true
+	}
 	item := fmt.Sprintf("%s %s: %s", stICAO, strings.ToUpper(source), strings.Join(listed, ", "))
 	// reports with the same issue time can name the same hazards
 	if slices.ContainsFunc(wctx.notChecked, func(n NotCheckedItem) bool { return n.Item == item }) {
@@ -1017,7 +1030,7 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 	case wctx.failedCapReason != "":
 		wctx.weatherGapCapReason = wctx.failedCapReason
 	case wctx.hasUnratedHazards:
-		wctx.weatherGapCapReason = "reported hazard without a check"
+		wctx.weatherGapCapReason = capReasonHazard
 	case wctx.hasUnknownTokens:
 		wctx.weatherGapCapReason = capReasonUnknownGroup
 	case wctx.requiresCurrentMetar && !wctx.hasCurrentOwnOrRefMet:
@@ -1073,7 +1086,7 @@ func recordFailedInputs(wctx *aerodromeWeatherContext) {
 }
 
 func resolveCoveringTaf(wctx *aerodromeWeatherContext) {
-	// determine TAF coverage: own first, then nearest-to-furthest reference station
+	// determine TAF coverage: own first, then a TAF which stands in for it
 	for _, pt := range wctx.overlappingTafs {
 		if pt.coversWindow && pt.selected.Category == weather.StationCategoryOwn {
 			wctx.hasCoveringTaf = true
@@ -1081,20 +1094,26 @@ func resolveCoveringTaf(wctx *aerodromeWeatherContext) {
 			return
 		}
 	}
+	if substitute := substituteTaf(wctx); substitute != "" {
+		wctx.hasCoveringTaf = true
+		wctx.tafSubstitute = substitute
+	}
+}
+
+// substituteTaf names the station whose TAF covers the window for the aerodrome: the nearest reference station, then
+// a distant pin. It is empty without one.
+func substituteTaf(wctx *aerodromeWeatherContext) string {
 	for _, pt := range wctx.overlappingTafs {
 		if pt.coversWindow && pt.selected.Category == weather.StationCategoryReference {
-			wctx.hasCoveringTaf = true
-			wctx.tafSubstitute = pt.selected.Station.ICAO
-			return
+			return pt.selected.Station.ICAO
 		}
 	}
 	for _, pt := range wctx.overlappingTafs {
 		if pt.coversWindow && pt.distantCovers {
-			wctx.hasCoveringTaf = true
-			wctx.tafSubstitute = pt.selected.Station.ICAO
-			return
+			return pt.selected.Station.ICAO
 		}
 	}
+	return ""
 }
 
 func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
@@ -1108,7 +1127,8 @@ func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
 		if !isDistantCategory(pm.selected.Category) {
 			allDistant = false
 		}
-		if pm.hasUnknownToks {
+		// those of another station bar green per check
+		if pm.hasUnknownToks && pm.selected.Category == weather.StationCategoryOwn {
 			wctx.hasUnknownTokens = true
 		}
 	}
