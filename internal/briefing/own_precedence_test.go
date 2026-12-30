@@ -85,9 +85,14 @@ func TestEvaluate_ACompleteOwnMetarKeepsOtherMetarsFromRating(t *testing.T) {
 			assert.Equal(t,
 				findCheck(t, alone.Findings, "LZA1", rules.CheckCrosswind).Values["runway_ends"],
 				findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind).Values["runway_ends"], category)
-			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			notes := notesOf(res, briefing.NoteIDOtherStationReport)
+			// a distant proxy is noted for dangerous weather only
+			if category == weather.StationCategoryDistantProxy {
+				assert.Empty(t, notes, category)
+				return
+			}
 			require.Len(t, notes, 1, category)
-			assert.Contains(t, notes[0].Reason, "Report of LZT2, 0900Z: ", category)
+			assert.Contains(t, notes[0].Reason, "Report of LZT2 (8 NM), 0900Z: ", category)
 			for _, want := range []string{"fog", "ceiling 200 ft", "over the red limit", "spread 0.0 C"} {
 				assert.Contains(t, strings.ToLower(notes[0].Reason), strings.ToLower(want), category)
 			}
@@ -166,7 +171,7 @@ func TestEvaluate_WhatAnotherMetarCannotTellSetsNoCapBesideACompleteOwnOne(t *te
 			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf), neighbour)
 
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
-			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			notes := notesOf(res, briefing.NoteIDOtherStationReport)
 			require.Len(t, notes, 1, name)
 			assert.Contains(t, notes[0].Reason, tc.want, name)
 			assert.Contains(t, notCheckedText(res), "LZT2", name)
@@ -222,7 +227,7 @@ func TestEvaluate_TheForecastStationMetarWorsensFrom2To3Hours(t *testing.T) {
 			assert.Equal(t, briefing.RatingRed, ratingOf(t, res, rules.CheckCeiling), name)
 			// no TAF has a dewpoint, so the own METAR keeps that check
 			assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, rules.CheckDewpointSpread), name)
-			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			notes := notesOf(res, briefing.NoteIDOtherStationReport)
 			require.Len(t, notes, 1, name)
 			assert.Contains(t, notes[0].Reason, "spread 0.0 C", name)
 			assert.NotContains(t, strings.ToLower(notes[0].Reason), "fog", name)

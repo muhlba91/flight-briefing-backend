@@ -74,11 +74,13 @@ type aerodromeWeatherContext struct {
 	overlappingTafs []preparedTaf
 	// afterStart and afterEnd bound the time shortly after the window of a departure or quick check, zero elsewhere.
 	// Only red conditions of afterMetars and afterTafs count.
-	afterStart            time.Time
-	afterEnd              time.Time
-	afterMetars           []preparedMetar
-	afterTafs             []preparedTaf
-	unratedMetars         []unratedMetar
+	afterStart    time.Time
+	afterEnd      time.Time
+	afterMetars   []preparedMetar
+	afterTafs     []preparedTaf
+	unratedMetars []unratedMetar
+	// ignoredMetars are those of distant proxies which do not count for the arrival
+	ignoredMetars         []preparedMetar
 	hasCoveringTaf        bool
 	tafSubstitute         string
 	maxElevDiffFt         int
@@ -497,18 +499,74 @@ func processStationMetar(
 
 	rec.Status = InputStatusOK
 	wctx.inputs = append(wctx.inputs, rec)
-	if !counts {
-		wctx.unratedMetars = append(wctx.unratedMetars, unrated)
+	recordReports(wctx, unrated, ad, staleAt, use, mode, thresholds)
+	return inputID
+}
+
+// recordReports takes a current METAR into the rating, or keeps it for the note on what does not rate.
+func recordReports(
+	wctx *aerodromeWeatherContext,
+	m unratedMetar,
+	ad AerodromeEvalInput,
+	staleAt time.Time,
+	use metarUsage,
+	mode metarEvalMode,
+	thresholds weather.TafThresholds,
+) {
+	counts := use != metarNote
+	if !counts && mode == metarModeContextOnly {
+		wctx.unratedMetars = append(wctx.unratedMetars, m)
 	}
 
 	// which of several reports with one issue time holds is unknown: the hazards of all count
-	for _, metar := range reports {
-		hasUnknown := recordUnknownMetarTokens(wctx, stICAO, metar)
-		if counts {
-			recordRatedMetar(wctx, inputID, st, metar, ad, staleAt, hasUnknown, use, mode, thresholds)
+	for _, metar := range m.reports {
+		hasUnknown := recordUnknownMetarTokens(wctx, m.station.Station.ICAO, metar)
+		switch {
+		case counts:
+			recordRatedMetar(wctx, m.inputID, m.station, metar, ad, staleAt, hasUnknown, use, mode, thresholds)
+		// before the arrival a METAR is left out only for its distance, else because it is early
+		case mode != metarModeContextOnly:
+			keepIgnoredMetar(wctx, m.inputID, m.station, metar, ad, thresholds)
 		}
 	}
-	return inputID
+}
+
+// keepIgnoredMetar remembers an ignored METAR with its trends over the window, for the dangerous weather in its note.
+func keepIgnoredMetar(
+	wctx *aerodromeWeatherContext,
+	inputID uuid.UUID,
+	st weather.SelectedStation,
+	metar *weather.Metar,
+	ad AerodromeEvalInput,
+	thresholds weather.TafThresholds,
+) {
+	eval, err := evaluateStationMetar(st, metar, ad, thresholds)
+	if err != nil {
+		return
+	}
+	wctx.ignoredMetars = append(wctx.ignoredMetars, preparedMetar{
+		inputID: inputID, selected: st, metar: metar, eval: eval,
+	})
+}
+
+// evaluateStationMetar rates a METAR and its trends over the window of the aerodrome.
+func evaluateStationMetar(
+	st weather.SelectedStation,
+	metar *weather.Metar,
+	ad AerodromeEvalInput,
+	thresholds weather.TafThresholds,
+) (weather.MetarEvalResult, error) {
+	return weather.EvaluateMetarWithTrendsAt(weather.MetarEvalInput{
+		Metar:          metar,
+		WindowStartUTC: ad.WindowStart.UTC(),
+		WindowEndUTC:   ad.WindowEnd.UTC(),
+		CoreStartUTC:   ad.CoreStart.UTC(),
+		CoreEndUTC:     ad.CoreEnd.UTC(),
+		StationElevFt:  st.Station.ElevationFt,
+		FieldElevFt:    ad.Aerodrome.ElevationFt,
+		IsOwnStation:   st.Category == weather.StationCategoryOwn,
+		Thresholds:     thresholds,
+	})
 }
 
 // markDoubtfulOwnMetar remembers an answer for the aerodrome itself whose chosen line may not be the one which holds.
@@ -560,17 +618,7 @@ func recordRatedMetar(
 	stICAO := st.Station.ICAO
 	cat := st.Category
 
-	evalRes, evalErr := weather.EvaluateMetarWithTrendsAt(weather.MetarEvalInput{
-		Metar:          metar,
-		WindowStartUTC: ad.WindowStart.UTC(),
-		WindowEndUTC:   ad.WindowEnd.UTC(),
-		CoreStartUTC:   ad.CoreStart.UTC(),
-		CoreEndUTC:     ad.CoreEnd.UTC(),
-		StationElevFt:  st.Station.ElevationFt,
-		FieldElevFt:    ad.Aerodrome.ElevationFt,
-		IsOwnStation:   cat == weather.StationCategoryOwn,
-		Thresholds:     thresholds,
-	})
+	evalRes, evalErr := evaluateStationMetar(st, metar, ad, thresholds)
 	if evalErr != nil {
 		return
 	}

@@ -245,7 +245,7 @@ func TestEvaluate_AReferenceMetarRatesNoCheckBesideACompleteOwnOne(t *testing.T)
 			assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, tc.check), name)
 			// a missing value is no hazard, so it is only listed as unchecked
 			said := []string{notCheckedText(res)}
-			for _, note := range notesOf(res, briefing.NoteIDTafStationMetar) {
+			for _, note := range notesOf(res, briefing.NoteIDOtherStationReport) {
 				said = append(said, note.Reason)
 			}
 			assert.Contains(t, strings.Join(said, "\n"), "LZT2", name)

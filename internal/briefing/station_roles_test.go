@@ -104,7 +104,7 @@ func TestEvaluate_TheMetarOfATafStationIsANoteBesideACompleteOwnOne(t *testing.T
 			for _, f := range res.Findings {
 				assert.NotContains(t, f.Values, "via_station", name)
 			}
-			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			notes := notesOf(res, briefing.NoteIDOtherStationReport)
 			if tc.want == "" {
 				assert.Empty(t, notes, name)
 				return
@@ -112,7 +112,7 @@ func TestEvaluate_TheMetarOfATafStationIsANoteBesideACompleteOwnOne(t *testing.T
 			require.Len(t, notes, 1, name)
 			assert.Nil(t, notes[0].Rating, name)
 			assert.Equal(t, "LZT1", notes[0].Values["station_icao"], name)
-			assert.Contains(t, notes[0].Reason, "Report of LZT1, 0900Z, used for its forecast: ", name)
+			assert.Contains(t, notes[0].Reason, "Report of LZT1 (8 NM), 0900Z: ", name)
 			assert.Contains(t, notes[0].Reason, tc.want+". Not part of the rating.", name)
 			assert.Len(t, notes[0].InputIDs, 1, name)
 		})
@@ -135,7 +135,7 @@ func TestEvaluate_ReportsOfATafStationWhichCannotBeReadSetNoCapBesideACompleteOw
 
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
 			assert.Contains(t, notCheckedText(res), "LZT1", name)
-			require.Len(t, notesOf(res, briefing.NoteIDTafStationMetar), 1, name)
+			require.Len(t, notesOf(res, briefing.NoteIDOtherStationReport), 1, name)
 
 			// without the own report the same answer bars green
 			now := atClock(9, 15)
@@ -247,7 +247,7 @@ func TestEvaluate_ATafStationIsNoCurrentLocalMetar(t *testing.T) {
 			res := evaluateDeparting(t, reports...)
 
 			assert.Empty(t, greenWeatherChecks(res), name)
-			assert.Empty(t, notesOf(res, briefing.NoteIDTafStationMetar), name)
+			assert.Empty(t, notesOf(res, briefing.NoteIDOtherStationReport), name)
 		})
 	}
 }
@@ -318,7 +318,7 @@ func TestEvaluate_TheNoteOfATafStationCoversTrendsAndObscurations(t *testing.T) 
 			res := evaluateWithTafStation(t, calmMetar, tafHead+tc.groups)
 
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
-			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			notes := notesOf(res, briefing.NoteIDOtherStationReport)
 			require.Len(t, notes, 1, name)
 			for _, want := range tc.want {
 				assert.Contains(t, strings.ToLower(notes[0].Reason), strings.ToLower(want), name)
