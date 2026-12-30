@@ -187,6 +187,8 @@ func TestEvaluate_TheWindAfterTheWindowKeepsTheRunwaysOfTheWindow(t *testing.T) 
 	const later = " FM261050 36030KT 9999 FEW040"
 	const own = "TAF LZA1 260800Z 2609/2712 31018KT 9999 FEW040"
 	const reference = "TAF LZA9 260800Z 2609/2712 31006KT 9999 FEW040"
+	// ends before the time after the window does, so that the other TAF counts there
+	const short = "TAF LZA1 260800Z 2609/2611 31018KT 9999 FEW040"
 
 	for name, tc := range map[string]struct {
 		window, after []briefing.StationReportInput
@@ -198,8 +200,8 @@ func TestEvaluate_TheWindAfterTheWindowKeepsTheRunwaysOfTheWindow(t *testing.T) 
 			"LZA1 TAF",
 		},
 		"the report of another station": {
-			[]briefing.StationReportInput{tafReport(now, own), referenceTafReport(now, reference)},
-			[]briefing.StationReportInput{tafReport(now, own), referenceTafReport(now, reference+later)},
+			[]briefing.StationReportInput{tafReport(now, short), referenceTafReport(now, reference)},
+			[]briefing.StationReportInput{tafReport(now, short), referenceTafReport(now, reference+later)},
 			"LZA9 TAF",
 		},
 	} {

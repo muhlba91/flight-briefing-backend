@@ -97,9 +97,13 @@ type aerodromeWeatherContext struct {
 	weatherGapCapReason string
 	// ownMetarDoubtful is set when a line of the METAR answer of the aerodrome itself cannot be read or trusted
 	ownMetarDoubtful bool
-	otherMetars      []otherMetar
-	// otherMetarCapReason bars green where the own METAR is not complete
+	otherMetars      []otherReport
+	otherTafs        []otherReport
+	// ownTafDoubtful is set when a TAF of the aerodrome itself cannot be read or trusted
+	ownTafDoubtful bool
+	// otherMetarCapReason and otherTafCapReason bar green where the own report is not complete
 	otherMetarCapReason    string
+	otherTafCapReason      string
 	metarStaleAfterMinutes int
 }
 
@@ -209,20 +213,37 @@ func prepareAerodromeWeather(
 	for _, sr := range ad.Stations {
 		sr.MetarFetchErr, sr.MetarParseErr = classifyReportErrors(sr.MetarFetchErr, sr.MetarParseErr)
 		sr.TafFetchErr, sr.TafParseErr = classifyReportErrors(sr.TafFetchErr, sr.TafParseErr)
-		if sr.MetarFetched || sr.Selected.Station.SupportsReport(sourceMetar) {
-			if sr.Selected.Category != weather.StationCategoryOwn {
-				processOtherMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
-			} else {
-				processStationMetar(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
-			}
-		}
-		if sr.TafFetched || sr.Selected.Station.SupportsReport(sourceTaf) {
-			processStationTaf(&wctx, sr, ad, in.NowUTC, tafThresholds)
-		}
+		processStationReports(&wctx, sr, ad, in.NowUTC, mode, tafThresholds)
 	}
 
 	finalizeWeatherContext(&wctx)
 	return wctx
+}
+
+// processStationReports processes the METAR and the TAF of a station, apart for the aerodrome itself and any other.
+func processStationReports(
+	wctx *aerodromeWeatherContext,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	mode metarEvalMode,
+	thresholds weather.TafThresholds,
+) {
+	own := sr.Selected.Category == weather.StationCategoryOwn
+	if sr.MetarFetched || sr.Selected.Station.SupportsReport(sourceMetar) {
+		if own {
+			processStationMetar(wctx, sr, ad, nowUTC, mode, thresholds)
+		} else {
+			processOtherMetar(wctx, sr, ad, nowUTC, mode, thresholds)
+		}
+	}
+	if sr.TafFetched || sr.Selected.Station.SupportsReport(sourceTaf) {
+		if own {
+			processOwnTaf(wctx, sr, ad, nowUTC, thresholds)
+		} else {
+			processOtherTaf(wctx, sr, ad, nowUTC, thresholds)
+		}
+	}
 }
 
 // classifyReportErrors makes a fetch error for invalid characters a parse error: the answer arrived, so it prevents
@@ -772,14 +793,14 @@ func processStationTaf(
 	ad AerodromeEvalInput,
 	nowUTC time.Time,
 	thresholds weather.TafThresholds,
-) {
+) uuid.UUID {
 	inputID := mustUUIDv7()
 	st := sr.Selected
 	stICAO := st.Station.ICAO
 	rec := newStationSnapshotInput(inputID, sourceTaf, ad.Aerodrome.ICAO, st, sr.TafFetchedAt, nowUTC)
 
 	if recordStationFetchOrParseFailure(wctx, rec, stICAO, sourceTaf, sr.TafFetchErr, sr.TafParseErr, sr.TafRaw) {
-		return
+		return inputID
 	}
 	// before the checks of the chosen report, so that the gap is listed also when that one is stale or NIL
 	recordSkippedTafs(wctx, stICAO, sr.Taf)
@@ -794,7 +815,7 @@ func processStationTaf(
 			wctx.hasUnknownTokens = true
 		}
 		handleMissingTaf(wctx, &rec, st, ad, nowUTC)
-		return
+		return inputID
 	}
 
 	raw := sr.Taf.RawText
@@ -816,7 +837,7 @@ func processStationTaf(
 		rec.Status = InputStatusStale
 		wctx.inputs = append(wctx.inputs, rec)
 		recordMissingInput(wctx, stICAO, sourceTaf, InputStatusStale, nil)
-		return
+		return inputID
 	}
 
 	rec.Status = InputStatusOK
@@ -830,6 +851,7 @@ func processStationTaf(
 			rateStationTaf(wctx, inputID, st, taf, ambiguous || future, ad, nowUTC, thresholds)
 		}
 	}
+	return inputID
 }
 
 // rateStationTaf rates one forecast of a station. An untrusted TAF keeps its hazards, but covers nothing.
@@ -1137,7 +1159,7 @@ func summarizeWeatherSources(wctx *aerodromeWeatherContext) {
 		if !isDistantCategory(pt.selected.Category) || pt.distantCovers {
 			allDistant = false
 		}
-		if pt.hasUnknownToks {
+		if pt.hasUnknownToks && pt.selected.Category == weather.StationCategoryOwn {
 			wctx.hasUnknownTokens = true
 		}
 	}
@@ -1258,8 +1280,9 @@ func evaluateCeilingCheck(
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
-		cand := rateTafCeiling(pt, wctx.hasCoveringTaf)
-		merged = mergeWeatherCandidate(merged, cand)
+		if cand := rateTafCeiling(pt, wctx.hasCoveringTaf); tafCounts(wctx, pt, rules.CheckCeiling, cand.rating) {
+			merged = mergeWeatherCandidate(merged, cand)
+		}
 	}
 
 	if merged == nil {
@@ -1422,8 +1445,9 @@ func evaluateVisibilityCheck(wctx *aerodromeWeatherContext, in EvalInput) Findin
 		merged = mergeWeatherCandidate(merged, cand)
 	}
 	for _, pt := range wctx.overlappingTafs {
-		cand := rateTafVisibility(pt, wctx.hasCoveringTaf)
-		merged = mergeWeatherCandidate(merged, cand)
+		if cand := rateTafVisibility(pt, wctx.hasCoveringTaf); tafCounts(wctx, pt, rules.CheckVisibility, cand.rating) {
+			merged = mergeWeatherCandidate(merged, cand)
+		}
 	}
 
 	if merged == nil {
@@ -1560,7 +1584,9 @@ func evaluateHazardCheck(
 	}
 	for _, pt := range wctx.overlappingTafs {
 		cand := rateTafCategorical(pt, effectiveTafCheckRating(pt, selectTaf(pt.eval), wctx.hasCoveringTaf))
-		merged = mergeWeatherCandidate(merged, cand)
+		if tafCounts(wctx, pt, checkCode, cand.rating) {
+			merged = mergeWeatherCandidate(merged, cand)
+		}
 	}
 
 	if merged == nil {

@@ -294,6 +294,11 @@ func evaluateAerodrome(
 		return nil, nil, nil, nil, stationNotesErr
 	}
 	notes = append(notes, stationNotes...)
+	forecastNotes, forecastNotesErr := reportOtherTafs(&wctx, in)
+	if forecastNotesErr != nil {
+		return nil, nil, nil, nil, forecastNotesErr
+	}
+	notes = append(notes, forecastNotes...)
 	notChecked = append(notChecked, listMissingSensors(&wctx, in.Minima.Data.TempDewpointSpreadGreenMinC)...)
 
 	endGreenAtDeparturePhase(findings, ad, in)
