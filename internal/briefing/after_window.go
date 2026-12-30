@@ -117,6 +117,22 @@ func mergeAfterWindow(
 	return merged
 }
 
+// ratesHazardAfter reports whether the report of the input makes thunderstorm or freezing precipitation amber shortly
+// after the window, by the same rule as mergeAfterWindow.
+func ratesHazardAfter(wctx *aerodromeWeatherContext, inputID uuid.UUID) bool {
+	metar := slices.ContainsFunc(wctx.afterMetars, func(pm preparedMetar) bool {
+		return pm.inputID == inputID &&
+			(metarUse(wctx, pm, rules.CheckThunderstorm) != metarNote && pm.eval.Thunderstorm.Rating == RatingRed ||
+				metarUse(wctx, pm, rules.CheckFreezingPrecip) != metarNote && pm.eval.FreezingPrecip.Rating == RatingRed)
+	})
+	return metar || slices.ContainsFunc(wctx.afterTafs, func(pt preparedTaf) bool {
+		ts, fz := pt.eval.Thunderstorm.Rating, pt.eval.FreezingPrecip.Rating
+		return pt.inputID == inputID &&
+			(ts == RatingRed && tafCountsAfter(wctx, pt, rules.CheckThunderstorm, ts) ||
+				fz == RatingRed && tafCountsAfter(wctx, pt, rules.CheckFreezingPrecip, fz))
+	})
+}
+
 // windSource is the report which made a wind check worse.
 type windSource struct {
 	inputID uuid.UUID
@@ -251,7 +267,6 @@ func afterMetarWinds(wctx *aerodromeWeatherContext, pm preparedMetar) []crosswin
 	return afterMetarTrendWinds(pm)
 }
 
-// afterMetarTrendWinds are the winds of the trends of a METAR shortly after the window.
 func afterMetarTrendWinds(pm preparedMetar) []crosswind.WindInput {
 	cases := make([]crosswind.WindInput, 0, len(pm.eval.TrendWinds))
 	for _, tw := range pm.eval.TrendWinds {
@@ -263,7 +278,6 @@ func afterMetarTrendWinds(pm preparedMetar) []crosswind.WindInput {
 	return cases
 }
 
-// countingAfterTafWinds are afterTafWinds of a TAF whose wind rates there.
 func countingAfterTafWinds(pt preparedTaf, wctx *aerodromeWeatherContext) []crosswind.WindInput {
 	if !tafCountsAfter(wctx, pt, rules.CheckSurfaceWind, "") {
 		return nil

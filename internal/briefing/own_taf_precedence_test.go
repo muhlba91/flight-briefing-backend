@@ -30,10 +30,10 @@ func TestEvaluate_ACompleteOwnTafKeepsOtherTafsFromRating(t *testing.T) {
 	t.Parallel()
 
 	now := atClock(9, 15)
-	for name, neighbour := range map[string]briefing.StationReportInput{
-		"reference":     neighbourReport(t, weather.StationCategoryReference, "", badTaf),
-		"distant pin":   neighbourReport(t, weather.StationCategoryDistantPin, "", badTaf),
-		"distant proxy": neighbourReport(t, weather.StationCategoryDistantProxy, "", badTaf),
+	for name, neighbor := range map[string]briefing.StationReportInput{
+		"reference":     neighborReport(t, weather.StationCategoryReference, "", badTaf),
+		"distant pin":   neighborReport(t, weather.StationCategoryDistantPin, "", badTaf),
+		"distant proxy": neighborReport(t, weather.StationCategoryDistantProxy, "", badTaf),
 		"pinned taf":    pinnedReport(t, now, "LZT2", "taf", "", badTaf),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -41,7 +41,7 @@ func TestEvaluate_ACompleteOwnTafKeepsOtherTafsFromRating(t *testing.T) {
 
 			own := reportsAt(t, now, calmMetar, calmTaf)
 			alone := evaluateDeparting(t, own)
-			res := evaluateDeparting(t, own, neighbour)
+			res := evaluateDeparting(t, own, neighbor)
 
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
 			for _, check := range tafChecks() {
@@ -99,7 +99,7 @@ func TestEvaluate_AnIncompleteOwnTafLeavesOtherTafsRating(t *testing.T) {
 			t.Parallel()
 
 			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, tc.taf),
-				neighbourReport(t, weather.StationCategoryReference, "", badTaf))
+				neighborReport(t, weather.StationCategoryReference, "", badTaf))
 
 			assert.Equal(t, briefing.RatingRed, ratingOf(t, res, tc.check), name)
 		})
@@ -110,7 +110,7 @@ func TestEvaluate_AnIncompleteOwnTafCountsPerCheck(t *testing.T) {
 	t.Parallel()
 
 	res := evaluateDeparting(t, reportsAt(t, atClock(9, 15), calmMetar, ownTafHead+"31006KT 9999 BKN///"),
-		neighbourReport(t, weather.StationCategoryReference, "", badTaf))
+		neighborReport(t, weather.StationCategoryReference, "", badTaf))
 
 	assert.Equal(t, briefing.RatingRed, ratingOf(t, res, rules.CheckCeiling))
 	assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, rules.CheckVisibility))
@@ -126,7 +126,7 @@ func TestEvaluate_OwnTafsCoverTheWindowTogether(t *testing.T) {
 	second.Selected.Station.Reports = []string{"taf"}
 
 	res := evaluateDeparting(t, first, second,
-		neighbourReport(t, weather.StationCategoryReference, "", badTaf))
+		neighborReport(t, weather.StationCategoryReference, "", badTaf))
 
 	for _, check := range tafChecks() {
 		assert.NotEqual(t, briefing.RatingRed, ratingOf(t, res, check), check)
@@ -152,7 +152,7 @@ func TestEvaluate_HazardsOfAnotherTafCountBesideACompleteOwnOne(t *testing.T) {
 			t.Parallel()
 
 			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf),
-				neighbourReport(t, weather.StationCategoryReference, "", otherTaf+tc.groups))
+				neighborReport(t, weather.StationCategoryReference, "", otherTaf+tc.groups))
 
 			assert.Equal(t, tc.want, ratingOf(t, res, tc.check), name)
 			assert.NotEqual(t, briefing.RatingGreen, res.Overall.Rating, name)
@@ -176,7 +176,7 @@ func TestEvaluate_WhatAnotherTafCannotTellSetsNoCapBesideACompleteOwnOne(t *test
 			t.Parallel()
 
 			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf),
-				neighbourReport(t, weather.StationCategoryReference, "", taf))
+				neighborReport(t, weather.StationCategoryReference, "", taf))
 
 			for _, check := range tafChecks() {
 				assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, check), "%s %s", name, check)
@@ -195,7 +195,7 @@ func TestEvaluate_TheForecastStationsFrom2To3HoursFollowTheOwnTaf(t *testing.T) 
 	now := atClock(9, 15)
 	etd := atClock(11, 45)
 	const fog = "31006KT 0300 FG OVC002 02/02 Q1013"
-	covering := neighbourReport(t, weather.StationCategoryReference, neighbourHead+calmGroups, neighbourTaf)
+	covering := neighborReport(t, weather.StationCategoryReference, neighborHead+calmGroups, neighborTaf)
 	foggy := pinnedReport(t, now, "LZT1", "reference", tafHead+fog, "TAF LZT1 260800Z 2609/2712 31006KT 9999 FEW040")
 	short := pinnedReport(t, now, "LZT1", "reference", tafHead+fog, "TAF LZT1 260800Z 2609/2612 31006KT 9999 FEW040")
 	for name, tc := range map[string]struct {
@@ -214,10 +214,6 @@ func TestEvaluate_TheForecastStationsFrom2To3HoursFollowTheOwnTaf(t *testing.T) 
 				reportsAt(t, now, calmMetar, tc.own), covering, tc.station))
 			require.NoError(t, err)
 
-			if tc.want == briefing.RatingPurple {
-				assert.NotEqual(t, briefing.RatingRed, ratingOf(t, res, rules.CheckVisibility), name)
-				return
-			}
 			assert.Equal(t, tc.want, ratingOf(t, res, rules.CheckVisibility), name)
 		})
 	}
@@ -229,18 +225,18 @@ func TestEvaluate_AnotherReportShortlyAfterTheWindowIsNoted(t *testing.T) {
 	now := atClock(9, 15)
 	const after = "31030KT 0300 FG"
 	for name, tc := range map[string]struct {
-		neighbour briefing.StationReportInput
-		noteID    string
+		neighbor briefing.StationReportInput
+		noteID   string
 	}{
-		"METAR trend": {neighbourReport(t, weather.StationCategoryReference,
+		"METAR trend": {neighborReport(t, weather.StationCategoryReference,
 			"METAR LZT2 260910Z "+calmGroups+" TEMPO FM1105 "+after, ""), briefing.NoteIDOtherStationReport},
-		"TAF": {neighbourReport(t, weather.StationCategoryReference, "",
+		"TAF": {neighborReport(t, weather.StationCategoryReference, "",
 			otherTaf+"31006KT 9999 FEW040 TEMPO 2611/2612 "+after), briefing.NoteIDOtherStationForecast},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf), tc.neighbour)
+			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf), tc.neighbor)
 
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
 			notes := notesOf(res, tc.noteID)
@@ -257,7 +253,7 @@ func TestEvaluate_AnotherTafRatesAfterTheWindowWhereTheOwnOneDoesNotReach(t *tes
 	// the window ends 1100Z, the own TAF then too
 	res := evaluateDeparting(t,
 		reportsAt(t, atClock(9, 15), calmMetar, "TAF LZA1 260800Z 2609/2611 31006KT 9999 FEW040"),
-		neighbourReport(t, weather.StationCategoryReference, "",
+		neighborReport(t, weather.StationCategoryReference, "",
 			otherTaf+"31006KT 9999 FEW040 TEMPO 2611/2612 31030KT"))
 
 	assert.Equal(t, briefing.RatingAmber, ratingOf(t, res, rules.CheckSurfaceWind))
@@ -268,7 +264,7 @@ func TestEvaluate_TheFogOfAnotherTafHidesNoOwnFogAfterTheWindow(t *testing.T) {
 
 	res := evaluateDeparting(t,
 		reportsAt(t, atClock(9, 15), calmMetar, calmTaf+" TEMPO 2611/2612 FG"),
-		neighbourReport(t, weather.StationCategoryReference, "",
+		neighborReport(t, weather.StationCategoryReference, "",
 			otherTaf+"31006KT 9999 FEW040 TEMPO 2610/2611 0300 FG"))
 
 	notes := notesOf(res, briefing.NoteIDAfterWindowHazard)

@@ -1,6 +1,7 @@
 package briefing_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,7 +12,6 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
-// noteOf is the one note of its kind.
 func noteOf(t *testing.T, res briefing.EvalResult, noteID string) briefing.Finding {
 	t.Helper()
 	notes := notesOf(res, noteID)
@@ -23,14 +23,14 @@ func noteOf(t *testing.T, res briefing.EvalResult, noteID string) briefing.Findi
 func besideOwn(t *testing.T, category, metar, taf string) briefing.EvalResult {
 	t.Helper()
 	return evaluateDeparting(t, reportsAt(t, atClock(9, 15), calmMetar, calmTaf),
-		neighbourReport(t, category, metar, taf))
+		neighborReport(t, category, metar, taf))
 }
 
 func TestEvaluate_TheNoteOfAnotherStationNamesItsDistanceAndConditions(t *testing.T) {
 	t.Parallel()
 
 	res := besideOwn(t, weather.StationCategoryReference,
-		neighbourHead+"31006KT 0300 FZFG FEW040 02/02 Q1013", "")
+		neighborHead+"31006KT 0300 FZFG FEW040 02/02 Q1013", "")
 
 	note := noteOf(t, res, briefing.NoteIDOtherStationReport)
 	assert.Equal(t,
@@ -51,15 +51,15 @@ func TestEvaluate_HazardsInANoteSayThatOnlyTheyCount(t *testing.T) {
 		want       string
 	}{
 		"METAR": {
-			neighbourHead + "31006KT 0300 TSRA FEW040CB 10/02 Q1013", "", briefing.NoteIDOtherStationReport,
+			neighborHead + "31006KT 0300 TSRA FEW040CB 10/02 Q1013", "", briefing.NoteIDOtherStationReport,
 			"Report of LZT2 (8 NM), 0900Z: Thunderstorm, visibility 0.3 km. Only hazards count.",
 		},
 		"METAR hail alone": {
-			neighbourHead + "31006KT 9999 GR FEW040", "", briefing.NoteIDOtherStationReport,
+			neighborHead + "31006KT 9999 GR FEW040", "", briefing.NoteIDOtherStationReport,
 			"Report of LZT2 (8 NM), 0900Z: GR. Only hazards count.",
 		},
 		"METAR recent": {
-			neighbourHead + "31006KT 9999 FEW040 RETS", "", briefing.NoteIDOtherStationReport,
+			neighborHead + "31006KT 9999 FEW040 RETS", "", briefing.NoteIDOtherStationReport,
 			"Report of LZT2 (8 NM), 0900Z: RETS. Only hazards count.",
 		},
 		"TAF": {
@@ -80,9 +80,9 @@ func TestEvaluate_HazardsInANoteSayThatOnlyTheyCount(t *testing.T) {
 func TestEvaluate_TwoTafsOfAStationAreOneNoteWithTheLaterIssueTime(t *testing.T) {
 	t.Parallel()
 
-	first := neighbourReport(t, weather.StationCategoryReference, "",
+	first := neighborReport(t, weather.StationCategoryReference, "",
 		"TAF LZT2 260800Z 2609/2610 31006KT 0300 FG")
-	second := neighbourReport(t, weather.StationCategoryReference, "",
+	second := neighborReport(t, weather.StationCategoryReference, "",
 		"TAF LZT2 260900Z 2610/2712 31006KT 9999 OVC002")
 
 	res := evaluateDeparting(t, reportsAt(t, atClock(9, 15), calmMetar, calmTaf), first, second)
@@ -99,11 +99,11 @@ func TestEvaluate_ADistantProxyIsNotedForDangerousWeatherOnly(t *testing.T) {
 
 	const low = "31030KT 0300 FG OVC002 02/02 Q1013 ABCDEF"
 	proxy := weather.StationCategoryDistantProxy
-	quiet := besideOwn(t, proxy, neighbourHead+low, otherTaf+low)
+	quiet := besideOwn(t, proxy, neighborHead+low, otherTaf+low)
 	assert.Empty(t, notesOf(quiet, briefing.NoteIDOtherStationReport))
 	assert.Empty(t, notesOf(quiet, briefing.NoteIDOtherStationForecast))
 
-	hail := besideOwn(t, proxy, neighbourHead+"31030KT 0300 GR OVC002 WS R29", otherTaf+"31006KT 0300 GR OVC002")
+	hail := besideOwn(t, proxy, neighborHead+"31030KT 0300 GR OVC002 WS R29", otherTaf+"31006KT 0300 GR OVC002")
 	assert.Equal(t, "Report of LZT2 (8 NM), 0900Z: GR. Only hazards count.",
 		noteOf(t, hail, briefing.NoteIDOtherStationReport).Reason)
 	assert.Equal(t, "Forecast of LZT2 (8 NM), issued 0800Z: GR. Only hazards count.",
@@ -131,7 +131,7 @@ func TestEvaluate_AnIgnoredDistantProxyMetarIsNotedForDangerousWeatherOnly(t *te
 			t.Parallel()
 
 			in := quickCheckAt(t, now, atClock(10, 0), reportsAt(t, now, calmMetar, calmTaf),
-				neighbourReport(t, weather.StationCategoryDistantProxy, neighbourHead+tc.groups, ""))
+				neighborReport(t, weather.StationCategoryDistantProxy, neighborHead+tc.groups, ""))
 			in.Aerodromes[0].Role = briefing.RoleDestination
 			res, err := evaluateChecked(t, in)
 			require.NoError(t, err)
@@ -169,7 +169,7 @@ func TestEvaluate_TheLatestReportOfAnotherStationNamesItsDistance(t *testing.T) 
 			t.Parallel()
 
 			res, err := evaluateChecked(t, quickCheckAt(t, now, atClock(14, 0), reportsAt(t, now, calmMetar, calmTaf),
-				neighbourReport(t, tc.category, neighbourHead+tc.groups, "")))
+				neighborReport(t, tc.category, neighborHead+tc.groups, "")))
 			require.NoError(t, err)
 
 			if tc.want == "" {
@@ -200,7 +200,7 @@ func TestEvaluate_AnUnreadablePartOfAnotherStationSetsNoCapOnTheOwnSpread(t *tes
 	t.Parallel()
 
 	for name, tc := range map[string]struct{ metar, taf string }{
-		"METAR": {neighbourHead + calmGroups + " ABCDEF", ""},
+		"METAR": {neighborHead + calmGroups + " ABCDEF", ""},
 		"TAF":   {"", otherTaf + "31006KT 9999 FEW040 ABCDEF"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -210,6 +210,301 @@ func TestEvaluate_AnUnreadablePartOfAnotherStationSetsNoCapOnTheOwnSpread(t *tes
 
 			assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, rules.CheckDewpointSpread), name)
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
+		})
+	}
+}
+
+func TestEvaluate_ANoteNamesTheVisibilityAndWindWhichCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		category, metar, taf string
+		noteID               string
+		want                 []string
+	}{
+		"TAF visibility": {
+			weather.StationCategoryReference, "", otherTaf + "31006KT //// FEW040",
+			briefing.NoteIDOtherStationForecast,
+			[]string{"visibility not readable"},
+		},
+		"TAF change group wind": {
+			weather.StationCategoryReference, "", otherTaf + "31006KT 9999 FEW040 TEMPO 2610/2611 /////KT",
+			briefing.NoteIDOtherStationForecast,
+			[]string{"wind not readable"},
+		},
+		"METAR without visibility": {
+			weather.StationCategoryDistantPin, neighborHead + "31006KT //// FEW040 10/02 Q1013", "",
+			briefing.NoteIDOtherStationReport,
+			[]string{"visibility not readable"},
+		},
+		"METAR unreadable wind": {
+			weather.StationCategoryDistantPin, neighborHead + "/////KT 9999 FEW040 10/02 Q1013", "",
+			briefing.NoteIDOtherStationReport,
+			[]string{"wind not readable"},
+		},
+		"METAR without wind and visibility": {
+			weather.StationCategoryReference, neighborHead + "/////KT //// FEW040 10/02 Q1013", "",
+			briefing.NoteIDOtherStationReport,
+			[]string{"visibility not readable", "wind not readable"},
+		},
+		"METAR trend wind": {
+			weather.StationCategoryReference, neighborHead + calmGroups + " TEMPO /////KT", "",
+			briefing.NoteIDOtherStationReport,
+			[]string{"wind not readable"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := besideOwn(t, tc.category, tc.metar, tc.taf)
+
+			note := noteOf(t, res, tc.noteID)
+			for _, want := range tc.want {
+				assert.Contains(t, strings.ToLower(note.Reason), want, name)
+			}
+		})
+	}
+}
+
+func TestEvaluate_AnOwnMetarWithAnUnreadableTrendIsNotComplete(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ own, neighbor, check string }{
+		"cloud base": {
+			"31006KT 9999 BKN018 10/02 Q1013 TEMPO BKN///", "31006KT 9999 OVC002 10/02 Q1013", rules.CheckCeiling,
+		},
+		"fog without visibility": {
+			"31006KT 6000 BR FEW040 10/02 Q1013 TEMPO FG", "31006KT 0200 FG 10/02 Q1013", rules.CheckVisibility,
+		},
+		"visibility": {
+			"31006KT 6000 BR FEW040 10/02 Q1013 TEMPO ////", "31006KT 0200 FG 10/02 Q1013", rules.CheckVisibility,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := evaluateDeparting(t, reportsAt(t, atClock(9, 15), ownHead+tc.own, calmTaf),
+				neighborReport(t, weather.StationCategoryReference, neighborHead+tc.neighbor, ""))
+
+			assert.Equal(t, briefing.RatingRed, ratingOf(t, res, tc.check), name)
+		})
+	}
+}
+
+func TestEvaluate_AStormOrFreezingRainAfterTheWindowSaysThatOnlyHazardsCount(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ group, check, want string }{
+		"storm":         {"TSRA", rules.CheckThunderstorm, "thunderstorm"},
+		"freezing rain": {"FZRA", rules.CheckFreezingPrecip, "freezing precipitation"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := besideOwn(t, weather.StationCategoryReference, "",
+				otherTaf+"31006KT 9999 FEW040 TEMPO 2611/2612 "+tc.group)
+
+			assert.Equal(t, briefing.RatingAmber, ratingOf(t, res, tc.check), name)
+			assert.Equal(t,
+				"Forecast of LZT2 (8 NM), issued 0800Z: after the window: "+tc.want+". Only hazards count.",
+				noteOf(t, res, briefing.NoteIDOtherStationForecast).Reason, name)
+		})
+	}
+}
+
+func TestEvaluate_TheClosingSentenceFollowsWhatRatesAfterTheWindow(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ group, rating, want string }{
+		"CB": {
+			"TEMPO 2611/2612 FEW040CB", briefing.RatingAmber,
+			"Forecast of LZT2 (8 NM), issued 0800Z: after the window: CB. Only hazards count.",
+		},
+		"PROB30 storm": {
+			"PROB30 2611/2612 TSRA", briefing.RatingGreen,
+			"Forecast of LZT2 (8 NM), issued 0800Z: after the window: thunderstorm. Not part of the rating.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := besideOwn(t, weather.StationCategoryReference, "", otherTaf+"31006KT 9999 FEW040 "+tc.group)
+
+			assert.Equal(t, tc.rating, ratingOf(t, res, rules.CheckThunderstorm), name)
+			assert.Equal(t, tc.want, noteOf(t, res, briefing.NoteIDOtherStationForecast).Reason, name)
+		})
+	}
+}
+
+func TestEvaluate_ANoteOnUnreadableGroupsWhichCapACheckHasNoClosingSentence(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ ownMetar, ownTaf, metar, taf, noteID, want string }{
+		"METAR, own one without temperature": {
+			ownHead + "31006KT 9999 FEW040 Q1013", calmTaf,
+			neighborHead + calmGroups + " ABCDEF", "",
+			briefing.NoteIDOtherStationReport, "Report of LZT2 (8 NM), 0900Z: unreadable groups.",
+		},
+		"TAF, own one without sky": {
+			calmMetar, ownTafHead + "31006KT 9999",
+			"", otherTaf + "31006KT 9999 FEW040 ABCDEF",
+			briefing.NoteIDOtherStationForecast, "Forecast of LZT2 (8 NM), issued 0800Z: unreadable groups.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := evaluateDeparting(t, reportsAt(t, atClock(9, 15), tc.ownMetar, tc.ownTaf),
+				neighborReport(t, weather.StationCategoryReference, tc.metar, tc.taf))
+
+			assert.Equal(t, tc.want, noteOf(t, res, tc.noteID).Reason, name)
+		})
+	}
+}
+
+func TestEvaluate_ANoteNamesEachInputOnce(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	const storm = neighborHead + "31006KT 9999 TSRA FEW040CB"
+	in := quickCheckAt(t, now, atClock(10, 0), reportsAt(t, now, calmMetar, calmTaf),
+		neighborReport(t, weather.StationCategoryDistantProxy, storm+" 10/02\n"+storm+" 11/02", ""))
+	in.Aerodromes[0].Role = briefing.RoleDestination
+	res, err := evaluateChecked(t, in)
+	require.NoError(t, err)
+
+	assert.Len(t, noteOf(t, res, briefing.NoteIDOtherStationReport).InputIDs, 1)
+}
+
+// forecastStationBeside evaluates 2 h ahead the calm own METAR without an own TAF, beside another station with
+// a complete TAF and the given METAR groups.
+func forecastStationBeside(t *testing.T, groups string) briefing.EvalResult {
+	t.Helper()
+	now := atClock(9, 15)
+	// late enough for the escalation, early enough for the trends of the METAR to reach the window
+	res, err := evaluateChecked(t, quickCheckAt(t, now, atClock(11, 16), ownMetarOnly(t),
+		neighborReport(t, weather.StationCategoryReference, "METAR LZT2 260910Z "+groups, neighborTaf)))
+	require.NoError(t, err)
+	return res
+}
+
+func TestEvaluate_TheForecastStationsMetarMakesNoCheckIncompleteBesideACompleteOwnOne(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ groups, check string }{
+		"broken without base":    {"31006KT 9999 BKN/// 10/02 Q1013", rules.CheckCeiling},
+		"vertical visibility":    {"31006KT 9999 VV/// 10/02 Q1013", rules.CheckCeiling},
+		"unreadable in trend":    {"31006KT 9999 FEW040 10/02 Q1013 TEMPO ////", rules.CheckVisibility},
+		"fog without visibility": {"31006KT 9999 FEW040 10/02 Q1013 TEMPO FG", rules.CheckVisibility},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			res := forecastStationBeside(t, tc.groups)
+
+			assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, tc.check), name)
+		})
+	}
+}
+
+func TestEvaluate_WhatTheForecastStationsMetarDoesNotRateIsNoted(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		groups     string
+		noted, not []string
+	}{
+		"precipitation and shear": {
+			"31006KT //// +SHRA FEW040 10/02 Q1013 WS R29",
+			[]string{"visibility not readable", "+SHRA", "WS R29"},
+			nil,
+		},
+		"obscuration, base and wind": {
+			"/////KT //// HZ BKN/// 10/02 Q1013",
+			[]string{"visibility not readable", "HZ", "cloud base not readable", "wind not readable"},
+			nil,
+		},
+		"what rates is not noted": {
+			"31030KT 0300 RA FG OVC002 10/02 Q1013",
+			[]string{"RA"},
+			[]string{"fog", "eiling", "over"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			note := noteOf(t, forecastStationBeside(t, tc.groups), briefing.NoteIDOtherStationReport)
+
+			for _, want := range tc.noted {
+				assert.Contains(t, note.Reason, want, name)
+			}
+			for _, unwanted := range tc.not {
+				assert.NotContains(t, strings.ToLower(note.Reason), unwanted, name)
+			}
+		})
+	}
+}
+
+func TestEvaluate_AnOwnTafWithUnknownGroupsOutsideTheWindowIsNotComplete(t *testing.T) {
+	t.Parallel()
+
+	later := reportsAt(t, atClock(9, 15), calmMetar, "TAF LZA1 260800Z 2614/2620 31006KT 9999 FEW040 ABCDEF")
+	later.Metar = nil
+
+	res := evaluateDeparting(t, reportsAt(t, atClock(9, 15), calmMetar, calmTaf), later,
+		neighborReport(t, weather.StationCategoryReference, "", otherTaf+"31006KT 0300 FG OVC002"))
+
+	assert.Equal(t, briefing.RatingRed, ratingOf(t, res, rules.CheckVisibility))
+}
+
+func TestEvaluate_RunwayShearElsewhereCapsNothingBesideACompleteOwnWind(t *testing.T) {
+	t.Parallel()
+
+	res := evaluateDeparting(t,
+		reportsAt(t, atClock(9, 15), ownHead+"31006KT 9999 FEW040 Q1013", calmTaf),
+		neighborReport(t, weather.StationCategoryReference, neighborHead+calmGroups+" WS R29", ""))
+
+	assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, rules.CheckDewpointSpread))
+}
+
+func TestEvaluate_RunwayShearElsewhereCapsOnlyWhatTheOwnMetarLacksWithItsWind(t *testing.T) {
+	t.Parallel()
+
+	res := evaluateDeparting(t,
+		reportsAt(t, atClock(9, 15), ownHead+"/////KT 9999 FEW040 10/02 Q1013", calmTaf),
+		neighborReport(t, weather.StationCategoryReference, neighborHead+calmGroups+" WS R29", ""))
+
+	assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, rules.CheckDewpointSpread))
+	assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, rules.CheckVisibility))
+}
+
+func TestEvaluate_TheLatestReportNamesAThunderstormInTheVicinity(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	res, err := evaluateChecked(t, quickCheckAt(t, now, atClock(14, 0), reportsAt(t, now, calmMetar, calmTaf),
+		neighborReport(t, weather.StationCategoryReference, neighborHead+"31006KT 9999 VCTS FEW040", "")))
+	require.NoError(t, err)
+
+	assert.Equal(t, "Latest report from LZT2 (8 NM), 0900Z. VCTS. Not part of the rating.",
+		noteOf(t, res, briefing.NoteIDLatestReport).Reason)
+}
+
+func TestEvaluate_ANoteKeepsTheIssueTimeOfAReportWhichDoesNotReachTheWindow(t *testing.T) {
+	t.Parallel()
+
+	for name, taf := range map[string]string{
+		"outside the window": "TAF LZT2 260800Z 2614/2620 31006KT 9999 FEW040 ABCDEF",
+		"cancelled":          "TAF LZT2 260800Z 2609/2712 CNL ABCDEF",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			note := noteOf(t, besideOwn(t, weather.StationCategoryReference, "", taf),
+				briefing.NoteIDOtherStationForecast)
+
+			assert.Contains(t, note.Reason, "issued 0800Z: unreadable groups.", name)
+			assert.Equal(t, "2026-12-26T08:00:00Z", note.Values["issued_at_utc"], name)
 		})
 	}
 }

@@ -46,7 +46,6 @@ func processOtherMetar(
 	}
 }
 
-// processOtherTaf is processOtherMetar for the TAF of another station.
 func processOtherTaf(
 	wctx *aerodromeWeatherContext,
 	sr StationReportInput,
@@ -70,11 +69,14 @@ func processOwnTaf(
 	nowUTC time.Time,
 	thresholds weather.TafThresholds,
 ) {
-	failed := len(wctx.failedInputs)
+	failed, unknown := len(wctx.failedInputs), wctx.hasUnknownTokens
+	wctx.hasUnknownTokens = false
 	processStationTaf(wctx, sr, ad, nowUTC, thresholds)
-	if sr.TafParseErr != nil || len(wctx.failedInputs) > failed {
+	// unknown groups can hold anything, also in a TAF which misses the window
+	if sr.TafParseErr != nil || len(wctx.failedInputs) > failed || wctx.hasUnknownTokens {
 		wctx.ownTafDoubtful = true
 	}
+	wctx.hasUnknownTokens = wctx.hasUnknownTokens || unknown
 }
 
 // capsApart runs process and returns why its report bars green, which it keeps from the aerodrome as a whole.
@@ -95,6 +97,9 @@ func (wctx *aerodromeWeatherContext) gapCapReason(check string) string {
 	reason := wctx.weatherGapCapReason
 	if !ownMetarComplete(wctx, check) {
 		reason = cmp.Or(reason, wctx.otherMetarCapReason)
+		if wctx.otherRunwayShear && !ownMetarComplete(wctx, rules.CheckSurfaceWind) {
+			reason = cmp.Or(reason, capReasonHazard)
+		}
 	}
 	// no TAF has a dewpoint, so the own METAR decides there what another station's TAF may cap
 	spreadFromOwn := check == rules.CheckDewpointSpread && ownMetarComplete(wctx, check)

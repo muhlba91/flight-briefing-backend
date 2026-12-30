@@ -377,7 +377,8 @@ func appendWorseWinds(
 	personal crosswind.PersonalMinima,
 ) (bool, error) {
 	stale := pm.staleAt
-	hazardsOnly := metarUse(wctx, pm, rules.CheckSurfaceWind) == metarWorsensHazards
+	use := metarUse(wctx, pm, rules.CheckSurfaceWind)
+	hazardsOnly := use == metarWorsensHazards || use == metarWorsensRated
 	added := false
 	for _, wc := range metarToCrosswindInputs(pm, wctx.aerodrome, &stale) {
 		applies, err := escalationWindApplies(

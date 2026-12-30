@@ -51,7 +51,7 @@ const (
 	// the departure window.
 	NoteIDAfterWindowHazard = "after_window_hazard"
 	// NoteIDOtherStationReport is the awareness note with what the METAR of another station reports and no check
-	// rates.
+	// rates, and with its dangerous weather, which can rate or bar green.
 	NoteIDOtherStationReport = "other_station_report"
 	// NoteIDOtherStationForecast is NoteIDOtherStationReport for its TAF.
 	NoteIDOtherStationForecast = "other_station_forecast"
@@ -274,6 +274,7 @@ const (
 	valKeyViaStation          = "via_station"
 	valKeyDistanceNM          = "distance_nm"
 	valKeyElevDiffFt          = "elev_diff_ft"
+	valKeyConditions          = "conditions"
 	valKeyCeilingState        = "ceiling_state"
 	valKeyUnit                = "unit"
 	valKeyRawValue            = "raw_value"
@@ -339,4 +340,10 @@ const (
 	windRankJudgementRed      = 4
 	windRankAmberRed          = 5
 	windRankRed               = 6
+)
+
+// The words of the notes which also decide their closing sentence or are shared between them.
+const (
+	wordThunderstorm   = "Thunderstorm"
+	wordFreezingPrecip = "Freezing precipitation"
 )

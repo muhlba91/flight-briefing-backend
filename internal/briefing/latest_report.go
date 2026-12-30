@@ -14,8 +14,8 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
-// unratedMetar is a METAR which was read and does not count for the rating: context only, or stale.
-type unratedMetar struct {
+// readMetar is a METAR of a station which was read: current or stale, whether it rates or not.
+type readMetar struct {
 	inputID uuid.UUID
 	station weather.SelectedStation
 	issued  time.Time
@@ -24,7 +24,7 @@ type unratedMetar struct {
 	stale   bool
 }
 
-// reportHazards are the red conditions and hazards of a METAR, in words for a note and as reported groups.
+// reportHazards are the conditions and hazards of reports, in words for a note and as reported groups.
 type reportHazards struct {
 	words  []string
 	groups []string
@@ -81,7 +81,7 @@ func reportUnratedMetars(wctx *aerodromeWeatherContext, in EvalInput) ([]Finding
 	return notes, nil
 }
 
-func latestReportNote(subject string, m unratedMetar, words []string, timeDisplay string) Finding {
+func latestReportNote(subject string, m readMetar, words []string, timeDisplay string) Finding {
 	noteID := NoteIDLatestReport
 	icao := m.station.Station.ICAO
 	text := joinWords(words)
@@ -125,7 +125,7 @@ func lowerStart(word string) string {
 }
 
 // keepStaleMetar remembers a stale METAR of the aerodrome itself, whose hazards are named with its unchecked item.
-func keepStaleMetar(wctx *aerodromeWeatherContext, m unratedMetar) {
+func keepStaleMetar(wctx *aerodromeWeatherContext, m readMetar) {
 	if m.station.Category == weather.StationCategoryOwn {
 		m.stale = true
 		wctx.unratedMetars = append(wctx.unratedMetars, m)
@@ -147,7 +147,7 @@ func nameStaleHazards(wctx *aerodromeWeatherContext, icao string, age time.Durat
 func addReportHazards(
 	h *reportHazards,
 	wctx *aerodromeWeatherContext,
-	m unratedMetar,
+	m readMetar,
 	report *weather.Metar,
 	in EvalInput,
 ) error {
@@ -172,21 +172,15 @@ func addReportHazards(
 	for _, w := range el.Weather {
 		thunderstorm := w.Intensity != "VC" && slices.Contains(w.Descriptors, "TS")
 		freezing := el.HasFreezingPrecip && slices.Contains(w.Descriptors, "FZ") && len(w.Precipitation) > 0
+		vicinity := el.HasVCTS && w.Intensity == "VC" && slices.Contains(w.Descriptors, "TS")
 		fog := lowVisibility && slices.Contains(el.FogGroups(), w.Raw)
-		if thunderstorm || freezing || fog || slices.Contains(el.UnratedHazards(), w.Raw) {
+		if thunderstorm || vicinity || freezing || fog || slices.Contains(el.UnratedHazards(), w.Raw) {
 			h.group(w.Raw)
 		}
 	}
 	addCloudHazards(h, wctx, m, el, in)
 
-	if el.HasTS {
-		h.word("Thunderstorm")
-	} else if el.HasCB {
-		h.word("CB")
-	}
-	if el.HasFreezingPrecip {
-		h.word("Freezing precipitation")
-	}
+	addConvectionWords(h, el)
 	for _, name := range wind {
 		h.word(name + " over the red limit")
 	}
@@ -197,10 +191,24 @@ func addReportHazards(
 	return nil
 }
 
+func addConvectionWords(h *reportHazards, el weather.Elements) {
+	if el.HasTS {
+		h.word(wordThunderstorm)
+	} else if el.HasCB {
+		h.word("CB")
+	}
+	if el.HasVCTS {
+		h.word("VCTS")
+	}
+	if el.HasFreezingPrecip {
+		h.word(wordFreezingPrecip)
+	}
+}
+
 func addCloudHazards(
 	h *reportHazards,
 	wctx *aerodromeWeatherContext,
-	m unratedMetar,
+	m readMetar,
 	el weather.Elements,
 	in EvalInput,
 ) {
@@ -231,35 +239,54 @@ func addCloudHazards(
 	}
 }
 
-// redWinds returns the names of the wind checks which the observed wind alone would rate over a red limit.
-func redWinds(wctx *aerodromeWeatherContext, m unratedMetar, wind *weather.Wind, in EvalInput) ([]string, error) {
-	if wind == nil {
+// namedWindCheck is the result of one wind check with its name for a note.
+type namedWindCheck struct {
+	name   string
+	result crosswind.CheckResult
+}
+
+// evaluateNoteWinds rates winds which a note names, one result for each wind check, and none without a wind.
+func evaluateNoteWinds(
+	wctx *aerodromeWeatherContext,
+	cases []crosswind.WindInput,
+	in EvalInput,
+) ([]namedWindCheck, error) {
+	if len(cases) == 0 {
 		return nil, nil
 	}
 	aircraft, fixed, personal := windLimits(in)
 	res, err := crosswind.Evaluate(crosswind.EvalInput{
 		AerodromeICAO: wctx.aerodrome.Aerodrome.ICAO,
 		Runways:       wctx.aerodrome.Runways,
-		WindCases: []crosswind.WindInput{packGroupWindInput(
-			wind, m.station.Station.ICAO, m.station.Category, crosswind.SourceMetar, m.issued, nil,
-		)},
-		Aircraft: aircraft,
-		Fixed:    fixed,
-		Personal: personal,
+		WindCases:     cases,
+		Aircraft:      aircraft,
+		Fixed:         fixed,
+		Personal:      personal,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to evaluate the wind of the latest report: %w", err)
+		return nil, fmt.Errorf("failed to evaluate the wind of a note: %w", err)
 	}
-	var names []string
-	for _, check := range []struct {
-		name   string
-		result crosswind.CheckResult
-	}{
+	return []namedWindCheck{
 		{"Crosswind", res.Crosswind},
 		{"Tailwind", res.Tailwind},
 		{"Surface wind", res.SurfaceWind},
 		{"Gust spread", res.GustSpread},
-	} {
+	}, nil
+}
+
+// redWinds returns the names of the wind checks which the observed wind alone would rate over a red limit.
+func redWinds(wctx *aerodromeWeatherContext, m readMetar, wind *weather.Wind, in EvalInput) ([]string, error) {
+	if wind == nil {
+		return nil, nil
+	}
+	checks, err := evaluateNoteWinds(wctx, []crosswind.WindInput{packGroupWindInput(
+		wind, m.station.Station.ICAO, m.station.Category, crosswind.SourceMetar, m.issued, nil,
+	)}, in)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, check := range checks {
 		if check.result.Rating == RatingRed || check.result.ExceedsRed {
 			names = append(names, check.name)
 		}

@@ -16,7 +16,7 @@ import (
 
 const (
 	wordUnreadable = "unreadable groups"
-	wordAfterwards = "after the window: "
+	wordAfterwards = calloutAfterWindow + ": "
 )
 
 // stationNote gathers what the reports of one other station and kind say for its note.
@@ -29,12 +29,22 @@ type stationNote struct {
 	issued time.Time
 	// ignored is set when the METAR of the station does not count here at all
 	ignored bool
+	// ratesAfter is set when a report of the station rates thunderstorm or freezing precipitation after the window
+	ratesAfter bool
+	// caps is set when unreadable groups of the station bar green for a check the own report is not complete for
+	caps bool
 }
 
-func (n *stationNote) issuedAt(issued time.Time) {
+func (n *stationNote) keepLatestIssue(issued time.Time) {
 	if issued.After(n.issued) {
 		n.issued = issued.UTC()
 	}
+}
+
+// addUnreadable names unreadable groups, which bar green for each check the own report is not complete for.
+func (n *stationNote) addUnreadable(ownComplete func(check string) bool) {
+	n.window.word(wordUnreadable)
+	n.caps = n.caps || slices.ContainsFunc(weatherCheckCodes(), func(check string) bool { return !ownComplete(check) })
 }
 
 // reportsDangerOnly reports whether the station is so far away that only its dangerous weather is noted.
@@ -64,6 +74,15 @@ func reportOtherStations(wctx *aerodromeWeatherContext, in EvalInput) ([]Finding
 	return notes, nil
 }
 
+// inputIssuedAt is the issue time of the input, zero without a readable one.
+func inputIssuedAt(wctx *aerodromeWeatherContext, inputID uuid.UUID) time.Time {
+	i := slices.IndexFunc(wctx.inputs, func(in SnapshotInput) bool { return in.ID == inputID })
+	if i < 0 || wctx.inputs[i].IssuedAt == nil {
+		return time.Time{}
+	}
+	return *wctx.inputs[i].IssuedAt
+}
+
 // noteFor returns the note of the station of a report, a new one for its first report.
 func noteFor(notes *[]*stationNote, report otherReport) *stationNote {
 	icao := report.station.Station.ICAO
@@ -76,7 +95,6 @@ func noteFor(notes *[]*stationNote, report otherReport) *stationNote {
 	return (*notes)[i]
 }
 
-// appendTo appends the note to notes, unless the station has nothing to say.
 func (n *stationNote) appendTo(
 	notes []Finding,
 	subject, noteID, head, issuedLabel, timeDisplay string,
@@ -103,29 +121,32 @@ func (n *stationNote) appendTo(
 		valKeyStationICAO: icao,
 		valKeyDistanceNM:  n.station.DistanceNM,
 		valKeyElevDiffFt:  n.station.ElevDiffFt,
-		"conditions":      conditions,
+		valKeyConditions:  conditions,
 	}
 	if !n.issued.IsZero() {
 		text += issuedLabel + daylight.FormatDisplay(n.issued, timeDisplay, nil)
 		values[valKeyIssuedAt] = n.issued.Format(time.RFC3339)
 	}
-	sentence := "Not part of the rating."
-	// what lies only after the window neither rates nor bars green
-	if !n.ignored && n.window.hazard {
-		sentence = "Only hazards count."
+	reason := fmt.Sprintf("%s: %s.", text, joinWords(listed))
+	// with groups which bar green neither sentence would be true
+	switch {
+	case n.caps:
+	case !n.ignored && (n.window.hazard || n.ratesAfter):
+		reason += " Only hazards count."
+	default:
+		reason += " Not part of the rating."
 	}
 	return append(notes, Finding{
 		ID:       mustUUIDv7(),
 		Kind:     KindNote,
 		NoteID:   &noteID,
 		Subject:  subject,
-		Reason:   fmt.Sprintf("%s: %s. %s", text, joinWords(listed), sentence),
+		Reason:   reason,
 		Values:   values,
-		InputIDs: n.inputIDs,
+		InputIDs: dedupUUIDs(n.inputIDs),
 	})
 }
 
-// distanceText writes the distance of a station for a note.
 func distanceText(distanceNM float64) string {
 	return fmt.Sprintf("%.0f NM", distanceNM)
 }
@@ -135,7 +156,7 @@ func distanceText(distanceNM float64) string {
 func addDangerous(h *reportHazards, el weather.Elements) {
 	switch {
 	case el.HasTS:
-		h.danger("Thunderstorm")
+		h.danger(wordThunderstorm)
 	case el.HasCB:
 		h.danger("CB")
 	}
@@ -143,7 +164,7 @@ func addDangerous(h *reportHazards, el weather.Elements) {
 		h.danger("VCTS")
 	}
 	if el.HasFreezingPrecip {
-		h.danger("Freezing precipitation")
+		h.danger(wordFreezingPrecip)
 	}
 	for _, group := range el.UnratedHazards() {
 		if !isRunwayShear(group) {
@@ -152,14 +173,12 @@ func addDangerous(h *reportHazards, el weather.Elements) {
 	}
 }
 
-// addDangerousRecent adds the dangerous weather which a METAR reports as recent.
 func addDangerousRecent(h *reportHazards, m *weather.Metar) {
 	for _, group := range slices.Concat(m.RecentRatedHazards(), m.RecentHazards()) {
 		h.danger(group)
 	}
 }
 
-// addDangerousMetar adds the dangerous weather of a METAR, what it reports as recent and its trends over the window.
 func addDangerousMetar(h *reportHazards, pm preparedMetar) {
 	addDangerousRecent(h, pm.metar)
 	addDangerous(h, pm.metar.Elements)
@@ -172,32 +191,33 @@ func addDangerousElements(h *reportHazards, elements []weather.Elements) {
 	}
 }
 
-// otherMetarNotes gathers the notes of the METARs of other stations, also of those which are ignored.
 func otherMetarNotes(wctx *aerodromeWeatherContext, in EvalInput) ([]*stationNote, error) {
 	var notes []*stationNote
-	// while no check is complete from the own METAR, that of another station rates its dangerous weather
-	under := slices.ContainsFunc(weatherCheckCodes(), func(check string) bool {
+	// a note on a METAR stands beside an own one which is complete for some check, else the other one rates
+	besideOwn := slices.ContainsFunc(weatherCheckCodes(), func(check string) bool {
 		return ownMetarComplete(wctx, check)
 	})
 	for _, report := range wctx.otherMetars {
-		if err := noteFor(&notes, report).addMetar(wctx, report, under, in); err != nil {
+		n := noteFor(&notes, report)
+		n.keepLatestIssue(inputIssuedAt(wctx, report.inputID))
+		n.ratesAfter = n.ratesAfter || ratesHazardAfter(wctx, report.inputID)
+		if err := n.addMetar(wctx, report, besideOwn, in); err != nil {
 			return nil, err
 		}
 	}
 	for _, pm := range wctx.ignoredMetars {
 		n := noteFor(&notes, otherReport{inputID: pm.inputID, station: pm.selected})
 		n.ignored = true
-		n.issuedAt(pm.metar.IssuedAtUTC)
+		n.keepLatestIssue(inputIssuedAt(wctx, pm.inputID))
 		addDangerousMetar(&n.window, pm)
 	}
 	return notes, nil
 }
 
-// addMetar adds what one METAR of the station says.
 func (n *stationNote) addMetar(
 	wctx *aerodromeWeatherContext,
 	report otherReport,
-	under bool,
+	besideOwn bool,
 	in EvalInput,
 ) error {
 	dangerOnly := reportsDangerOnly(report.station)
@@ -205,8 +225,7 @@ func (n *stationNote) addMetar(
 		if pm.inputID != report.inputID {
 			continue
 		}
-		n.issuedAt(pm.metar.IssuedAtUTC)
-		if under {
+		if besideOwn {
 			addDangerousMetar(&n.window, pm)
 		}
 		if dangerOnly {
@@ -220,7 +239,7 @@ func (n *stationNote) addMetar(
 		if pm.inputID != report.inputID {
 			continue
 		}
-		if under {
+		if besideOwn {
 			addDangerousElements(&n.after, trendElements(pm.eval.OverlappingTrends))
 		}
 		if dangerOnly {
@@ -230,38 +249,38 @@ func (n *stationNote) addMetar(
 			return err
 		}
 	}
-	// what cannot be read sets no cap while the own METAR is complete
-	if report.unread && under && !dangerOnly {
-		n.window.word(wordUnreadable)
+	// what cannot be read sets no cap for the checks the own METAR is complete for
+	if report.unread && besideOwn && !dangerOnly {
+		n.addUnreadable(func(check string) bool { return ownMetarComplete(wctx, check) })
 	}
 	return nil
 }
 
-// otherTafNotes gathers the notes of the TAFs of other stations.
 func otherTafNotes(wctx *aerodromeWeatherContext, in EvalInput) ([]*stationNote, error) {
-	under := slices.ContainsFunc(weatherCheckCodes(), func(check string) bool {
+	besideOwn := slices.ContainsFunc(weatherCheckCodes(), func(check string) bool {
 		return ownTafComplete(wctx, check)
 	})
-	if !under {
+	if !besideOwn {
 		return nil, nil
 	}
 	var notes []*stationNote
 	for _, report := range wctx.otherTafs {
-		if err := noteFor(&notes, report).addTaf(wctx, report, in); err != nil {
+		n := noteFor(&notes, report)
+		n.keepLatestIssue(inputIssuedAt(wctx, report.inputID))
+		n.ratesAfter = n.ratesAfter || ratesHazardAfter(wctx, report.inputID)
+		if err := n.addTaf(wctx, report, in); err != nil {
 			return nil, err
 		}
 	}
 	return notes, nil
 }
 
-// addTaf adds what one TAF of the station says.
 func (n *stationNote) addTaf(wctx *aerodromeWeatherContext, report otherReport, in EvalInput) error {
 	dangerOnly := reportsDangerOnly(report.station)
 	for _, pt := range wctx.overlappingTafs {
 		if pt.inputID != report.inputID {
 			continue
 		}
-		n.issuedAt(pt.taf.IssuedAtUTC)
 		addDangerousElements(&n.window, tafElements(pt.eval))
 		if dangerOnly {
 			continue
@@ -274,7 +293,6 @@ func (n *stationNote) addTaf(wctx *aerodromeWeatherContext, report otherReport, 
 		if pt.inputID != report.inputID {
 			continue
 		}
-		n.issuedAt(pt.taf.IssuedAtUTC)
 		addDangerousElements(&n.after, tafElements(pt.eval))
 		if dangerOnly {
 			continue
@@ -283,9 +301,12 @@ func (n *stationNote) addTaf(wctx *aerodromeWeatherContext, report otherReport, 
 			return err
 		}
 	}
-	// what cannot be read sets no cap while the own TAF is complete
+	// what cannot be read sets no cap for the checks the own TAF is complete for, nor for a spread from the own METAR
 	if report.unread && !dangerOnly {
-		n.window.word(wordUnreadable)
+		n.addUnreadable(func(check string) bool {
+			spreadFromOwn := check == rules.CheckDewpointSpread && ownMetarComplete(wctx, check)
+			return ownTafComplete(wctx, check) || spreadFromOwn
+		})
 	}
 	return nil
 }
@@ -300,12 +321,17 @@ func weatherCheckCodes() []string {
 // addLeftOut adds what a METAR and its trends over the window say which would not rate green, for each check which
 // leaves it out.
 func addLeftOut(h *reportHazards, wctx *aerodromeWeatherContext, pm preparedMetar, in EvalInput) error {
-	leftOut := func(check string) bool { return metarUse(wctx, pm, check) >= metarHazards }
+	// of a METAR which still worsens beside the own one, only what rates there is left to the check
+	leftOut := func(check string) bool { return metarUse(wctx, pm, check) >= metarWorsensRated }
+	rates := func(check string) bool { return metarUse(wctx, pm, check) == metarWorsensRated }
 
 	for _, el := range append([]weather.Elements{pm.metar.Elements}, trendElements(pm.eval.OverlappingTrends)...) {
-		addLeftOutElements(h, wctx, pm.selected, el, leftOut, in)
+		addLeftOutElements(h, wctx, pm.selected, el, leftOut, rates, in)
 	}
 	if leftOut(rules.CheckSurfaceWind) {
+		addUnreadableWind(h, append(trendWinds(pm), pm.metar.Elements.Wind)...)
+	}
+	if leftOut(rules.CheckSurfaceWind) && !rates(rules.CheckSurfaceWind) {
 		if err := addLeftOutWind(h, wctx, pm, in); err != nil {
 			return err
 		}
@@ -318,18 +344,25 @@ func addLeftOut(h *reportHazards, wctx *aerodromeWeatherContext, pm preparedMeta
 	return nil
 }
 
-// addLeftOutAfter adds what the trends of a METAR say shortly after the window.
 func addLeftOutAfter(h *reportHazards, wctx *aerodromeWeatherContext, pm preparedMetar, in EvalInput) error {
-	leftOut := func(check string) bool { return metarUse(wctx, pm, check) >= metarHazards }
+	leftOut := func(check string) bool { return metarUse(wctx, pm, check) >= metarWorsensRated }
+	rates := func(check string) bool { return metarUse(wctx, pm, check) == metarWorsensRated }
 
 	for _, el := range trendElements(pm.eval.OverlappingTrends) {
-		addLeftOutElements(h, wctx, pm.selected, el, leftOut, in)
+		addLeftOutElements(h, wctx, pm.selected, el, leftOut, rates, in)
 	}
 	if !leftOut(rules.CheckSurfaceWind) {
 		return nil
 	}
+	addUnreadableWind(h, trendWinds(pm)...)
+	if rates(rules.CheckSurfaceWind) {
+		return nil
+	}
 	return addWindsOverLimit(h, wctx, afterMetarTrendWinds(pm), in)
 }
+
+// noneRates is for a TAF, of which nothing left out rates.
+func noneRates(string) bool { return false }
 
 // addLeftOutElements adds what the conditions of one part of a report say for the checks which leave it out.
 func addLeftOutElements(
@@ -337,14 +370,15 @@ func addLeftOutElements(
 	wctx *aerodromeWeatherContext,
 	station weather.SelectedStation,
 	el weather.Elements,
-	leftOut func(check string) bool,
+	leftOut, rates func(check string) bool,
 	in EvalInput,
 ) {
 	if leftOut(rules.CheckVisibility) {
-		addLeftOutVisibility(h, el, in)
+		addLeftOutVisibility(h, el, rates(rules.CheckVisibility), in)
 	}
 	if leftOut(rules.CheckCeiling) {
-		addLeftOutCeiling(h, el, station.Station.ElevationFt, wctx.aerodrome.Aerodrome.ElevationFt, in)
+		elevations := [2]int{station.Station.ElevationFt, wctx.aerodrome.Aerodrome.ElevationFt}
+		addLeftOutCeiling(h, el, elevations, rates(rules.CheckCeiling), in)
 	}
 	if leftOut(rules.CheckThunderstorm) && el.WeatherUnknown {
 		h.word("present weather not reported")
@@ -354,30 +388,60 @@ func addLeftOutElements(
 	}
 }
 
-// addLeftOutTaf is addLeftOut for a TAF, with its change groups and wind modifiers.
 func addLeftOutTaf(h *reportHazards, wctx *aerodromeWeatherContext, pt preparedTaf, in EvalInput) error {
 	leftOut := func(check string) bool { return !tafCounts(wctx, pt, check, "") }
 
 	for _, el := range tafElements(pt.eval) {
-		addLeftOutElements(h, wctx, pt.selected, el, leftOut, in)
+		addLeftOutElements(h, wctx, pt.selected, el, leftOut, noneRates, in)
 	}
 	if !leftOut(rules.CheckSurfaceWind) {
 		return nil
 	}
+	addUnreadableWind(h, tafWinds(pt.eval)...)
 	return addWindsOverLimit(h, wctx, extractTafWindInputs(pt, wctx.aerodrome), in)
 }
 
-// addLeftOutTafAfter is addLeftOutAfter for a TAF.
 func addLeftOutTafAfter(h *reportHazards, wctx *aerodromeWeatherContext, pt preparedTaf, in EvalInput) error {
 	leftOut := func(check string) bool { return !tafCountsAfter(wctx, pt, check, "") }
 
 	for _, el := range tafElements(pt.eval) {
-		addLeftOutElements(h, wctx, pt.selected, el, leftOut, in)
+		addLeftOutElements(h, wctx, pt.selected, el, leftOut, noneRates, in)
 	}
 	if !leftOut(rules.CheckSurfaceWind) {
 		return nil
 	}
+	addUnreadableWind(h, tafWinds(pt.eval)...)
 	return addWindsOverLimit(h, wctx, afterTafWinds(pt, wctx), in)
+}
+
+func addUnreadableWind(h *reportHazards, winds ...*weather.Wind) {
+	if slices.ContainsFunc(winds, func(w *weather.Wind) bool { return !isFullWind(w) }) {
+		h.word("wind not readable")
+	}
+}
+
+func trendWinds(pm preparedMetar) []*weather.Wind {
+	winds := make([]*weather.Wind, 0, len(pm.eval.TrendWinds))
+	for i := range pm.eval.TrendWinds {
+		winds = append(winds, &pm.eval.TrendWinds[i].Wind)
+	}
+	return winds
+}
+
+func tafWinds(eval weather.TafEvalResult) []*weather.Wind {
+	var winds []*weather.Wind
+	for _, seg := range eval.PrevailingSegments {
+		if seg.Before != nil {
+			winds = append(winds, seg.Before.Wind)
+		}
+		winds = append(winds, seg.Elements.Wind)
+	}
+	for _, g := range eval.OverlappingChangeGroups {
+		if g.HasWind {
+			winds = append(winds, g.Elements.Wind)
+		}
+	}
+	return winds
 }
 
 func addRunwayShear(h *reportHazards, el weather.Elements) {
@@ -388,25 +452,29 @@ func addRunwayShear(h *reportHazards, el weather.Elements) {
 	}
 }
 
-func addLeftOutCeiling(h *reportHazards, el weather.Elements, stationElevFt, fieldElevFt int, in EvalInput) {
+// addLeftOutCeiling names a cloud base which cannot be read, and a low one unless it rates.
+func addLeftOutCeiling(h *reportHazards, el weather.Elements, elevations [2]int, rates bool, in EvalInput) {
 	if el.CeilingUnknown {
 		h.word("cloud base not readable")
 	}
-	if el.CeilingFtAGL == nil {
+	if el.CeilingFtAGL == nil || rates {
 		return
 	}
-	ceiling := max(0, weather.AdjustCeilingForElevation(*el.CeilingFtAGL, stationElevFt, fieldElevFt))
+	ceiling := max(0, weather.AdjustCeilingForElevation(*el.CeilingFtAGL, elevations[0], elevations[1]))
 	if ceiling < in.Minima.Data.CeilingAALGreenMinFt {
 		h.word(fmt.Sprintf("Ceiling %d ft", ceiling))
 	}
 }
 
 // addLeftOutVisibility names a low visibility, fog and other obscurations where no good visibility is given, and
-// precipitation.
-func addLeftOutVisibility(h *reportHazards, el weather.Elements, in EvalInput) {
+// precipitation. A low visibility which rates is not named.
+func addLeftOutVisibility(h *reportHazards, el weather.Elements, rates bool, in EvalInput) {
+	if el.VisibilityUnknown {
+		h.word("visibility not readable")
+	}
 	minimum := int(math.Round(in.Minima.Data.VisibilityGreenMinKm * metersPerKilometer))
 	low := el.VisibilityM != nil && *el.VisibilityM < minimum
-	if low {
+	if low && !rates {
 		if len(el.FogGroups()) > 0 {
 			h.word(fogWord(el))
 		} else {
@@ -424,7 +492,6 @@ func addLeftOutVisibility(h *reportHazards, el weather.Elements, in EvalInput) {
 	}
 }
 
-// fogWord names the fog of the conditions, as freezing fog where they report it.
 func fogWord(el weather.Elements) string {
 	freezing := slices.ContainsFunc(el.Weather, func(w weather.Phenomenon) bool {
 		return w.Intensity != "VC" && slices.Contains(w.Descriptors, "FZ") && slices.Contains(w.Obscuration, "FG")
@@ -462,37 +529,17 @@ func addLeftOutWind(h *reportHazards, wctx *aerodromeWeatherContext, pm prepared
 	return addWindsOverLimit(h, wctx, cases, in)
 }
 
-// addWindsOverLimit names the wind checks which the winds would rate over a limit.
 func addWindsOverLimit(
 	h *reportHazards,
 	wctx *aerodromeWeatherContext,
 	cases []crosswind.WindInput,
 	in EvalInput,
 ) error {
-	if len(cases) == 0 {
-		return nil
-	}
-	aircraft, fixed, personal := windLimits(in)
-	res, err := crosswind.Evaluate(crosswind.EvalInput{
-		AerodromeICAO: wctx.aerodrome.Aerodrome.ICAO,
-		Runways:       wctx.aerodrome.Runways,
-		WindCases:     cases,
-		Aircraft:      aircraft,
-		Fixed:         fixed,
-		Personal:      personal,
-	})
+	checks, err := evaluateNoteWinds(wctx, cases, in)
 	if err != nil {
-		return fmt.Errorf("failed to evaluate the wind of another station: %w", err)
+		return err
 	}
-	for _, check := range []struct {
-		name   string
-		result crosswind.CheckResult
-	}{
-		{"Crosswind", res.Crosswind},
-		{"Tailwind", res.Tailwind},
-		{"Surface wind", res.SurfaceWind},
-		{"Gust spread", res.GustSpread},
-	} {
+	for _, check := range checks {
 		switch {
 		case check.result.Rating == RatingRed || check.result.ExceedsRed:
 			h.word(check.name + " over the red limit")
