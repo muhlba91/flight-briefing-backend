@@ -133,8 +133,8 @@ func sameReport(input, of SnapshotInput) bool {
 
 // isBaseline reports whether a different report can be called older than the input: it is current, the briefing
 // lists no gap for its station and report type, all of it could be read and the TAFs of the station cover the window
-// of its aerodrome together. A report from the future, with unconfirmed dates or next to skipped ones is listed as a gap. A TAF
-// short of the window is not, when the one of another station covers it.
+// of its aerodrome together. A report from the future, with unconfirmed dates or next to skipped ones is listed as a
+// gap. A TAF short of the window is not, when the one of another station covers it.
 func isBaseline(shown SnapshotDetail, input *SnapshotInput, run EvalInput) bool {
 	if input == nil || input.Status != InputStatusOK {
 		return false

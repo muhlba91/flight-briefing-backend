@@ -592,7 +592,10 @@ func (s *Service) fetchAndParseStations(
 			targets = append(targets, reqTarget{stationIdx: i, kind: sourceMetar})
 		}
 		if sel.Station.SupportsReport(sourceTaf) {
-			reqs = append(reqs, weather.FetchRequest{StationICAO: sel.Station.ICAO, Kind: weather.FetchKindTaf})
+			reqs = append(reqs, weather.FetchRequest{
+				StationICAO: sel.Station.ICAO, Kind: weather.FetchKindTaf,
+				TafHours: sel.Station.Hours.Taf, TafDelay: s.rules.TafPublicationDelay(),
+			})
 			targets = append(targets, reqTarget{stationIdx: i, kind: sourceTaf})
 		}
 	}

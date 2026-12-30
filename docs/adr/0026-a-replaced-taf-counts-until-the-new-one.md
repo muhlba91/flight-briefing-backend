@@ -8,7 +8,7 @@ A TAF is often issued before its validity starts, and NOAA AWC then returns only
 
 ## Decision
 
-While the newest TAF of a station starts after now and after the earliest window start which uses the station, a second request asks for the TAF valid now. The old one rates until the new one starts, as before an `FM` group, and both cover the window together ([`rules.md`](../rules.md#replaced-taf)). A snapshot holds both. Without the old one the gap is listed and no weather check rates `green`.
+While the newest TAF of a station starts after now and after the earliest window start which uses the station, a second request asks for the TAF valid now. The old one rates until the new one starts, as before an `FM` group, and both cover the window together ([`rules.md`](../rules.md#replaced-taf)). A snapshot holds both. When the request for the old one fails or its answer cannot be read, the gap is listed and no weather check rates `green`. An answer without a TAF valid now is missing coverage like any other, for which another TAF can stand in. Both follow the station roles in [`rules.md`](../rules.md#station-roles).
 
 This changes two points of earlier records. [ADR 13](0013-weather-cache-by-report-schedule.md): the second answer is cached on its own, at most until the new TAF starts. [ADR 20](0020-a-failed-refresh-keeps-a-green.md): each TAF is compared with the answer of its own request, and the two cover the window together.
 
@@ -20,6 +20,6 @@ This changes two points of earlier records. [ADR 13](0013-weather-cache-by-repor
 
 ## Consequences
 
-- Between the issue of a TAF and its start a briefing needs up to three requests per station.
-- When the second request fails, a briefing is not `green`, although the new TAF may cover nearly all of the window.
+- Between the issue of a TAF and its start a briefing needs up to three requests per station. At a handover a route with 20 stations can need 60, above the default burst of 40, so some wait or fail.
+- When the second request fails, a briefing is not `green`, although the new TAF may cover nearly all of the window. An answer without a valid TAF does not bar `green` where another TAF covers.
 - The window is never sent to AWC, only the time of the request.

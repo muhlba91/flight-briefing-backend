@@ -603,7 +603,8 @@ func TestOutageRule_IgnoresStationsOfUnratedAerodromes(t *testing.T) {
 	assert.True(t, o.keeps(t))
 }
 
-// awcUpstream answers as NOAA AWC, by kind (metar, taf or taf-valid for the TAF valid now) with a status or a text instead of a calm report.
+// awcUpstream answers as NOAA AWC, by kind (metar, taf or taf-valid for the TAF valid now) with a status or a text
+// instead of a calm report.
 type awcUpstream struct {
 	mu     sync.Mutex
 	status map[string]int

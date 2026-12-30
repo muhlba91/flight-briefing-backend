@@ -53,6 +53,7 @@ func rememberAfterTaf(
 	inputID uuid.UUID,
 	st weather.SelectedStation,
 	taf *weather.Taf,
+	staleAt time.Time,
 	ad AerodromeEvalInput,
 	thresholds weather.TafThresholds,
 ) {
@@ -76,7 +77,7 @@ func rememberAfterTaf(
 		return
 	}
 	wctx.afterTafs = append(wctx.afterTafs, preparedTaf{
-		inputID: inputID, selected: st, taf: taf, eval: eval, staleAt: taf.ValidToUTC.UTC(),
+		inputID: inputID, selected: st, taf: taf, eval: eval, staleAt: staleAt,
 	})
 }
 

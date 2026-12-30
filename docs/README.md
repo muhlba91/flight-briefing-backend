@@ -18,7 +18,7 @@
   - `adr/0009-asynchronous-briefing-execution.md`: asynchronous PostgreSQL-backed briefing execution and SSE seams
   - `adr/0010-briefing-job-lifecycle-extensions-and-route-contracts.md`: briefing job cancellation, expiry, activity API, station cap and route flights; offline cache settings it decides are planned
   - `adr/0011-refresh-only-deduplication-and-server-side-refresh-failure.md`: changes to 9 and 10 for deduplication, cooldown, refresh failures and the order of answers
-  - `adr/0012-green-ends-two-hours-before-departure.md`: `green` of an early briefing ends 2 h before departure
+  - `adr/0012-green-ends-two-hours-before-departure.md`: `green` of an early briefing ends 2 h before departure; 27 replaces two of its points
   - `adr/0013-weather-cache-by-report-schedule.md`: weather cache times by report schedule and no refresh bypass, replacing parts of 7 and 9
   - `adr/0014-flight-answers-report-changed-profiles.md`: flight list and detail report minima and aircraft data changed since the latest briefing
   - `adr/0015-the-worst-aerodrome-sets-the-rating.md`: the worst of departure, destination and alternate sets the rating, also without data
@@ -33,3 +33,4 @@
   - `adr/0024-the-takeoff-of-a-route-is-checked-at-the-etd.md`: a route checks daylight of its takeoff at the ETD, not over the departure window
   - `adr/0025-own-reports-take-precedence.md`: while the own METAR or TAF is complete, other stations count only for dangerous weather and are noted
   - `adr/0026-a-replaced-taf-counts-until-the-new-one.md`: while a new TAF is not valid yet, the one before it rates too
+  - `adr/0027-a-rating-expires-when-its-data-is-overtaken.md`: a weather rating of every color ends when its report is overtaken, replacing parts of 12

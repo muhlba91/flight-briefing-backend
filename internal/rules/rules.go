@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v4"
@@ -30,6 +31,8 @@ type Defaults struct {
 	AircraftCrosswindRedMarginKt float64 `yaml:"aircraft_crosswind_red_margin_kt"`
 	// MetarStaleAfterMin is the age in minutes after which a METAR is considered stale.
 	MetarStaleAfterMin int `yaml:"metar_stale_after_min"`
+	// TafPublicationDelayMin is the time in minutes after a listed TAF issue time by which that forecast is due.
+	TafPublicationDelayMin int `yaml:"taf_publication_delay_min"`
 	// ShortlyAfterWindowMin is the number of minutes after a departure window in which a forecast red condition
 	// still counts.
 	ShortlyAfterWindowMin int `yaml:"shortly_after_window_min"`
@@ -230,6 +233,11 @@ func (r *Rules) DaylightSunsetMarginMin() int {
 	return r.Fixed.DaylightSunsetMarginMin
 }
 
+// TafPublicationDelay returns the time after a listed TAF issue time by which that forecast is due.
+func (r *Rules) TafPublicationDelay() time.Duration {
+	return time.Duration(r.Defaults.TafPublicationDelayMin) * time.Minute
+}
+
 // MetarStaleAfterMin returns the age in minutes after which a METAR is considered stale.
 func (r *Rules) MetarStaleAfterMin() int {
 	return r.Defaults.MetarStaleAfterMin
@@ -395,6 +403,9 @@ func validateDefaults(d Defaults) error {
 	}
 	if d.MetarStaleAfterMin <= 0 || d.MetarStaleAfterMin > maxMetarStaleMin {
 		return fmt.Errorf("%w: metar_stale_after_min out of range", ErrInvalidRules)
+	}
+	if d.TafPublicationDelayMin <= 0 || d.TafPublicationDelayMin > maxPublicationDelayMin {
+		return fmt.Errorf("%w: taf_publication_delay_min out of range", ErrInvalidRules)
 	}
 	if d.ShortlyAfterWindowMin <= 0 || d.ShortlyAfterWindowMin > maxShortlyAfterMin {
 		return fmt.Errorf("%w: shortly_after_window_min out of range", ErrInvalidRules)

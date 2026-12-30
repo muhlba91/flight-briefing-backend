@@ -19,7 +19,7 @@ func (c *AWCClient) reportExpiry(res FetchResult, request FetchRequest) (time.Ti
 	case res.Status != FetchStatusOK:
 		return time.Time{}, false
 	case res.Kind == FetchKindTaf:
-		return c.tafExpiry(res, request.ReplacedAt)
+		return c.tafExpiry(res, request)
 	default:
 		return c.metarExpiry(res, request.MetarInterval)
 	}
@@ -43,7 +43,7 @@ func (c *AWCClient) metarExpiry(res FetchResult, interval time.Duration) (time.T
 }
 
 // tafExpiry keeps the TAF valid now, asked for with replacedAt, at most until the newer one starts.
-func (c *AWCClient) tafExpiry(res FetchResult, replacedAt time.Time) (time.Time, bool) {
+func (c *AWCClient) tafExpiry(res FetchResult, request FetchRequest) (time.Time, bool) {
 	taf, err := SelectLatestTaf(res.RawText, res.FetchedAt)
 	if err != nil || taf.IsNil || taf.IsCanceled || taf.DateProblem(res.FetchedAt) != "" ||
 		len(taf.SkippedUnparseableLines) > 0 || len(taf.SkippedFutureLines) > 0 || len(taf.SkippedUndatedLines) > 0 ||
@@ -52,7 +52,12 @@ func (c *AWCClient) tafExpiry(res FetchResult, replacedAt time.Time) (time.Time,
 		return time.Time{}, false
 	}
 	due := earlier(taf.ValidToUTC.Add(tafEndMargin), res.FetchedAt.Add(c.cfg.TafTTL))
+	replacedAt := request.ReplacedAt
 	if replacedAt.IsZero() {
+		station := Station{Hours: StationHours{Taf: request.TafHours}}
+		if next, ok := station.NextTafDue(taf, res.FetchedAt, request.TafDelay); ok {
+			due = earlier(due, next)
+		}
 		return due, true
 	}
 	validNow := !taf.ValidFromUTC.After(res.FetchedAt) && res.FetchedAt.Before(taf.ValidToUTC)

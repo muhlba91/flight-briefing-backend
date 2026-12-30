@@ -3,6 +3,7 @@ package rules_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ func TestLoad_EmbeddedLimits(t *testing.T) {
 	require.NotNil(t, loaded)
 
 	assert.Equal(t, 1, loaded.SchemaVersion)
-	assert.Equal(t, "1.2.0", loaded.Version)
+	assert.Equal(t, "1.3.0", loaded.Version)
 	assert.Equal(t, "AT", loaded.Jurisdiction)
 	assert.Len(t, loaded.SHA256, 64)
 
@@ -29,6 +30,7 @@ func TestLoad_EmbeddedLimits(t *testing.T) {
 	assert.InDelta(t, 3.0, loaded.AircraftCrosswindRedMarginKt(), 1e-9)
 	assert.Equal(t, 30, loaded.DaylightSunsetMarginMin())
 	assert.Equal(t, 90, loaded.MetarStaleAfterMin())
+	assert.Equal(t, 50*time.Minute, loaded.TafPublicationDelay())
 	assert.Equal(t, 30, loaded.ShortlyAfterWindowMin())
 
 	assert.Equal(t, 1500, loaded.CeilingLegalRedFt())
@@ -110,6 +112,7 @@ func TestLimitsYAML_PinsLegalAircraftSafetyValuesToSpec(t *testing.T) {
 	assert.Equal(t, 15, loaded.Defaults.ETDBeforeMin)
 	assert.Equal(t, 60, loaded.Defaults.ETDAfterMin)
 	assert.Equal(t, 90, loaded.MetarStaleAfterMin())
+	assert.Equal(t, 50*time.Minute, loaded.TafPublicationDelay())
 	assert.InDelta(t, 25.0, loaded.ReferenceMaxDistanceNM(), 1e-9)
 	assert.Equal(t, 1500, loaded.ReferenceMaxElevDiffFt())
 
@@ -227,6 +230,11 @@ func TestParse_RejectsInvalidDocuments(t *testing.T) {
 		{
 			name:    "missing etd_before_min rejected",
 			payload: strings.Replace(validBase, "  etd_before_min: 15\n", "", 1),
+			wantErr: rules.ErrInvalidRules,
+		},
+		{
+			name:    "zero taf_publication_delay_min rejected",
+			payload: strings.Replace(validBase, "taf_publication_delay_min: 50", "taf_publication_delay_min: 0", 1),
 			wantErr: rules.ErrInvalidRules,
 		},
 		{
@@ -392,6 +400,7 @@ defaults:
   reference_max_elev_diff_ft: 1500
   aircraft_crosswind_red_margin_kt: 3.0
   metar_stale_after_min: 90
+  taf_publication_delay_min: 50
   shortly_after_window_min: 30
 
 checks:

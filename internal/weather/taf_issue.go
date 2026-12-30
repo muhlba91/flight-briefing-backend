@@ -5,9 +5,6 @@ import (
 	"time"
 )
 
-// TafEarlyIssue is how long before its listed time a TAF may be sent to count as that issue.
-const TafEarlyIssue = 30 * time.Minute
-
 // TafValidityStart is the start of validity of the routine TAF of an issue time, the next full hour after it.
 // issue: The listed issue time.
 func TafValidityStart(issue time.Time) time.Time {
@@ -20,29 +17,61 @@ func (s Station) HasTafIssueTimes(at time.Time) bool {
 	return len(s.tafIssueTimes(at)) > 0
 }
 
+// NextTafDue returns when the first listed forecast after the newest TAF of a station is due, which is delay after
+// its issue time. It counts from fetchedAt, so that an answer which is read again never ends later. It is false
+// without listed issue times.
+// newest: The newest TAF of the station.
+// fetchedAt: When that TAF was fetched.
+// delay: How long after its issue time a forecast is due.
+func (s Station) NextTafDue(newest *Taf, fetchedAt time.Time, delay time.Duration) (time.Time, bool) {
+	after := fetchedAt.Add(-delay)
+	listed := func(time.Time) bool { return true }
+	issue, ok := s.NextTafIssue(after, after.Add(tafIssueHorizon), newest, delay, listed)
+	return issue.Add(delay), ok
+}
+
 // NextTafIssue returns the first listed issue after a time and not after another which fits.
 // after: Issues up to this time are past.
 // until: The last issue time asked for.
 // newest: The newest TAF of the station, whose issue does not count again, nil without one.
+// late: How long after its issue time a TAF is still the one of that issue.
 // fits: Whether the TAF of an issue time is one asked for.
 func (s Station) NextTafIssue(
 	after, until time.Time,
 	newest *Taf,
+	late time.Duration,
 	fits func(issue time.Time) bool,
 ) (time.Time, bool) {
-	for day := after.UTC().Truncate(day); !day.After(until); day = day.AddDate(0, 0, 1) {
-		for _, hhmm := range s.tafIssueTimes(day) {
-			clock, err := time.Parse(TafIssueLayout, hhmm)
-			if err != nil {
-				continue
-			}
-			issue := day.Add(time.Duration(clock.Hour())*time.Hour + time.Duration(clock.Minute())*time.Minute)
-			if issue.After(after) && !issue.After(until) && !isIssueOf(newest, issue) && fits(issue) {
+	for date := after.UTC().Truncate(day); !date.After(until); date = date.AddDate(0, 0, 1) {
+		for _, issue := range s.tafIssuesOn(date) {
+			if issue.After(after) && !issue.After(until) && !isIssueOf(newest, issue, late) && fits(issue) {
 				return issue, true
 			}
 		}
 	}
 	return time.Time{}, false
+}
+
+// tafIssuesOn are the listed issues of a UTC date in order, each by the season at its own time.
+func (s Station) tafIssuesOn(date time.Time) []time.Time {
+	hours := s.Hours.Taf
+	if hours == nil {
+		return nil
+	}
+	listed := slices.Concat(hours.IssueUTC, hours.IssueSummerUTC)
+	slices.Sort(listed)
+	var out []time.Time
+	for _, hhmm := range slices.Compact(listed) {
+		clock, err := time.Parse(TafIssueLayout, hhmm)
+		if err != nil {
+			continue
+		}
+		issue := date.Add(time.Duration(clock.Hour())*time.Hour + time.Duration(clock.Minute())*time.Minute)
+		if slices.Contains(s.tafIssueTimes(issue), hhmm) {
+			out = append(out, issue)
+		}
+	}
+	return out
 }
 
 // tafIssueTimes are the issue times of the season of a time, the ones of the whole year without summer times.
@@ -57,11 +86,13 @@ func (s Station) tafIssueTimes(at time.Time) []string {
 	return hours.IssueUTC
 }
 
-// isIssueOf reports whether a TAF is the one of a listed issue. An amendment only counts when it starts where the
-// routine TAF would, else it changes the forecast before it.
-func isIssueOf(taf *Taf, issue time.Time) bool {
-	if taf == nil || taf.IssuedAtUTC.Before(issue.Add(-TafEarlyIssue)) || taf.IssuedAtUTC.After(issue) {
+// isIssueOf reports whether a TAF is the one of a listed issue. An amendment, a correction and a TAF sent before the
+// listed time only count when they start where the routine TAF would, else they belong to the forecast before it.
+func isIssueOf(taf *Taf, issue time.Time, late time.Duration) bool {
+	if taf == nil || taf.IssuedAtUTC.Before(issue.Add(-tafEarlyIssue)) || taf.IssuedAtUTC.After(issue.Add(late)) {
 		return false
 	}
-	return !slices.Contains(taf.Modifiers, modAmd) || taf.ValidFromUTC.Equal(TafValidityStart(issue))
+	ofBefore := slices.Contains(taf.Modifiers, modAmd) || slices.Contains(taf.Modifiers, modCor) ||
+		taf.IssuedAtUTC.Before(issue)
+	return !ofBefore || taf.ValidFromUTC.Equal(TafValidityStart(issue))
 }

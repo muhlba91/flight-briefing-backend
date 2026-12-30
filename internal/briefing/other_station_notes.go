@@ -15,8 +15,10 @@ import (
 )
 
 const (
-	wordUnreadable = "unreadable groups"
-	wordAfterwards = calloutAfterWindow + ": "
+	wordUnreadable     = "unreadable groups"
+	wordAfterwards     = calloutAfterWindow + ": "
+	closingNotRated    = "not_rated"
+	closingHazardsOnly = "hazards_only"
 )
 
 // stationNote gathers what the reports of one other station and kind say for its note.
@@ -74,13 +76,21 @@ func reportOtherStations(wctx *aerodromeWeatherContext, in EvalInput) ([]Finding
 	return notes, nil
 }
 
+// inputByID is the input of an ID, empty without one.
+func inputByID(wctx *aerodromeWeatherContext, inputID uuid.UUID) SnapshotInput {
+	i := slices.IndexFunc(wctx.inputs, func(in SnapshotInput) bool { return in.ID == inputID })
+	if i < 0 {
+		return SnapshotInput{}
+	}
+	return wctx.inputs[i]
+}
+
 // inputIssuedAt is the issue time of the input, zero without a readable one.
 func inputIssuedAt(wctx *aerodromeWeatherContext, inputID uuid.UUID) time.Time {
-	i := slices.IndexFunc(wctx.inputs, func(in SnapshotInput) bool { return in.ID == inputID })
-	if i < 0 || wctx.inputs[i].IssuedAt == nil {
-		return time.Time{}
+	if issued := inputByID(wctx, inputID).IssuedAt; issued != nil {
+		return *issued
 	}
-	return *wctx.inputs[i].IssuedAt
+	return time.Time{}
 }
 
 // noteFor returns the note of the station of a report, a new one for its first report.
@@ -133,8 +143,10 @@ func (n *stationNote) appendTo(
 	case n.caps:
 	case !n.ignored && (n.window.hazard || n.ratesAfter):
 		reason += " Only hazards count."
+		values[valKeyClosing] = closingHazardsOnly
 	default:
 		reason += " Not part of the rating."
+		values[valKeyClosing] = closingNotRated
 	}
 	return append(notes, Finding{
 		ID:       mustUUIDv7(),
@@ -265,11 +277,24 @@ func otherTafNotes(wctx *aerodromeWeatherContext, in EvalInput) ([]*stationNote,
 	}
 	var notes []*stationNote
 	for _, report := range wctx.otherTafs {
+		input := inputByID(wctx, report.inputID)
+		// a TAF before the newest one which is missing says nothing
+		if input.replaced && input.Status != InputStatusOK {
+			continue
+		}
+		// one from the future is not the latest issue, and is cited only for what the note takes from it
+		future := input.replaced && isIssuedInFuture(inputIssuedAt(wctx, report.inputID), in.NowUTC)
 		n := noteFor(&notes, report)
-		n.keepLatestIssue(inputIssuedAt(wctx, report.inputID))
+		if !future {
+			n.keepLatestIssue(inputIssuedAt(wctx, report.inputID))
+		}
 		n.ratesAfter = n.ratesAfter || ratesHazardAfter(wctx, report.inputID)
+		words := len(n.window.words) + len(n.after.words)
 		if err := n.addTaf(wctx, report, in); err != nil {
 			return nil, err
+		}
+		if future && words == len(n.window.words)+len(n.after.words) {
+			n.inputIDs = n.inputIDs[:len(n.inputIDs)-1]
 		}
 	}
 	return notes, nil

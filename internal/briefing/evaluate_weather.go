@@ -37,6 +37,7 @@ const (
 	capReasonUnreadable   = "unreadable TAF"
 	capReasonUnknownGroup = "unrecognized group in weather report"
 	capReasonHazard       = "reported hazard without a check"
+	capReasonReplacedTaf  = "no forecast until the newest one starts"
 
 	itemSameTime      = "further report with the same issue time"
 	conditionSameTime = "with the same issue time"
@@ -79,7 +80,9 @@ type aerodromeWeatherContext struct {
 	afterMetars []preparedMetar
 	afterTafs   []preparedTaf
 	// coverStart is the time from which a TAF has to cover the window
-	coverStart    time.Time
+	coverStart time.Time
+	// tafDelay is how long after its issue time a listed TAF is due
+	tafDelay      time.Duration
 	unratedMetars []readMetar
 	// ignoredMetars are those of distant proxies which do not count for the arrival
 	ignoredMetars         []preparedMetar
@@ -94,8 +97,10 @@ type aerodromeWeatherContext struct {
 	hasUnratedHazards     bool
 	hasUsableWeather      bool
 	// failedInputs are reports which cannot be trusted, failedCapReason says why they bar green
-	failedInputs        []InputsStatusMissingItem
-	failedCapReason     string
+	failedInputs    []InputsStatusMissingItem
+	failedCapReason string
+	// replacedCapReason is set when the TAF before the newest one of a station could not be fetched or read
+	replacedCapReason   string
 	hasUncoveredTaf     bool
 	uncoveredTafs       []uncoveredTaf
 	weatherGapCapReason string
@@ -159,6 +164,7 @@ func prepareAerodromeWeather(
 		maxElevDiffFt:          in.Rules.ReferenceMaxElevDiffFt(),
 		aerodrome:              ad,
 		coverStart:             coverageStart(ad.WindowStart, ad.WindowEnd, in.NowUTC),
+		tafDelay:               in.Rules.TafPublicationDelay(),
 		inputs:                 make([]SnapshotInput, 0, len(ad.Stations)),
 		notChecked:             make([]NotCheckedItem, 0),
 		missingItems:           make([]InputsStatusMissingItem, 0),
@@ -936,12 +942,13 @@ func rateStationTafs(
 	// a window which starts with the newer TAF or later does not need the one before it
 	if sr.Replaced != nil && validFrom.After(ad.WindowStart) {
 		var oldID uuid.UUID
-		old, oldID = readReplacedInput(wctx, st, sr.Replaced, ad, nowUTC)
+		old, oldID, newest.gapListed = readReplacedInput(wctx, st, sr.Replaced, ad, nowUTC)
 		inputIDs = append(inputIDs, oldID)
-		newest.gapListed = old == nil
 	}
 	if old != nil {
 		newest.together = !newest.untrusted && coverAsPair(old, sr.Taf, wctx.coverStart, ad.WindowEnd, nowUTC)
+		newest.joined = !newest.untrusted &&
+			coverAsPair(old, sr.Taf, wctx.coverStart, earliest(ad.WindowEnd, validTo), nowUTC)
 	}
 	for _, taf := range append([]*weather.Taf{sr.Taf}, sr.Taf.SameTime...) {
 		if nowUTC.UTC().Before(taf.ValidToUTC) {
@@ -952,12 +959,23 @@ func rateStationTafs(
 		return inputIDs
 	}
 	before := tafRating{
-		untrusted: len(old.SameTime) > 0, together: newest.together, replaced: true,
+		untrusted: len(old.SameTime) > 0 || isIssuedInFuture(old.IssuedAtUTC, nowUTC),
+		together:  newest.together, replaced: true,
 		// the newer one rates the rest, so a finding does not end at the handover
 		staleAt: validTo,
 	}
+	// a newer one which cannot be trusted replaces nothing, so the old one rates in full
+	trusted := !newest.untrusted && sr.Taf.DateProblem(nowUTC) == ""
 	for _, taf := range append([]*weather.Taf{old}, old.SameTime...) {
-		rateStationTaf(wctx, inputIDs[1], st, cutTaf(taf, validFrom), before, ad, nowUTC, thresholds)
+		rating, rated := before, taf
+		if trusted {
+			rated = cutTaf(taf, validFrom)
+		}
+		// else, and when it ends before the newer one starts, its own end counts
+		if !trusted || taf.ValidToUTC.Before(validFrom) {
+			rating.staleAt = time.Time{}
+		}
+		rateStationTaf(wctx, inputIDs[1], st, rated, rating, ad, nowUTC, thresholds)
 	}
 	return inputIDs
 }
@@ -968,6 +986,8 @@ type tafRating struct {
 	untrusted bool
 	// replaced is set for the TAF valid now beside a newer one, and together when both cover the window
 	replaced, together bool
+	// joined is set when both cover from now until the newer one ends
+	joined bool
 	// gapListed is set when the TAF before this one is listed as missing
 	gapListed bool
 	// staleAt ends a finding of the TAF, zero for the end of its validity
@@ -1000,14 +1020,15 @@ func rateStationTaf(
 		wctx.hasUncoveredTaf = wctx.hasUncoveredTaf || !inValidity
 	// the newer TAF lists what both leave uncovered
 	case !covers && !rating.replaced && !rating.gapListed:
-		recordUncoveredTaf(wctx, st, taf, ad, inValidity, nowUTC)
+		recordUncoveredTaf(wctx, st, taf, rating.joined, ad, inValidity, nowUTC)
 	}
 	// such a group can hold any hazard, also in a TAF which misses the window
 	if hasUnknown {
 		wctx.hasUnknownTokens = true
 	}
 	// also a TAF which misses the window can hold a condition shortly after it
-	rememberAfterTaf(wctx, inputID, st, taf, ad, thresholds)
+	staleAt := cmp.Or(rating.staleAt, validTo)
+	rememberAfterTaf(wctx, inputID, st, taf, staleAt, ad, thresholds)
 	if !inValidity && !taf.HasOutOfValidityGroup {
 		return
 	}
@@ -1043,7 +1064,7 @@ func rateStationTaf(
 		selected:       st,
 		taf:            taf,
 		eval:           evalRes,
-		staleAt:        cmp.Or(rating.staleAt, validTo),
+		staleAt:        staleAt,
 		hasUnknownToks: hasUnknown,
 		coversWindow:   inValidity && !evalRes.OutsideValidity && !untrusted,
 		distantCovers:  distantPinCovers(wctx, st),
@@ -1067,13 +1088,14 @@ func recordUncoveredTaf(
 	wctx *aerodromeWeatherContext,
 	st weather.SelectedStation,
 	taf *weather.Taf,
+	joined bool,
 	ad AerodromeEvalInput,
 	inValidity bool,
 	nowUTC time.Time,
 ) {
 	wctx.hasUncoveredTaf = true
 	uncovered := uncoveredTaf{stationICAO: st.Station.ICAO}
-	ahead, expected := expectedTaf(st.Station, taf, ad.WindowStart, ad.WindowEnd, nowUTC)
+	ahead, expected := expectedTaf(st.Station, taf, joined, ad.WindowStart, ad.WindowEnd, nowUTC, wctx.tafDelay)
 	if ahead {
 		if !inValidity {
 			recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, expected)
@@ -1120,7 +1142,16 @@ func handleMissingTaf(
 		recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, avail.ExpectedAt)
 		return
 	}
-	if ahead, expected := expectedTaf(st.Station, taf, ad.WindowStart, ad.WindowEnd, nowUTC); ahead {
+	dated := datedTaf(taf, nowUTC)
+	if ahead, expected := expectedTaf(
+		st.Station,
+		dated,
+		false,
+		ad.WindowStart,
+		ad.WindowEnd,
+		nowUTC,
+		wctx.tafDelay,
+	); ahead {
 		rec.Status = InputStatusNotYetAvailable
 		rec.ExpectedAt = expected
 		wctx.inputs = append(wctx.inputs, *rec)
@@ -1132,14 +1163,24 @@ func handleMissingTaf(
 	recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusMissing, nil)
 }
 
+// datedTaf is the TAF as the issue of its time, nil when its dates cannot be trusted.
+func datedTaf(taf *weather.Taf, nowUTC time.Time) *weather.Taf {
+	if taf == nil || isIssuedInFuture(taf.IssuedAtUTC, nowUTC) || taf.DateProblem(nowUTC) != "" {
+		return nil
+	}
+	return taf
+}
+
 // expectedTaf reports whether a regular TAF which serves the flight window is still ahead, and its issue time: the
 // first one which starts no later than the time covered so far and ends no earlier than the window. Without listed
 // issue times no time is named, and routine TAFs below 12 h of validity count as issued every 3 h, longer ones every
-// 6 h (ICAO Annex 3).
+// 6 h (ICAO Annex 3). A newest TAF which is joined with the one it replaces covers until its end before it starts.
 func expectedTaf(
 	st weather.Station,
 	newest *weather.Taf,
+	joined bool,
 	windowStart, windowEnd, nowUTC time.Time,
+	delay time.Duration,
 ) (bool, *time.Time) {
 	if st.TafValidityH == nil || *st.TafValidityH <= 0 {
 		return windowEnd.UTC().Add(-defaultTafLeadHorizon).After(nowUTC), nil
@@ -1157,13 +1198,16 @@ func expectedTaf(
 	// without a current TAF after the window has started, the next one covers from its own start
 	latestStart := covered
 	switch {
-	case newest != nil && !newest.ValidFromUTC.After(covered) && newest.ValidToUTC.After(covered):
+	// a canceled or NIL TAF forecasts nothing
+	case newest != nil && !newest.IsNil && !newest.IsCanceled && (joined || !newest.ValidFromUTC.After(covered)) && newest.ValidToUTC.After(covered):
 		covered = newest.ValidToUTC.UTC()
 		latestStart = covered
 	case covered.After(windowStart):
 		latestStart = windowEnd.UTC().Add(-time.Nanosecond)
 	}
-	issue, ok := st.NextTafIssue(nowUTC.UTC(), latestStart, newest, func(issue time.Time) bool {
+	// a listed issue stays the expected one until its forecast is due
+	due := nowUTC.UTC().Add(-delay)
+	issue, ok := st.NextTafIssue(due, latestStart, newest, delay, func(issue time.Time) bool {
 		from := weather.TafValidityStart(issue)
 		return !from.After(latestStart) && !from.Add(validity).Before(windowEnd)
 	})
@@ -1190,6 +1234,8 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 		}
 	case wctx.failedCapReason != "":
 		wctx.weatherGapCapReason = wctx.failedCapReason
+	case wctx.replacedCapReason != "":
+		wctx.weatherGapCapReason = wctx.replacedCapReason
 	case wctx.hasUnratedHazards:
 		wctx.weatherGapCapReason = capReasonHazard
 	case wctx.hasUnknownTokens:
