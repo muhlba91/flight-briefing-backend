@@ -565,6 +565,7 @@ func resolveEffectiveWindow(
 func (s *Service) fetchAndParseStations(
 	ctx context.Context,
 	selected []weather.SelectedStation,
+	windowStarts map[string]time.Time,
 	nowUTC time.Time,
 ) []StationReportInput {
 	reports := make([]StationReportInput, len(selected))
@@ -613,7 +614,57 @@ func (s *Service) fetchAndParseStations(
 			s.applyTafFetchResult(ctx, rep, res, fetchErr, nowUTC)
 		}
 	}
+	s.fetchReplacedTafs(ctx, fetchCtx, reports, windowStarts, nowUTC)
 	return reports
+}
+
+// fetchReplacedTafs asks for the TAF valid now of each station whose newest one starts after now and after the
+// earliest window which uses the station. The window itself is never sent.
+func (s *Service) fetchReplacedTafs(
+	ctx, fetchCtx context.Context,
+	reports []StationReportInput,
+	windowStarts map[string]time.Time,
+	nowUTC time.Time,
+) {
+	var reqs []weather.FetchRequest
+	var targets []int
+	for i, rep := range reports {
+		taf := rep.Taf
+		start, used := windowStarts[rep.Selected.Station.ICAO]
+		if !used || taf == nil || taf.IsNil || taf.IsCanceled {
+			continue
+		}
+		if taf.ValidFromUTC.After(nowUTC) && taf.ValidFromUTC.After(start) {
+			reqs = append(reqs, weather.FetchRequest{
+				StationICAO: rep.Selected.Station.ICAO, Kind: weather.FetchKindTaf, ReplacedAt: taf.ValidFromUTC,
+			})
+			targets = append(targets, i)
+		}
+	}
+	if len(reqs) == 0 {
+		return
+	}
+	results, errs := s.weather.FetchBatch(fetchCtx, reqs)
+	for i, target := range targets {
+		reports[target].Replaced = s.readReplacedTaf(ctx, reqs[i].StationICAO, results[i], errs[i], nowUTC)
+	}
+}
+
+// windowStarts gives the earliest window start of the aerodromes which use each station.
+func (s *Service) windowStarts(in loadedEvalInputs) map[string]time.Time {
+	out := map[string]time.Time{}
+	for _, ad := range buildEvalInput(in, nil, s.rules, s.maxStations).Aerodromes {
+		if ad.WindowStart.IsZero() {
+			continue
+		}
+		for _, station := range ad.Stations {
+			icao := station.Selected.Station.ICAO
+			if start, ok := out[icao]; !ok || ad.WindowStart.Before(start) {
+				out[icao] = ad.WindowStart
+			}
+		}
+	}
+	return out
 }
 
 // metarInterval is zero for a station without a schedule, which selects the default of the weather client.
@@ -2115,4 +2166,20 @@ func mapDBNotCheckedItems(rows []sqlc.AppNotCheckedItem) []NotCheckedItem {
 		})
 	}
 	return out
+}
+
+// readReplacedTaf reads the answer for the TAF which a newer one is about to replace.
+func (s *Service) readReplacedTaf(
+	ctx context.Context,
+	icao string,
+	res weather.FetchResult,
+	fetchErr error,
+	nowUTC time.Time,
+) *TafReport {
+	rep := StationReportInput{Selected: weather.SelectedStation{Station: weather.Station{ICAO: icao}}}
+	s.applyTafFetchResult(ctx, &rep, res, fetchErr, nowUTC)
+	return &TafReport{
+		FetchedAt: rep.TafFetchedAt, FetchErr: rep.TafFetchErr, Raw: rep.TafRaw, Taf: rep.Taf,
+		ParseErr: rep.TafParseErr,
+	}
 }

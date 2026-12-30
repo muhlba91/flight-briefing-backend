@@ -106,6 +106,17 @@ func TestExpectedTaf(t *testing.T) {
 			validity: 9, issues: daytime, newest: partial(day(26, 6, 0), day(26, 10, 0)), now: now,
 			from: day(26, 9, 30), to: day(26, 16, 0),
 		},
+		"a started window takes the next issue which starts in it": {
+			validity: 9, issues: daytime, now: day(26, 9, 10), from: day(26, 9, 0), to: day(26, 14, 0),
+			ahead: true, issue: day(26, 11, 15),
+		},
+		"a started window which ends before the next TAF starts": {
+			validity: 9, issues: daytime, now: day(26, 9, 10), from: day(26, 9, 0), to: day(26, 12, 0),
+		},
+		"a started window keeps to the end of the current TAF": {
+			validity: 9, issues: daytime, newest: partial(day(26, 6, 0), day(26, 10, 0)), now: day(26, 9, 10),
+			from: day(26, 9, 0), to: day(26, 16, 0),
+		},
 		"an issue on the hour is valid from the following one": {
 			validity: 9, issues: []string{"1200"}, now: now, from: day(26, 12, 30), to: day(26, 14, 0),
 		},

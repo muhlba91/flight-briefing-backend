@@ -5168,6 +5168,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 			svc,
 			[]weather.SelectedStation{{Station: stOwn, Category: weather.StationCategoryOwn}},
 			now,
+			nil,
 		)
 		elapsed := time.Since(start)
 
@@ -5235,6 +5236,7 @@ func TestFetchAndParseStations_FetchDeadlineScopedOnlyToFetch(t *testing.T) {
 				{Station: stRef, Category: weather.StationCategoryReference, DistanceNM: 10},
 			},
 			now,
+			nil,
 		)
 		assert.Less(t, time.Since(start), stubBlock)
 		require.NoError(t, parentCtx.Err())
@@ -5678,7 +5680,7 @@ func TestFetchAndParseStations_PassesMetarInterval(t *testing.T) {
 			},
 		},
 		{Station: weather.Station{ICAO: "LZA2", Reports: []string{"metar"}}},
-	}, utcTime(2026, time.December, 26, 9, 15))
+	}, utcTime(2026, time.December, 26, 9, 15), nil)
 
 	require.Len(t, fetcher.reqs, 2)
 	assert.Equal(t, time.Hour, fetcher.reqs[0].MetarInterval)

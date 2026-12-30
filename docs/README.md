@@ -32,3 +32,4 @@
   - `adr/0023-the-gpx-file-carries-the-route.md`: the `.gpx` file carries a route, and the `.flightplan` file only pre-fills
   - `adr/0024-the-takeoff-of-a-route-is-checked-at-the-etd.md`: a route checks daylight of its takeoff at the ETD, not over the departure window
   - `adr/0025-own-reports-take-precedence.md`: while the own METAR or TAF is complete, other stations count only for dangerous weather and are noted
+  - `adr/0026-a-replaced-taf-counts-until-the-new-one.md`: while a new TAF is not valid yet, the one before it rates too

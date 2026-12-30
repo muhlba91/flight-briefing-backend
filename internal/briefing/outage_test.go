@@ -32,6 +32,8 @@ type testAnswer struct {
 
 type testStation struct {
 	metar, taf testAnswer
+	// replaced is the answer for the TAF valid now, none without one
+	replaced *testAnswer
 	// category is own without one
 	category string
 }
@@ -104,6 +106,9 @@ func stationReport(icao string, st *testStation, now time.Time) briefing.Station
 	briefing.ReportsForTest(&report,
 		result(weather.FetchKindMetar, st.metar), st.metar.err,
 		result(weather.FetchKindTaf, st.taf), st.taf.err, now)
+	if st.replaced != nil {
+		briefing.ReplacedTafForTest(&report, result(weather.FetchKindTaf, *st.replaced), st.replaced.err, now)
+	}
 	return report
 }
 
@@ -598,7 +603,7 @@ func TestOutageRule_IgnoresStationsOfUnratedAerodromes(t *testing.T) {
 	assert.True(t, o.keeps(t))
 }
 
-// awcUpstream answers as NOAA AWC, by kind (metar or taf) with a status or a text instead of a calm report.
+// awcUpstream answers as NOAA AWC, by kind (metar, taf or taf-valid for the TAF valid now) with a status or a text instead of a calm report.
 type awcUpstream struct {
 	mu     sync.Mutex
 	status map[string]int
@@ -609,6 +614,9 @@ type awcUpstream struct {
 
 func (u *awcUpstream) RoundTrip(req *http.Request) (*http.Response, error) {
 	station, kind := req.URL.Query().Get("ids"), req.URL.Path[strings.LastIndex(req.URL.Path, "/")+1:]
+	if req.URL.Query().Get("time") == "valid" {
+		kind += "-valid"
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.total++
