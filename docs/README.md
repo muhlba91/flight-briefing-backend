@@ -31,4 +31,4 @@
   - `adr/0022-flights-keep-their-own-cruise-settings.md`: a route flight keeps its own copy of the cruise settings, and each briefing records it
   - `adr/0023-the-gpx-file-carries-the-route.md`: the `.gpx` file carries a route, and the `.flightplan` file only pre-fills
   - `adr/0024-the-takeoff-of-a-route-is-checked-at-the-etd.md`: a route checks daylight of its takeoff at the ETD, not over the departure window
-  - `adr/0025-own-reports-take-precedence.md`: while the own METAR or TAF is complete, other stations only warn of dangerous weather and are noted
+  - `adr/0025-own-reports-take-precedence.md`: while the own METAR or TAF is complete, other stations count only for dangerous weather and are noted

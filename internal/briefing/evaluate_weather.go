@@ -1,7 +1,6 @@
 package briefing
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -78,7 +77,7 @@ type aerodromeWeatherContext struct {
 	afterEnd      time.Time
 	afterMetars   []preparedMetar
 	afterTafs     []preparedTaf
-	unratedMetars []unratedMetar
+	unratedMetars []readMetar
 	// ignoredMetars are those of distant proxies which do not count for the arrival
 	ignoredMetars         []preparedMetar
 	hasCoveringTaf        bool
@@ -104,8 +103,10 @@ type aerodromeWeatherContext struct {
 	// ownTafDoubtful is set when a TAF of the aerodrome itself cannot be read or trusted
 	ownTafDoubtful bool
 	// otherMetarCapReason and otherTafCapReason bar green where the own report is not complete
-	otherMetarCapReason    string
-	otherTafCapReason      string
+	otherMetarCapReason string
+	otherTafCapReason   string
+	// otherRunwayShear bars green while the own METAR is not complete for the surface wind
+	otherRunwayShear       bool
 	metarStaleAfterMinutes int
 }
 
@@ -473,6 +474,9 @@ func processStationMetar(
 		if sr.Metar != nil && recordUnknownMetarTokens(wctx, stICAO, sr.Metar) && counts {
 			wctx.hasUnknownTokens = true
 		}
+		if sr.Metar != nil {
+			rec.IssuedAt = issueTime(sr.Metar.IssuedAtUTC)
+		}
 		handleMissingMetar(wctx, &rec, st, nowUTC)
 		return inputID
 	}
@@ -487,26 +491,26 @@ func processStationMetar(
 	}
 
 	reports := append([]*weather.Metar{sr.Metar}, sr.Metar.SameTime...)
-	unrated := unratedMetar{inputID: inputID, station: st, issued: issued, reports: reports}
+	read := readMetar{inputID: inputID, station: st, issued: issued, reports: reports}
 
 	if !nowUTC.UTC().Before(staleAt) {
 		rec.Status = InputStatusStale
 		wctx.inputs = append(wctx.inputs, rec)
 		recordMissingInput(wctx, stICAO, sourceMetar, InputStatusStale, nil)
-		keepStaleMetar(wctx, unrated)
+		keepStaleMetar(wctx, read)
 		return inputID
 	}
 
 	rec.Status = InputStatusOK
 	wctx.inputs = append(wctx.inputs, rec)
-	recordReports(wctx, unrated, ad, staleAt, use, mode, thresholds)
+	recordMetarReports(wctx, read, ad, staleAt, use, mode, thresholds)
 	return inputID
 }
 
-// recordReports takes a current METAR into the rating, or keeps it for the note on what does not rate.
-func recordReports(
+// recordMetarReports takes a current METAR into the rating, or keeps it for the note on what does not rate.
+func recordMetarReports(
 	wctx *aerodromeWeatherContext,
-	m unratedMetar,
+	m readMetar,
 	ad AerodromeEvalInput,
 	staleAt time.Time,
 	use metarUsage,
@@ -524,14 +528,13 @@ func recordReports(
 		switch {
 		case counts:
 			recordRatedMetar(wctx, m.inputID, m.station, metar, ad, staleAt, hasUnknown, use, mode, thresholds)
-		// before the arrival a METAR is left out only for its distance, else because it is early
+		// one which does not count is either early, which makes it context only, or left out for its distance
 		case mode != metarModeContextOnly:
 			keepIgnoredMetar(wctx, m.inputID, m.station, metar, ad, thresholds)
 		}
 	}
 }
 
-// keepIgnoredMetar remembers an ignored METAR with its trends over the window, for the dangerous weather in its note.
 func keepIgnoredMetar(
 	wctx *aerodromeWeatherContext,
 	inputID uuid.UUID,
@@ -823,7 +826,7 @@ func recordUnratedHazards(wctx *aerodromeWeatherContext, stICAO, source string, 
 	}
 	other := source == sourceMetar && stICAO != wctx.aerodrome.Aerodrome.ICAO
 	if other && !slices.ContainsFunc(listed, func(group string) bool { return !isRunwayShear(group) }) {
-		wctx.otherMetarCapReason = cmp.Or(wctx.otherMetarCapReason, capReasonHazard)
+		wctx.otherRunwayShear = true
 	} else {
 		wctx.hasUnratedHazards = true
 	}
@@ -833,6 +836,15 @@ func recordUnratedHazards(wctx *aerodromeWeatherContext, stICAO, source string, 
 		return
 	}
 	wctx.notChecked = append(wctx.notChecked, NotCheckedItem{ID: mustUUIDv7(), Item: item, Reason: ReasonNotRated})
+}
+
+// issueTime is the issue time of a report for its input record, nil without one.
+func issueTime(issued time.Time) *time.Time {
+	if issued.IsZero() {
+		return nil
+	}
+	utc := issued.UTC()
+	return &utc
 }
 
 func processStationTaf(
@@ -862,6 +874,9 @@ func processStationTaf(
 		if sr.Taf != nil && recordUnknownTafTokens(wctx, stICAO, sr.Taf) {
 			wctx.hasUnknownTokens = true
 		}
+		if sr.Taf != nil && !future {
+			rec.IssuedAt = issueTime(sr.Taf.IssuedAtUTC)
+		}
 		handleMissingTaf(wctx, &rec, st, ad, nowUTC)
 		return inputID
 	}
@@ -872,9 +887,7 @@ func processStationTaf(
 	}
 	validFrom := sr.Taf.ValidFromUTC.UTC()
 	validTo := sr.Taf.ValidToUTC.UTC()
-	if issued := sr.Taf.IssuedAtUTC.UTC(); !issued.IsZero() {
-		rec.IssuedAt = &issued
-	}
+	rec.IssuedAt = issueTime(sr.Taf.IssuedAtUTC)
 	rec.ValidFrom = &validFrom
 	rec.ValidTo = &validTo
 	if raw != "" {
@@ -1156,7 +1169,6 @@ func recordFailedInputs(wctx *aerodromeWeatherContext) {
 }
 
 func resolveCoveringTaf(wctx *aerodromeWeatherContext) {
-	// determine TAF coverage: own first, then a TAF which stands in for it
 	for _, pt := range wctx.overlappingTafs {
 		if pt.coversWindow && pt.selected.Category == weather.StationCategoryOwn {
 			wctx.hasCoveringTaf = true

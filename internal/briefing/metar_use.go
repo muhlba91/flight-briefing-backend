@@ -20,6 +20,8 @@ const (
 	metarWorsens
 	// metarWorsensHazards is metarWorsens without what the METAR cannot tell, as that makes no check worse.
 	metarWorsensHazards
+	// metarWorsensRated lets no incomplete rating of the METAR take part, but any which makes a check worse.
+	metarWorsensRated
 	// metarHazards lets only a red or amber rating of the METAR take part, never an incomplete one.
 	metarHazards
 	// metarNote leaves the METAR out of the rating.
@@ -35,6 +37,8 @@ func (u metarUsage) admits(rating string, subType *string, sensorMissing bool) b
 		return isEscalatingWeatherRating(rating)
 	case metarWorsensHazards:
 		return isEscalatingWeatherRating(rating) && (!sensorMissing || !isIncomplete(rating, deref(subType)))
+	case metarWorsensRated:
+		return isEscalatingWeatherRating(rating) && !isIncomplete(rating, deref(subType))
 	case metarHazards:
 		return rating == RatingRed || rating == RatingAmber
 	case metarNote:
@@ -104,7 +108,7 @@ func besideOwnUse(wctx *aerodromeWeatherContext, pm preparedMetar, check string)
 	// no TAF has a temperature or a dewpoint
 	case pm.mode == metarModeEscalation && check != rules.CheckDewpointSpread && !ownTafComplete(wctx, check) &&
 		givesForecast(wctx, pm.selected.Station.ICAO):
-		return metarWorsensHazards
+		return metarWorsensRated
 	default:
 		return metarNote
 	}
@@ -258,11 +262,18 @@ func givesValue(pm preparedMetar, check string) bool {
 	switch check {
 	case rules.CheckCeiling:
 		sky := el.CAVOK || el.ClearClouds || len(el.Clouds) > 0 || el.VerticalVisibilityFt != nil
-		return sky && !el.CeilingUnknown && !isIncomplete(pm.eval.Ceiling.Rating, pm.eval.Ceiling.SubType)
+		return sky && !el.CeilingUnknown && !isIncomplete(pm.eval.Ceiling.Rating, pm.eval.Ceiling.SubType) &&
+			// the rating of the METAR with its trends hides a trend which cannot be read behind a worse one
+			!slices.ContainsFunc(pm.eval.OverlappingTrends, func(t weather.MetarTrend) bool {
+				return t.Elements.CeilingUnknown
+			})
 	case rules.CheckVisibility:
 		value := el.CAVOK || el.VisibilityM != nil
 		return value && !el.VisibilityUnknown &&
-			!isIncomplete(pm.eval.Visibility.Rating, pm.eval.Visibility.SubType)
+			!isIncomplete(pm.eval.Visibility.Rating, pm.eval.Visibility.SubType) &&
+			!slices.ContainsFunc(pm.eval.OverlappingTrends, func(t weather.MetarTrend) bool {
+				return t.Elements.VisibilityUnknown || weather.FogWithoutVisibility(t.Elements, t.HasVisibility)
+			})
 	case rules.CheckThunderstorm, rules.CheckFreezingPrecip:
 		return !metarHasWeatherUnknown(pm.metar, pm.eval.OverlappingTrends)
 	case rules.CheckDewpointSpread:

@@ -14,12 +14,12 @@ import (
 )
 
 const (
-	neighbourHead = "METAR LZT2 260900Z "
-	neighbourTaf  = "TAF LZT2 260800Z 2609/2712 31006KT 9999 FEW040"
+	neighborHead = "METAR LZT2 260900Z "
+	neighborTaf  = "TAF LZT2 260800Z 2609/2712 31006KT 9999 FEW040"
 )
 
-// neighbourReport are the reports of another station of the given category.
-func neighbourReport(t *testing.T, category, metar, taf string) briefing.StationReportInput {
+// neighborReport are the reports of another station of the given category.
+func neighborReport(t *testing.T, category, metar, taf string) briefing.StationReportInput {
 	t.Helper()
 	rep := pinnedReport(t, atClock(9, 15), "LZT2", "", metar, taf)
 	rep.Selected.Category = category
@@ -34,7 +34,6 @@ func ownMetarOnly(t *testing.T) briefing.StationReportInput {
 	return rep
 }
 
-// inputsOfStation are the ids of the METAR inputs of a station.
 func inputsOfStation(res briefing.EvalResult, icao string) []uuid.UUID {
 	var ids []uuid.UUID
 	for _, in := range res.Inputs {
@@ -72,7 +71,7 @@ func TestEvaluate_ACompleteOwnMetarKeepsOtherMetarsFromRating(t *testing.T) {
 
 			own := reportsAt(t, now, calmMetar, calmTaf)
 			alone := evaluateDeparting(t, own)
-			res := evaluateDeparting(t, own, neighbourReport(t, category, neighbourHead+bad, ""))
+			res := evaluateDeparting(t, own, neighborReport(t, category, neighborHead+bad, ""))
 
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, category)
 			assertNoInputOf(t, res, "LZT2", category)
@@ -111,8 +110,8 @@ func TestEvaluate_AnIncompleteOwnMetarLeavesOtherMetarsRating(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			res := evaluateDeparting(t, reportsAt(t, now, own, calmTaf), neighbourReport(t,
-				weather.StationCategoryReference, neighbourHead+"31030KT 9999 FEW040 10/02 Q1013", ""))
+			res := evaluateDeparting(t, reportsAt(t, now, own, calmTaf), neighborReport(t,
+				weather.StationCategoryReference, neighborHead+"31030KT 9999 FEW040 10/02 Q1013", ""))
 
 			assert.Equal(t, briefing.RatingRed, ratingOf(t, res, rules.CheckSurfaceWind), name)
 		})
@@ -139,7 +138,7 @@ func TestEvaluate_HazardsOfAnotherMetarCountBesideACompleteOwnOne(t *testing.T) 
 			t.Parallel()
 
 			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf),
-				neighbourReport(t, weather.StationCategoryReference, neighbourHead+tc.groups, ""))
+				neighborReport(t, weather.StationCategoryReference, neighborHead+tc.groups, ""))
 
 			assert.Equal(t, tc.want, ratingOf(t, res, tc.check), name)
 			assert.NotEqual(t, briefing.RatingGreen, res.Overall.Rating, name)
@@ -155,20 +154,20 @@ func TestEvaluate_WhatAnotherMetarCannotTellSetsNoCapBesideACompleteOwnOne(t *te
 		metar string
 		want  string
 	}{
-		"runway wind shear":   {neighbourHead + calmGroups + " WS R29", "WS R29"},
-		"shear on all":        {neighbourHead + calmGroups + " WS ALL RWY", "WS ALL RWY"},
-		"unrecognized group":  {neighbourHead + calmGroups + " ABCDEF", "unreadable groups"},
-		"unreadable line":     {"METAR LZT2 ??\n" + neighbourHead + calmGroups, "unreadable groups"},
-		"line from future":    {"METAR LZT2 261100Z " + calmGroups + "\n" + neighbourHead + calmGroups, "unreadable"},
-		"no present weather":  {neighbourHead + "31006KT 9999 // FEW040 10/02 Q1013", "present weather not reported"},
+		"runway wind shear":   {neighborHead + calmGroups + " WS R29", "WS R29"},
+		"shear on all":        {neighborHead + calmGroups + " WS ALL RWY", "WS ALL RWY"},
+		"unrecognized group":  {neighborHead + calmGroups + " ABCDEF", "unreadable groups"},
+		"unreadable line":     {"METAR LZT2 ??\n" + neighborHead + calmGroups, "unreadable groups"},
+		"line from future":    {"METAR LZT2 261100Z " + calmGroups + "\n" + neighborHead + calmGroups, "unreadable"},
+		"no present weather":  {neighborHead + "31006KT 9999 // FEW040 10/02 Q1013", "present weather not reported"},
 		"unreadable alone":    {"METAR LZT2 ??", "unreadable groups"},
-		"unknown and no wind": {neighbourHead + "9999 FEW040 10/02 ABCDEF", "unreadable groups"},
+		"unknown and no wind": {neighborHead + "9999 FEW040 10/02 ABCDEF", "unreadable groups"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			neighbour := neighbourReport(t, weather.StationCategoryReference, tc.metar, "")
-			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf), neighbour)
+			neighbor := neighborReport(t, weather.StationCategoryReference, tc.metar, "")
+			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf), neighbor)
 
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
 			notes := notesOf(res, briefing.NoteIDOtherStationReport)
@@ -178,7 +177,7 @@ func TestEvaluate_WhatAnotherMetarCannotTellSetsNoCapBesideACompleteOwnOne(t *te
 
 			// without a complete own report the same answer bars green
 			alone := evaluateDeparting(t,
-				reportsAt(t, now, ownHead+"31006KT FEW040 10/02 Q1013", calmTaf), neighbour)
+				reportsAt(t, now, ownHead+"31006KT FEW040 10/02 Q1013", calmTaf), neighbor)
 			assert.NotEqual(t, briefing.RatingGreen, ratingOf(t, alone, rules.CheckVisibility), name)
 		})
 	}
@@ -190,7 +189,7 @@ func TestEvaluate_TheCapsOfAnotherMetarApplyPerCheck(t *testing.T) {
 	now := atClock(9, 15)
 	res := evaluateDeparting(t,
 		reportsAt(t, now, ownHead+"31006KT FEW040 10/02 Q1013", calmTaf),
-		neighbourReport(t, weather.StationCategoryReference, neighbourHead+calmGroups+" ABCDEF", ""))
+		neighborReport(t, weather.StationCategoryReference, neighborHead+calmGroups+" ABCDEF", ""))
 
 	assert.Equal(t, briefing.RatingPurple, ratingOf(t, res, rules.CheckVisibility))
 	assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, rules.CheckSurfaceWind))
@@ -211,11 +210,11 @@ func TestEvaluate_TheForecastStationMetarWorsensFrom2To3Hours(t *testing.T) {
 	forecast := map[string]func(t *testing.T, metar string) briefing.StationReportInput{
 		"reference": func(t *testing.T, metar string) briefing.StationReportInput {
 			t.Helper()
-			return neighbourReport(t, weather.StationCategoryReference, neighbourHead+metar, neighbourTaf)
+			return neighborReport(t, weather.StationCategoryReference, neighborHead+metar, neighborTaf)
 		},
 		"pinned taf": func(t *testing.T, metar string) briefing.StationReportInput {
 			t.Helper()
-			return pinnedReport(t, now, "LZT2", "taf", neighbourHead+metar, neighbourTaf)
+			return pinnedReport(t, now, "LZT2", "taf", neighborHead+metar, neighborTaf)
 		},
 	}
 	for name, station := range forecast {
@@ -250,7 +249,7 @@ func TestEvaluate_TheForecastStationMetarWorsensFrom2To3Hours(t *testing.T) {
 	t.Run("no covering TAF", func(t *testing.T) {
 		t.Parallel()
 
-		short := neighbourReport(t, weather.StationCategoryReference, neighbourHead+fog,
+		short := neighborReport(t, weather.StationCategoryReference, neighborHead+fog,
 			"TAF LZT2 260800Z 2609/2612 31006KT 9999 FEW040")
 		res := evaluate(t, ownMetarOnly(t), short)
 
