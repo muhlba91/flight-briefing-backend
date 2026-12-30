@@ -2,16 +2,16 @@ package weather
 
 import "time"
 
-func (c *AWCClient) cacheExpiry(res FetchResult, metarInterval time.Duration) time.Time {
+func (c *AWCClient) cacheExpiry(res FetchResult, request FetchRequest) time.Time {
 	recheck := res.FetchedAt.Add(c.cfg.CacheRecheck)
-	due, ok := c.reportExpiry(res, metarInterval)
+	due, ok := c.reportExpiry(res, request)
 	if !ok || due.Before(recheck) {
 		return recheck
 	}
 	return due
 }
 
-func (c *AWCClient) reportExpiry(res FetchResult, metarInterval time.Duration) (time.Time, bool) {
+func (c *AWCClient) reportExpiry(res FetchResult, request FetchRequest) (time.Time, bool) {
 	// a parser panic inside singleflight would end the process; recovered, the answer is only rechecked soon
 	defer func() { _ = recover() }()
 
@@ -19,9 +19,9 @@ func (c *AWCClient) reportExpiry(res FetchResult, metarInterval time.Duration) (
 	case res.Status != FetchStatusOK:
 		return time.Time{}, false
 	case res.Kind == FetchKindTaf:
-		return c.tafExpiry(res)
+		return c.tafExpiry(res, request.ReplacedAt)
 	default:
-		return c.metarExpiry(res, metarInterval)
+		return c.metarExpiry(res, request.MetarInterval)
 	}
 }
 
@@ -42,7 +42,8 @@ func (c *AWCClient) metarExpiry(res FetchResult, interval time.Duration) (time.T
 	return earlier(next, res.FetchedAt.Add(c.cfg.MetarCacheMax)), true
 }
 
-func (c *AWCClient) tafExpiry(res FetchResult) (time.Time, bool) {
+// tafExpiry keeps the TAF valid now, asked for with replacedAt, at most until the newer one starts.
+func (c *AWCClient) tafExpiry(res FetchResult, replacedAt time.Time) (time.Time, bool) {
 	taf, err := SelectLatestTaf(res.RawText, res.FetchedAt)
 	if err != nil || taf.IsNil || taf.IsCanceled || taf.DateProblem(res.FetchedAt) != "" ||
 		len(taf.SkippedUnparseableLines) > 0 || len(taf.SkippedFutureLines) > 0 || len(taf.SkippedUndatedLines) > 0 ||
@@ -50,7 +51,12 @@ func (c *AWCClient) tafExpiry(res FetchResult) (time.Time, bool) {
 		taf.IssuedAtUTC.After(res.FetchedAt.Add(MaxIssueLead)) {
 		return time.Time{}, false
 	}
-	return earlier(taf.ValidToUTC.Add(tafEndMargin), res.FetchedAt.Add(c.cfg.TafTTL)), true
+	due := earlier(taf.ValidToUTC.Add(tafEndMargin), res.FetchedAt.Add(c.cfg.TafTTL))
+	if replacedAt.IsZero() {
+		return due, true
+	}
+	validNow := !taf.ValidFromUTC.After(res.FetchedAt) && res.FetchedAt.Before(taf.ValidToUTC)
+	return earlier(due, replacedAt), validNow
 }
 
 func earlier(a, b time.Time) time.Time {
