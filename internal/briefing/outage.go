@@ -25,8 +25,11 @@ type reportAnswer struct {
 	issuedAt time.Time
 }
 
-func answerOf(r StationReportInput, source string) reportAnswer {
-	if source == sourceMetar {
+func answerOf(r StationReportInput, input SnapshotInput) reportAnswer {
+	if input.replaced {
+		return tafAnswer(r.Replaced.FetchErr, r.Replaced.ParseErr, r.Replaced.Taf)
+	}
+	if input.Source == sourceMetar {
 		a := reportAnswer{fetchErr: r.MetarFetchErr, incomparable: r.MetarParseErr != nil}
 		if m := r.Metar; m != nil {
 			a.incomparable = len(m.SameTime)+len(m.SkippedFutureLines)+len(m.SkippedUnparseableLines) > 0
@@ -34,8 +37,12 @@ func answerOf(r StationReportInput, source string) reportAnswer {
 		}
 		return a
 	}
-	a := reportAnswer{fetchErr: r.TafFetchErr, incomparable: r.TafParseErr != nil}
-	if t := r.Taf; t != nil {
+	return tafAnswer(r.TafFetchErr, r.TafParseErr, r.Taf)
+}
+
+func tafAnswer(fetchErr, parseErr error, t *weather.Taf) reportAnswer {
+	a := reportAnswer{fetchErr: fetchErr, incomparable: parseErr != nil}
+	if t != nil {
 		skipped := len(t.SkippedFutureLines) + len(t.SkippedUndatedLines) + len(t.SkippedUnparseableLines)
 		a.incomparable = len(t.SameTime)+skipped > 0
 		a.withdrawn, a.issuedAt = t.IsNil || t.IsCanceled, t.IssuedAtUTC
@@ -71,11 +78,11 @@ func keepsBriefing(shown SnapshotDetail, run evaluatedFlight, in EvalInput) bool
 		if !isStationInput(input) {
 			continue
 		}
-		answer := answerOf(reports[*input.StationICAO], input.Source)
+		answer := answerOf(reports[*input.StationICAO], input)
 		switch {
 		case answer.fetchErr == nil:
 			before := shownInput(shown.Inputs, input)
-			if isNews(answer, input, before, isBaseline(shown, before, in.Aerodromes)) {
+			if isNews(answer, input, before, isBaseline(shown, before, in)) {
 				return false
 			}
 		case isOutageError(answer.fetchErr):
@@ -92,22 +99,43 @@ func isStationInput(input SnapshotInput) bool {
 }
 
 // shownInput returns the input for the same aerodrome, role, station and report type, or nil. A round trip has one
-// aerodrome in two roles.
+// aerodrome in two roles. A station can have two TAFs: the one with the same validity start is taken, else the older
+// one for the answer of the replaced TAF and the newer one for the other answer.
 func shownInput(shown []SnapshotInput, of SnapshotInput) *SnapshotInput {
+	var found *SnapshotInput
 	for _, input := range shown {
-		if isStationInput(input) && input.Source == of.Source && input.Subject == of.Subject &&
-			deref(input.SubjectRole) == deref(of.SubjectRole) && *input.StationICAO == *of.StationICAO {
+		if !sameReport(input, of) {
+			continue
+		}
+		if of.ValidFrom != nil && input.ValidFrom != nil && input.ValidFrom.Equal(*of.ValidFrom) {
 			return &input
 		}
+		if found == nil || validFromOf(input).Before(validFromOf(*found)) == of.replaced {
+			found = &input
+		}
 	}
-	return nil
+	return found
+}
+
+// validFromOf is zero for an input without a validity.
+func validFromOf(input SnapshotInput) time.Time {
+	if input.ValidFrom == nil {
+		return time.Time{}
+	}
+	return *input.ValidFrom
+}
+
+// sameReport reports whether two inputs hold a report of one type and station for the same aerodrome and role.
+func sameReport(input, of SnapshotInput) bool {
+	return isStationInput(input) && input.Source == of.Source && input.Subject == of.Subject &&
+		deref(input.SubjectRole) == deref(of.SubjectRole) && *input.StationICAO == *of.StationICAO
 }
 
 // isBaseline reports whether a different report can be called older than the input: it is current, the briefing
-// lists no gap for its station and report type, all of it could be read and a TAF covers the window of its
-// aerodrome. A report from the future, with unconfirmed dates or next to skipped ones is listed as a gap. A TAF
+// lists no gap for its station and report type, all of it could be read and the TAFs of the station cover the window
+// of its aerodrome together. A report from the future, with unconfirmed dates or next to skipped ones is listed as a gap. A TAF
 // short of the window is not, when the one of another station covers it.
-func isBaseline(shown SnapshotDetail, input *SnapshotInput, aerodromes []AerodromeEvalInput) bool {
+func isBaseline(shown SnapshotDetail, input *SnapshotInput, run EvalInput) bool {
 	if input == nil || input.Status != InputStatusOK {
 		return false
 	}
@@ -115,7 +143,7 @@ func isBaseline(shown SnapshotDetail, input *SnapshotInput, aerodromes []Aerodro
 		return m.Subject == *input.StationICAO && m.Source == input.Source
 	})
 	return !missing && readInFull(input) &&
-		(input.Source != sourceTaf || coversWindowOf(input, aerodromes))
+		(input.Source != sourceTaf || coversWindowOf(shown.Inputs, *input, run))
 }
 
 // readInFull reports whether the report of an input has no unrecognized group and leaves out no value which the
@@ -155,14 +183,19 @@ func isComplete(e weather.Elements) bool {
 	return isReadable(e) && e.Wind != nil && e.VisibilityM != nil && (e.CAVOK || e.ClearClouds || len(e.Clouds) > 0)
 }
 
-// coversWindowOf reports whether a TAF input is valid for the whole window of the aerodrome it was rated for.
-func coversWindowOf(input *SnapshotInput, aerodromes []AerodromeEvalInput) bool {
-	return input.ValidFrom != nil && input.ValidTo != nil &&
-		slices.ContainsFunc(aerodromes, func(ad AerodromeEvalInput) bool {
-			return ad.Role == deref(input.SubjectRole) && ad.Aerodrome.ICAO == input.Subject &&
-				!input.ValidFrom.After(ad.WindowStart) && !input.ValidTo.Before(ad.WindowEnd) &&
-				input.ValidTo.After(ad.WindowStart)
-		})
+// coversWindowOf reports whether the TAFs of the station of an input are valid together for the window of its
+// aerodrome, from the time on which the run needs it.
+func coversWindowOf(shown []SnapshotInput, of SnapshotInput, run EvalInput) bool {
+	var tafs []*weather.Taf
+	for _, input := range shown {
+		if sameReport(input, of) && input.Status == InputStatusOK && input.ValidFrom != nil && input.ValidTo != nil {
+			tafs = append(tafs, &weather.Taf{ValidFromUTC: *input.ValidFrom, ValidToUTC: *input.ValidTo})
+		}
+	}
+	return slices.ContainsFunc(run.Aerodromes, func(ad AerodromeEvalInput) bool {
+		return ad.Role == deref(of.SubjectRole) && ad.Aerodrome.ICAO == of.Subject &&
+			coverTogether(tafs, coverageStart(ad.WindowStart, ad.WindowEnd, run.NowUTC), ad.WindowEnd)
+	})
 }
 
 // isNews reports whether an answer says more than the shown input. What cannot be compared is news. current is the
@@ -238,7 +271,8 @@ func basisOf(briefing SnapshotDetail) []string {
 		out = append(out, reasonPastDepWindow)
 	}
 	slices.Sort(out)
-	return out
+	// the second TAF of a station, which only a handover has, changes nothing of the basis
+	return slices.Compact(out)
 }
 
 // sameMetarRoles reports whether the METAR of each aerodrome counts now as it did when the shown briefing was

@@ -154,6 +154,8 @@ erDiagram
 
 `serve` runs a worker for briefing jobs, the only way a briefing is evaluated; it starts once the database schema is ready. Each job is one row in `app.briefing_job`, which it keeps across attempts.
 
+A run fetches the METAR and the TAF of each station. Where the newest TAF is not valid yet and a window of the flight starts before it, a second request within the same fetch deadline asks for the TAF valid now, and both TAFs rate, see [`rules.md`](rules.md#replaced-taf).
+
 ```mermaid
 stateDiagram-v2
     [*] --> queued: enqueue

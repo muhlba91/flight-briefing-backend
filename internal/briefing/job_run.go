@@ -142,6 +142,7 @@ func (w *JobWorker) fetchStations(
 	}
 	w.writeProgress(ctx, s.logger, job, progress)
 
+	windowStarts := s.windowStarts(inputs)
 	results := make(chan fetched, len(selected))
 	for i, sel := range selected {
 		go func() {
@@ -154,7 +155,8 @@ func (w *JobWorker) fetchStations(
 				}
 				results <- result
 			}()
-			result.report = s.fetchAndParseStations(ctx, []weather.SelectedStation{sel}, inputs.nowUTC)[0]
+			result.report = s.fetchAndParseStations(ctx, []weather.SelectedStation{sel}, windowStarts,
+				inputs.nowUTC)[0]
 			result.ok = true
 		}()
 	}
@@ -170,7 +172,7 @@ func (w *JobWorker) fetchStations(
 			continue
 		}
 		reports[result.index] = result.report
-		progress.Stations[result.index].Status = stationStatus(result.report)
+		progress.Stations[result.index].Status = stationStatus(result.report, inputs.nowUTC)
 		if pending == 0 {
 			progress.Stage = JobStageEvaluating
 		}
@@ -180,12 +182,14 @@ func (w *JobWorker) fetchStations(
 }
 
 // stationStatus compares the reports which were fetched and read with those the station issues. A NIL or canceled
-// report counts as none, as in the evaluation. It says nothing else about their content.
-func stationStatus(r StationReportInput) string {
+// report counts as none, as in the evaluation. It says nothing else about their content. A TAF which was asked for
+// beside a newer one has to be valid at nowUTC.
+func stationStatus(r StationReportInput, nowUTC time.Time) string {
 	hasMetar := r.Metar != nil && !r.Metar.IsNil && !r.Metar.IsCanceled
 	hasTaf := r.Taf != nil && !r.Taf.IsNil && !r.Taf.IsCanceled
 	missesMetar := !hasMetar && r.Selected.Station.SupportsReport(sourceMetar)
-	missesTaf := !hasTaf && r.Selected.Station.SupportsReport(sourceTaf)
+	missesTaf := !hasTaf && r.Selected.Station.SupportsReport(sourceTaf) ||
+		r.Replaced != nil && !r.Replaced.validAt(nowUTC)
 	answered := (r.MetarFetched || r.TafFetched) &&
 		r.MetarFetchErr == nil && r.MetarParseErr == nil && r.TafFetchErr == nil && r.TafParseErr == nil
 	switch {

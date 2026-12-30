@@ -16,13 +16,25 @@ import (
 // s: Briefing service under test.
 // selected: Selected weather stations to fetch.
 // nowUTC: Injected UTC evaluation timestamp.
+// windowStarts: Earliest window start by station, none asks for no replaced TAF.
 func FetchAndParseStationsForTest(
 	ctx context.Context,
 	s *Service,
 	selected []weather.SelectedStation,
 	nowUTC time.Time,
+	windowStarts map[string]time.Time,
 ) []StationReportInput {
-	return s.fetchAndParseStations(ctx, selected, nowUTC)
+	return s.fetchAndParseStations(ctx, selected, windowStarts, nowUTC)
+}
+
+// ReplacedTafForTest reads the answer for the replaced TAF into a station report as a briefing run does.
+// rep: Station report which receives the answer.
+// taf: TAF answer.
+// tafErr: Error of the TAF fetch.
+// nowUTC: Injected UTC time of the run.
+func ReplacedTafForTest(rep *StationReportInput, taf weather.FetchResult, tafErr error, nowUTC time.Time) {
+	s := &Service{logger: slog.New(slog.DiscardHandler)}
+	rep.Replaced = s.readReplacedTaf(context.Background(), rep.Selected.Station.ICAO, taf, tafErr, nowUTC)
 }
 
 // SetJobTxLimitForTest shortens the limit of the worker's statements outside a transaction.
@@ -200,4 +212,11 @@ func SnapshotSourcesForTest(
 	aerodromes []AerodromeRating,
 ) []DataSource {
 	return snapshotSources(inputs, refs, aerodromes)
+}
+
+// StationStatusForTest exposes stationStatus to external tests.
+// report: The fetched reports of a station.
+// nowUTC: Injected UTC time of the run.
+func StationStatusForTest(report StationReportInput, nowUTC time.Time) string {
+	return stationStatus(report, nowUTC)
 }

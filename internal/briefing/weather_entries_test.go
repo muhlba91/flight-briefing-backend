@@ -50,6 +50,7 @@ func fetchedReport(t *testing.T, now time.Time, kind string, transport roundTrip
 		briefing.NewService(nil, loadTestRules(t), client, nil, "test", nil),
 		[]weather.SelectedStation{{Station: station, Category: weather.StationCategoryOwn}},
 		now,
+		nil,
 	)
 	require.Len(t, reports, 1)
 	reports[0].Selected.Station.Reports = []string{"metar", "taf"}

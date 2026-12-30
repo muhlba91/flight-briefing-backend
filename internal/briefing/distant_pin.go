@@ -91,6 +91,17 @@ func reportDistantForecast(wctx *aerodromeWeatherContext) []Finding {
 			valKeyStationICAO: pt.selected.Station.ICAO,
 			valKeyDistanceNM:  pt.selected.DistanceNM,
 		},
-		InputIDs: []uuid.UUID{pt.inputID},
+		// with a TAF before it the forecast of the station has two inputs
+		InputIDs: tafInputIDs(wctx, pt.selected.Station.ICAO),
 	}}
+}
+
+func tafInputIDs(wctx *aerodromeWeatherContext, icao string) []uuid.UUID {
+	var ids []uuid.UUID
+	for _, pt := range wctx.overlappingTafs {
+		if pt.selected.Station.ICAO == icao {
+			ids = append(ids, pt.inputID)
+		}
+	}
+	return dedupUUIDs(ids)
 }

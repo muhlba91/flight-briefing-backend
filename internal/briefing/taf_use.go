@@ -28,7 +28,7 @@ func ownTafCompleteAfter(wctx *aerodromeWeatherContext, check string) bool {
 	if !ownTafComplete(wctx, check) {
 		return false
 	}
-	var own []preparedTaf
+	var own []*weather.Taf
 	for _, pt := range wctx.afterTafs {
 		if pt.selected.Category != weather.StationCategoryOwn {
 			continue
@@ -36,7 +36,7 @@ func ownTafCompleteAfter(wctx *aerodromeWeatherContext, check string) bool {
 		if !tafGivesValue(pt.eval, check) {
 			return false
 		}
-		own = append(own, pt)
+		own = append(own, pt.taf)
 	}
 	// the end of the span is exclusive
 	return coverTogether(own, wctx.afterStart, wctx.afterEnd.Add(-time.Nanosecond))
@@ -48,7 +48,7 @@ func ownTafComplete(wctx *aerodromeWeatherContext, check string) bool {
 	if wctx.ownTafDoubtful || check == rules.CheckDewpointSpread {
 		return false
 	}
-	var own []preparedTaf
+	var own []*weather.Taf
 	for _, pt := range wctx.overlappingTafs {
 		if pt.selected.Category != weather.StationCategoryOwn {
 			continue
@@ -56,9 +56,9 @@ func ownTafComplete(wctx *aerodromeWeatherContext, check string) bool {
 		if pt.hasUnknownToks || !tafGivesValue(pt.eval, check) {
 			return false
 		}
-		own = append(own, pt)
+		own = append(own, pt.taf)
 	}
-	return coverTogether(own, wctx.aerodrome.WindowStart, wctx.aerodrome.WindowEnd)
+	return coverTogether(own, wctx.coverStart, wctx.aerodrome.WindowEnd)
 }
 
 // tafGivesValue reports whether every part of a TAF over the window which concerns the check gives what it rates.
@@ -107,16 +107,16 @@ func changeGivesValue(g weather.TafGroup, check string) bool {
 }
 
 // coverTogether reports whether the validities of the TAFs leave no gap from start to end.
-func coverTogether(tafs []preparedTaf, start, end time.Time) bool {
+func coverTogether(tafs []*weather.Taf, start, end time.Time) bool {
 	at := start
 	for {
-		i := slices.IndexFunc(tafs, func(pt preparedTaf) bool {
-			return !pt.taf.ValidFromUTC.After(at) && pt.taf.ValidToUTC.After(at)
+		i := slices.IndexFunc(tafs, func(taf *weather.Taf) bool {
+			return !taf.ValidFromUTC.After(at) && taf.ValidToUTC.After(at)
 		})
 		if i < 0 {
 			return false
 		}
-		if at = tafs[i].taf.ValidToUTC; !at.Before(end) {
+		if at = tafs[i].ValidToUTC; !at.Before(end) {
 			return true
 		}
 	}

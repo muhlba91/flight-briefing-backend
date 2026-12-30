@@ -85,6 +85,8 @@ type SnapshotInput struct {
 	ElevDiffFt *int `json:"elev_diff_ft,omitempty"`
 	// Payload holds the verbatim raw METAR or TAF text when available.
 	Payload *string `json:"payload,omitempty"`
+	// replaced marks the TAF valid now beside a newer one during a run, it is not stored
+	replaced bool
 }
 
 // Finding represents one rated safety check or unrated awareness note for an aerodrome.
@@ -284,6 +286,22 @@ type StationReportInput struct {
 	Taf *weather.Taf
 	// TafParseErr is non-nil when parsing the fetched TAF failed.
 	TafParseErr error
+	// Replaced is the answer for the TAF valid now, asked for while Taf is not valid yet, else nil.
+	Replaced *TafReport
+}
+
+// TafReport is the fetched and parsed answer of one TAF request.
+type TafReport struct {
+	// FetchedAt is the fetch timestamp in UTC.
+	FetchedAt time.Time
+	// FetchErr is non-nil when fetching the TAF failed.
+	FetchErr error
+	// Raw is the raw fetched TAF payload when status was ok.
+	Raw string
+	// Taf is the parsed TAF when available and valid.
+	Taf *weather.Taf
+	// ParseErr is non-nil when parsing the fetched TAF failed.
+	ParseErr error
 }
 
 // AerodromeEvalInput holds all deterministic evaluation inputs for one target aerodrome.

@@ -53,12 +53,15 @@ func processOtherTaf(
 	nowUTC time.Time,
 	thresholds weather.TafThresholds,
 ) {
-	var inputID uuid.UUID
+	var inputIDs []uuid.UUID
 	reason := capsApart(wctx, func() {
-		inputID = processStationTaf(wctx, sr, ad, nowUTC, thresholds)
+		inputIDs = processStationTaf(wctx, sr, ad, nowUTC, thresholds)
 	})
 	wctx.otherTafCapReason = cmp.Or(wctx.otherTafCapReason, reason)
-	wctx.otherTafs = append(wctx.otherTafs, otherReport{inputID: inputID, station: sr.Selected, unread: reason != ""})
+	for _, inputID := range inputIDs {
+		wctx.otherTafs = append(wctx.otherTafs,
+			otherReport{inputID: inputID, station: sr.Selected, unread: reason != ""})
+	}
 }
 
 // processOwnTaf processes the TAF of the aerodrome itself and remembers an answer which cannot be trusted in full.
