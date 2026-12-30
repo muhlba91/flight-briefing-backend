@@ -348,7 +348,8 @@ func collectWindCases(wctx *aerodromeWeatherContext, out *windInputs) ([]prepare
 
 	for _, pt := range wctx.overlappingTafs {
 		tafCases := extractTafWindInputs(pt, wctx.aerodrome)
-		if len(tafCases) > 0 {
+		// the wind checks have no hazard which another TAF still rates beside a complete own one
+		if len(tafCases) > 0 && tafCounts(wctx, pt, rules.CheckSurfaceWind, "") {
 			stale := pt.staleAt
 			out.ids = append(out.ids, pt.inputID)
 			out.cases = append(out.cases, tafCases...)

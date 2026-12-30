@@ -44,8 +44,10 @@ func TestEvaluate_UnknownGroupsOfATafWhichMissesTheWindowPreventGreen(t *testing
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
+			// no TAF of the aerodrome itself, which would take precedence
+			covering := pinnedReport(t, now, "LZT2", "reference", "", "TAF LZT2 260800Z 2609/2712 31006KT 9999 FEW040")
 			res, err := evaluateChecked(t, quickCheckAt(t, now, etd,
-				tafReport(now, hazardTaf), referenceTafReport(now, tc.taf)))
+				covering, referenceTafReport(now, tc.taf)))
 			require.NoError(t, err, name)
 			if tc.green {
 				assert.NotEmpty(t, greenWeatherChecks(res), name)

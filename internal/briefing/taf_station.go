@@ -18,8 +18,8 @@ import (
 
 const wordUnreadable = "unreadable groups"
 
-// otherMetar is the METAR answer of another station than the aerodrome, while it counts for the rating.
-type otherMetar struct {
+// otherReport is a METAR or TAF answer of another station than the aerodrome, while it can count for the rating.
+type otherReport struct {
 	inputID uuid.UUID
 	station weather.SelectedStation
 	// unread is set when a part of the answer cannot be read or trusted
@@ -36,32 +36,77 @@ func processOtherMetar(
 	mode metarEvalMode,
 	thresholds weather.TafThresholds,
 ) {
-	unknown, failed := wctx.hasUnknownTokens, wctx.failedCapReason
-	wctx.hasUnknownTokens, wctx.failedCapReason = false, ""
-	inputID := processStationMetar(wctx, sr, ad, nowUTC, mode, thresholds)
-
-	reason := wctx.failedCapReason
-	unknownGroup := slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool {
-		return pm.inputID == inputID && pm.hasUnknownToks
+	var inputID uuid.UUID
+	reason := capsApart(wctx, func() {
+		inputID = processStationMetar(wctx, sr, ad, nowUTC, mode, thresholds)
+		if slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool {
+			return pm.inputID == inputID && pm.hasUnknownToks
+		}) {
+			wctx.hasUnknownTokens = true
+		}
 	})
-	if wctx.hasUnknownTokens || unknownGroup {
-		reason = capReasonUnknownGroup
-	}
-	wctx.hasUnknownTokens, wctx.failedCapReason = unknown, failed
 	wctx.otherMetarCapReason = cmp.Or(wctx.otherMetarCapReason, reason)
 	if stationMetarUse(ad.Role, sr.Selected, mode) != metarNote {
-		wctx.otherMetars = append(wctx.otherMetars, otherMetar{
+		wctx.otherMetars = append(wctx.otherMetars, otherReport{
 			inputID: inputID, station: sr.Selected, unread: reason != "",
 		})
 	}
 }
 
+// processOtherTaf is processOtherMetar for the TAF of another station.
+func processOtherTaf(
+	wctx *aerodromeWeatherContext,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	thresholds weather.TafThresholds,
+) {
+	var inputID uuid.UUID
+	reason := capsApart(wctx, func() {
+		inputID = processStationTaf(wctx, sr, ad, nowUTC, thresholds)
+	})
+	wctx.otherTafCapReason = cmp.Or(wctx.otherTafCapReason, reason)
+	wctx.otherTafs = append(wctx.otherTafs, otherReport{inputID: inputID, station: sr.Selected, unread: reason != ""})
+}
+
+// processOwnTaf processes the TAF of the aerodrome itself and remembers an answer which cannot be trusted in full.
+func processOwnTaf(
+	wctx *aerodromeWeatherContext,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	thresholds weather.TafThresholds,
+) {
+	failed := len(wctx.failedInputs)
+	processStationTaf(wctx, sr, ad, nowUTC, thresholds)
+	if sr.TafParseErr != nil || len(wctx.failedInputs) > failed {
+		wctx.ownTafDoubtful = true
+	}
+}
+
+// capsApart runs process and returns why its report bars green, which it keeps from the aerodrome as a whole.
+func capsApart(wctx *aerodromeWeatherContext, process func()) string {
+	unknown, failed := wctx.hasUnknownTokens, wctx.failedCapReason
+	wctx.hasUnknownTokens, wctx.failedCapReason = false, ""
+	process()
+	reason := wctx.failedCapReason
+	if wctx.hasUnknownTokens {
+		reason = capReasonUnknownGroup
+	}
+	wctx.hasUnknownTokens, wctx.failedCapReason = unknown, failed
+	return reason
+}
+
 // gapCapReason says why a green check is not to be trusted, or is empty.
 func (wctx *aerodromeWeatherContext) gapCapReason(check string) string {
-	if wctx.weatherGapCapReason != "" || ownMetarComplete(wctx, check) {
-		return wctx.weatherGapCapReason
+	reason := wctx.weatherGapCapReason
+	if !ownMetarComplete(wctx, check) {
+		reason = cmp.Or(reason, wctx.otherMetarCapReason)
 	}
-	return wctx.otherMetarCapReason
+	if !ownTafComplete(wctx, check) {
+		reason = cmp.Or(reason, wctx.otherTafCapReason)
+	}
+	return reason
 }
 
 // setViaStation names the station pinned for its TAF which decides a finding, with its distance and elevation
@@ -97,17 +142,9 @@ func applyViaStations(findings []Finding, wctx *aerodromeWeatherContext) {
 func reportTafStationMetars(wctx *aerodromeWeatherContext, in EvalInput) ([]Finding, error) {
 	var notes []Finding
 	for _, station := range wctx.otherMetars {
-		var words reportHazards
-		var issued *time.Time
-		for _, pm := range wctx.ratedMetars {
-			if pm.inputID != station.inputID {
-				continue
-			}
-			at := pm.metar.IssuedAtUTC.UTC()
-			issued = &at
-			if err := addLeftOut(&words, wctx, pm, in); err != nil {
-				return nil, err
-			}
+		words, issued, err := leftOutOfMetar(wctx, station, in)
+		if err != nil {
+			return nil, err
 		}
 		// what cannot be read sets no cap while the own METAR is complete
 		if station.unread && slices.ContainsFunc(weatherCheckCodes(), func(check string) bool {
@@ -120,6 +157,150 @@ func reportTafStationMetars(wctx *aerodromeWeatherContext, in EvalInput) ([]Find
 		}
 	}
 	return notes, nil
+}
+
+// leftOutOfMetar collects what the METAR of a station says over the window and shortly after it which no check
+// rates, with its issue time.
+func leftOutOfMetar(
+	wctx *aerodromeWeatherContext,
+	station otherReport,
+	in EvalInput,
+) (reportHazards, *time.Time, error) {
+	var words reportHazards
+	var issued *time.Time
+	for _, pm := range wctx.ratedMetars {
+		if pm.inputID != station.inputID {
+			continue
+		}
+		at := pm.metar.IssuedAtUTC.UTC()
+		issued = &at
+		if err := addLeftOut(&words, wctx, pm, in); err != nil {
+			return words, nil, err
+		}
+	}
+	for _, pm := range wctx.afterMetars {
+		if pm.inputID != station.inputID {
+			continue
+		}
+		if err := addLeftOutAfter(&words, wctx, pm, in); err != nil {
+			return words, nil, err
+		}
+	}
+	return words, issued, nil
+}
+
+// reportOtherTafs gives one note for each other station, with what its TAF says and no check rates, as the TAF of
+// the aerodrome itself is complete for it.
+func reportOtherTafs(wctx *aerodromeWeatherContext, in EvalInput) ([]Finding, error) {
+	var notes []Finding
+	for _, station := range wctx.otherTafs {
+		words, issued, err := leftOutOfTaf(wctx, station, in)
+		if err != nil {
+			return nil, err
+		}
+		// what cannot be read sets no cap while the own TAF is complete
+		if station.unread && slices.ContainsFunc(weatherCheckCodes(), func(check string) bool {
+			return ownTafComplete(wctx, check)
+		}) {
+			words.word(wordUnreadable)
+		}
+		if len(words.words) > 0 {
+			notes = append(notes, otherTafNote(wctx.aerodrome.Aerodrome.ICAO, station, issued, words.words, in))
+		}
+	}
+	return notes, nil
+}
+
+// leftOutOfTaf is leftOutOfMetar for a TAF.
+func leftOutOfTaf(
+	wctx *aerodromeWeatherContext,
+	station otherReport,
+	in EvalInput,
+) (reportHazards, *time.Time, error) {
+	var words reportHazards
+	var issued *time.Time
+	add := func(pt preparedTaf, addParts func(*reportHazards, *aerodromeWeatherContext, preparedTaf, EvalInput) error) error {
+		if pt.inputID != station.inputID {
+			return nil
+		}
+		if at := pt.taf.IssuedAtUTC.UTC(); !at.IsZero() {
+			issued = &at
+		}
+		return addParts(&words, wctx, pt, in)
+	}
+	for _, pt := range wctx.overlappingTafs {
+		if err := add(pt, addLeftOutTaf); err != nil {
+			return words, nil, err
+		}
+	}
+	for _, pt := range wctx.afterTafs {
+		if err := add(pt, addLeftOutTafAfter); err != nil {
+			return words, nil, err
+		}
+	}
+	return words, issued, nil
+}
+
+// addLeftOutAfter adds what the trends of a METAR say shortly after the window, which no other note names.
+func addLeftOutAfter(h *reportHazards, wctx *aerodromeWeatherContext, pm preparedMetar, in EvalInput) error {
+	leftOut := func(check string) bool { return metarUse(wctx, pm, check) >= metarHazards }
+
+	for _, el := range trendElements(pm.eval.OverlappingTrends) {
+		addLeftOutElements(h, wctx, pm.selected, el, leftOut, in)
+	}
+	if !leftOut(rules.CheckSurfaceWind) {
+		return nil
+	}
+	return addWindsOverLimit(h, wctx, afterMetarTrendWinds(pm), in)
+}
+
+// addLeftOutElements adds what the conditions of one part of a report say for the checks which leave it out.
+func addLeftOutElements(
+	h *reportHazards,
+	wctx *aerodromeWeatherContext,
+	station weather.SelectedStation,
+	el weather.Elements,
+	leftOut func(check string) bool,
+	in EvalInput,
+) {
+	if leftOut(rules.CheckVisibility) {
+		addLeftOutVisibility(h, el, in)
+	}
+	if leftOut(rules.CheckCeiling) {
+		addLeftOutCeiling(h, el, station.Station.ElevationFt, wctx.aerodrome.Aerodrome.ElevationFt, in)
+	}
+	if leftOut(rules.CheckThunderstorm) && el.WeatherUnknown {
+		h.word("present weather not reported")
+	}
+	if leftOut(rules.CheckSurfaceWind) {
+		addRunwayShear(h, el)
+	}
+}
+
+// addLeftOutTaf is addLeftOut for a TAF, with its change groups and wind modifiers.
+func addLeftOutTaf(h *reportHazards, wctx *aerodromeWeatherContext, pt preparedTaf, in EvalInput) error {
+	leftOut := func(check string) bool { return !tafCounts(wctx, pt, check, "") }
+
+	for _, el := range tafElements(pt.eval) {
+		addLeftOutElements(h, wctx, pt.selected, el, leftOut, in)
+	}
+	if !leftOut(rules.CheckSurfaceWind) {
+		return nil
+	}
+	return addWindsOverLimit(h, wctx, extractTafWindInputs(pt, wctx.aerodrome), in)
+}
+
+// addLeftOutTafAfter is addLeftOutAfter for a TAF.
+func addLeftOutTafAfter(h *reportHazards, wctx *aerodromeWeatherContext, pt preparedTaf, in EvalInput) error {
+	leftOut := func(check string) bool { return !tafCountsAfter(wctx, pt, check, "") }
+
+	for _, el := range tafElements(pt.eval) {
+		addLeftOutElements(h, wctx, pt.selected, el, leftOut, in)
+	}
+	if !leftOut(rules.CheckSurfaceWind) {
+		return nil
+	}
+	return addWindsOverLimit(h, wctx, afterTafWinds(pt, wctx), in)
 }
 
 func weatherCheckCodes() []string {
@@ -135,18 +316,7 @@ func addLeftOut(h *reportHazards, wctx *aerodromeWeatherContext, pm preparedMeta
 	leftOut := func(check string) bool { return metarUse(wctx, pm, check) >= metarHazards }
 
 	for _, el := range append([]weather.Elements{pm.metar.Elements}, trendElements(pm.eval.OverlappingTrends)...) {
-		if leftOut(rules.CheckVisibility) {
-			addLeftOutVisibility(h, el, in)
-		}
-		if leftOut(rules.CheckCeiling) {
-			addLeftOutCeiling(h, el, pm.selected.Station.ElevationFt, wctx.aerodrome.Aerodrome.ElevationFt, in)
-		}
-		if leftOut(rules.CheckThunderstorm) && el.WeatherUnknown {
-			h.word("present weather not reported")
-		}
-		if leftOut(rules.CheckSurfaceWind) {
-			addRunwayShear(h, el)
-		}
+		addLeftOutElements(h, wctx, pm.selected, el, leftOut, in)
 	}
 	if leftOut(rules.CheckSurfaceWind) {
 		if err := addLeftOutWind(h, wctx, pm, in); err != nil {
@@ -229,6 +399,16 @@ func addLeftOutWind(h *reportHazards, wctx *aerodromeWeatherContext, pm prepared
 	for _, trend := range pm.eval.TrendWinds {
 		add(&trend.Wind)
 	}
+	return addWindsOverLimit(h, wctx, cases, in)
+}
+
+// addWindsOverLimit names the wind checks which the winds would rate over a limit.
+func addWindsOverLimit(
+	h *reportHazards,
+	wctx *aerodromeWeatherContext,
+	cases []crosswind.WindInput,
+	in EvalInput,
+) error {
 	if len(cases) == 0 {
 		return nil
 	}
@@ -265,29 +445,42 @@ func addLeftOutWind(h *reportHazards, wctx *aerodromeWeatherContext, pm prepared
 
 func tafStationNote(
 	subject string,
-	station otherMetar,
+	station otherReport,
 	issued *time.Time,
 	words []string,
 	in EvalInput,
 ) Finding {
-	noteID := NoteIDTafStationMetar
-	icao := station.station.Station.ICAO
-	head := "Report of " + icao
-	values := map[string]any{valKeyStationICAO: icao}
+	head := "Report of " + station.station.Station.ICAO
 	if issued != nil {
 		head += ", " + daylight.FormatDisplay(*issued, in.TimeDisplay, nil)
-		values[valKeyIssuedAt] = issued.Format(time.RFC3339)
 	}
 	if isTafStation(station.station) {
 		head += ", used for its forecast"
 	}
-	text := strings.TrimSpace(joinWords(words))
+	return otherStationNote(subject, station, issued, head, words)
+}
+
+// otherTafNote is tafStationNote for a forecast.
+func otherTafNote(subject string, station otherReport, issued *time.Time, words []string, in EvalInput) Finding {
+	head := "Forecast of " + station.station.Station.ICAO
+	if issued != nil {
+		head += ", issued " + daylight.FormatDisplay(*issued, in.TimeDisplay, nil)
+	}
+	return otherStationNote(subject, station, issued, head, words)
+}
+
+func otherStationNote(subject string, station otherReport, issued *time.Time, head string, words []string) Finding {
+	noteID := NoteIDTafStationMetar
+	values := map[string]any{valKeyStationICAO: station.station.Station.ICAO}
+	if issued != nil {
+		values[valKeyIssuedAt] = issued.Format(time.RFC3339)
+	}
 	return Finding{
 		ID:       mustUUIDv7(),
 		Kind:     KindNote,
 		NoteID:   &noteID,
 		Subject:  subject,
-		Reason:   fmt.Sprintf("%s: %s. Not part of the rating.", head, text),
+		Reason:   fmt.Sprintf("%s: %s. Not part of the rating.", head, strings.TrimSpace(joinWords(words))),
 		Values:   values,
 		InputIDs: []uuid.UUID{station.inputID},
 	}

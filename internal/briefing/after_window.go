@@ -99,7 +99,9 @@ func mergeAfterWindow(
 		}
 	}
 	for _, pt := range wctx.afterTafs {
-		cands = append(cands, rateTaf(pt))
+		if cand := rateTaf(pt); tafCountsAfter(wctx, pt, check, cand.rating) {
+			cands = append(cands, cand)
+		}
 	}
 	for _, cand := range cands {
 		if cand.rating != RatingRed {
@@ -215,7 +217,7 @@ func addAfterWindowWind(
 		}
 	}
 	for _, pt := range wctx.afterTafs {
-		if err := evaluate(afterTafWinds(pt, wctx), windSource{pt.inputID, pt.staleAt}); err != nil {
+		if err := evaluate(countingAfterTafWinds(pt, wctx), windSource{pt.inputID, pt.staleAt}); err != nil {
 			return winds, err
 		}
 	}
@@ -246,6 +248,11 @@ func afterMetarWinds(wctx *aerodromeWeatherContext, pm preparedMetar) []crosswin
 	if metarUse(wctx, pm, rules.CheckSurfaceWind) == metarNote {
 		return nil
 	}
+	return afterMetarTrendWinds(pm)
+}
+
+// afterMetarTrendWinds are the winds of the trends of a METAR shortly after the window.
+func afterMetarTrendWinds(pm preparedMetar) []crosswind.WindInput {
 	cases := make([]crosswind.WindInput, 0, len(pm.eval.TrendWinds))
 	for _, tw := range pm.eval.TrendWinds {
 		cases = append(cases, packGroupWindInput(
@@ -254,6 +261,14 @@ func afterMetarWinds(wctx *aerodromeWeatherContext, pm preparedMetar) []crosswin
 		))
 	}
 	return cases
+}
+
+// countingAfterTafWinds are afterTafWinds of a TAF whose wind rates there.
+func countingAfterTafWinds(pt preparedTaf, wctx *aerodromeWeatherContext) []crosswind.WindInput {
+	if !tafCountsAfter(wctx, pt, rules.CheckSurfaceWind, "") {
+		return nil
+	}
+	return afterTafWinds(pt, wctx)
 }
 
 func afterTafWinds(pt preparedTaf, wctx *aerodromeWeatherContext) []crosswind.WindInput {

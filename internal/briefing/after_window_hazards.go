@@ -100,7 +100,7 @@ func reportAfterWindowHazards(wctx *aerodromeWeatherContext, in EvalInput) []Fin
 	}
 	for _, pt := range wctx.afterTafs {
 		collect(hazardSource{pt.inputID, pt.selected.Station.ICAO, sourceTaf, pt.taf.IssuedAtUTC.UTC()},
-			tafElements(pt.eval), true)
+			tafElements(pt.eval), tafCountsAfter(wctx, pt, rules.CheckVisibility, ""))
 	}
 	if len(sources) == 0 {
 		return nil
@@ -111,7 +111,6 @@ func reportAfterWindowHazards(wctx *aerodromeWeatherContext, in EvalInput) []Fin
 // windowHazards returns what the reports of the window itself hold. Fog counts only where their checks show it: without
 // a visibility or with one below the green limit.
 func windowHazards(wctx *aerodromeWeatherContext, greenMinM int) namedHazards {
-	var elements []weather.Elements
 	var window namedHazards
 	addFog := func(el weather.Elements) {
 		if el.VisibilityM != nil && *el.VisibilityM >= greenMinM && !el.VisibilityUnknown {
@@ -133,11 +132,14 @@ func windowHazards(wctx *aerodromeWeatherContext, greenMinM int) namedHazards {
 		window.addUnrated(pm.metar.RecentHazards())
 	}
 	for _, pt := range wctx.overlappingTafs {
-		elements = append(elements, tafElements(pt.eval)...)
-	}
-	for _, el := range elements {
-		window.addUnrated(el.UnratedHazards())
-		addFog(el)
+		// the visibility check does not show the fog of a TAF which the own one takes precedence over
+		shown := tafCounts(wctx, pt, rules.CheckVisibility, "")
+		for _, el := range tafElements(pt.eval) {
+			window.addUnrated(el.UnratedHazards())
+			if shown {
+				addFog(el)
+			}
+		}
 	}
 	return window
 }

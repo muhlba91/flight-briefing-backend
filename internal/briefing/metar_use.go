@@ -102,7 +102,7 @@ func besideOwnUse(wctx *aerodromeWeatherContext, pm preparedMetar, check string)
 	case isThunderstormOrFreezing(check):
 		return metarHazards
 	// no TAF has a temperature or a dewpoint
-	case pm.mode == metarModeEscalation && check != rules.CheckDewpointSpread &&
+	case pm.mode == metarModeEscalation && check != rules.CheckDewpointSpread && !ownTafComplete(wctx, check) &&
 		givesForecast(wctx, pm.selected.Station.ICAO):
 		return metarWorsensHazards
 	default:
@@ -110,14 +110,13 @@ func besideOwnUse(wctx *aerodromeWeatherContext, pm preparedMetar, check string)
 	}
 }
 
-// givesForecast reports whether the TAF of the station may give the forecast: it is the one which stands in for the
-// window, or no TAF of another station covers it.
+// givesForecast reports whether a TAF of the station rates the check for the window: one which covers it, or any
+// which overlaps it while no other station's TAF covers it.
 func givesForecast(wctx *aerodromeWeatherContext, icao string) bool {
-	substitute := substituteTaf(wctx)
-	return (substitute == "" || substitute == icao) &&
-		slices.ContainsFunc(wctx.overlappingTafs, func(pt preparedTaf) bool {
-			return pt.selected.Station.ICAO == icao
-		})
+	uncovered := substituteTaf(wctx) == ""
+	return slices.ContainsFunc(wctx.overlappingTafs, func(pt preparedTaf) bool {
+		return pt.selected.Station.ICAO == icao && (pt.coversWindow || uncovered)
+	})
 }
 
 func isThunderstormOrFreezing(check string) bool {
