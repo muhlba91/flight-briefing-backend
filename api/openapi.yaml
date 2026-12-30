@@ -3707,8 +3707,8 @@ components:
           nullable: true
           description: >-
             When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a
-            departure or target aerodrome, evaluated 2 h or more before departure, ends at `etd_utc` minus 2 h at the
-            latest; when this limit applies, the value is exactly that time.
+            departure or target aerodrome, evaluated before the departure refresh window (server setting, 2 h by default),
+            ends at `etd_utc` minus that window at the latest; when this limit applies, the value is exactly that time.
         input_ids:
           type: array
           items:

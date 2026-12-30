@@ -1,6 +1,7 @@
 package briefing
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -379,6 +380,8 @@ type EvalInput struct {
 	ETDBeforeMin int
 	// ETDAfterMin is the departure/quick-check window tail minutes after ETD.
 	ETDAfterMin int
+	// RefreshWindow is the time before ETD from which a briefing of the departure rests on the METAR, 2 h when zero.
+	RefreshWindow time.Duration
 	// PastDepartureWindow marks an evaluation whose departure window has already ended.
 	PastDepartureWindow bool
 	// StationLimit is the number of stations a briefing uses at most, named in the items of StationsOverLimit.
@@ -395,6 +398,10 @@ type EvalInput struct {
 	Aerodromes []AerodromeEvalInput
 	// Rules holds the validated embedded limits configuration.
 	Rules *rules.Rules
+}
+
+func (in EvalInput) refreshWindow() time.Duration {
+	return cmp.Or(in.RefreshWindow, DefaultRefreshWindow)
 }
 
 // EvalResult holds the complete deterministic output of a briefing evaluation.

@@ -32,6 +32,7 @@ type Service struct {
 	now            func() time.Time
 	fetchDeadline  time.Duration
 	maxStations    int
+	refreshWindow  time.Duration
 }
 
 // NewService creates a briefing orchestration service.
@@ -65,6 +66,7 @@ func NewService(
 		now:            time.Now,
 		fetchDeadline:  DefaultFetchDeadline,
 		maxStations:    DefaultMaxStations,
+		refreshWindow:  DefaultRefreshWindow,
 	}
 }
 
@@ -94,6 +96,16 @@ func (s *Service) WithMaxStations(limit int) *Service {
 	cp := *s
 	if limit > 0 {
 		cp.maxStations = limit
+	}
+	return &cp
+}
+
+// WithRefreshWindow returns a shallow copy of Service which rests a departure on the METAR from window before ETD.
+// window: Departure refresh window; a value of 0 or less keeps the current one.
+func (s *Service) WithRefreshWindow(window time.Duration) *Service {
+	cp := *s
+	if window > 0 {
+		cp.refreshWindow = window
 	}
 	return &cp
 }

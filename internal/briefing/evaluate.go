@@ -316,7 +316,7 @@ func evaluateAerodrome(
 // endGreenAtDeparturePhase makes the green findings of a departure or quick check aerodrome stale when the departure
 // phase starts, if they were evaluated before it: from then on a current METAR is required (ADR 12).
 func endGreenAtDeparturePhase(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
-	phaseStart := in.ETD.UTC().Add(-departurePhaseMaxLead)
+	phaseStart := in.ETD.UTC().Add(-in.refreshWindow())
 	if (ad.Role != RoleQuickCheck && ad.Role != RoleDeparture) || phaseStart.Before(in.NowUTC.UTC()) {
 		return
 	}
