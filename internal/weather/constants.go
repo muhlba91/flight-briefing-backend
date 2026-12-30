@@ -112,6 +112,8 @@ const (
 	// MaxAWCResponseBytes is the hard response body read cap (512 KiB).
 	MaxAWCResponseBytes = 512 << 10
 
+	// TafIssueLayout is the form of a listed TAF issue time, HHMM in UTC.
+	TafIssueLayout = "1504"
 	// MaxIssueLead is how far after the current time the issue time of a report may be, to allow for clock differences.
 	MaxIssueLead = 10 * time.Minute
 	// MaxTafValidityLead is how far after its issue time, or after the current time, the validity of a TAF may start.
@@ -232,6 +234,7 @@ const (
 	calloutTempoOutsideCore = "TEMPO outside core window"
 	metarTrendValidityH     = 2
 	outOfValidityFMSpan     = 24 * time.Hour
+	day                     = 24 * time.Hour
 	metricLabelKind         = "kind"
 	convCB                  = "CB"
 	convTCU                 = "TCU"

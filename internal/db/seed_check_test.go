@@ -83,7 +83,7 @@ func TestCheckSeed_EmptyDatabase(t *testing.T) {
 	for _, change := range check.Changes {
 		assert.Equal(t, db.SeedChangeAdded, change.Kind, change.Record)
 	}
-	assert.True(t, strings.HasPrefix(check.String(), "no seed is loaded\nedition: 261225-dev\n"+
+	assert.True(t, strings.HasPrefix(check.String(), "no seed is loaded\nedition: 261225-dev-r2\n"+
 		"valid from: 2026-12-25\nvalid to: 2999-12-31\nadded aerodrome LZZ1\n"), check.String())
 	assert.Empty(t, writtenRows(ctx, t, ownerPool))
 }
@@ -94,7 +94,7 @@ func TestCheckSeed_UnchangedFileHasNoDifference(t *testing.T) {
 
 	// the fields and forms which the fixture does not have
 	extended := replaceSeed(t, fixture,
-		"        winter_utc: \"07:00-17:00\"\n        interval_min: 60\n",
+		"        winter_utc: \"07:00-17:00\"\n        interval_min: 60\n      taf:\n",
 		`        winter_utc: "07:00-17:00"
         summer_utc: null
         interval_min: 60
@@ -128,7 +128,7 @@ func TestCheckSeed_UnchangedFileHasNoDifference(t *testing.T) {
 		assert.Empty(t, check.Changes)
 		require.NotNil(t, check.Current)
 		assert.Equal(t, check.File, *check.Current)
-		assert.Equal(t, "edition: 261225-dev\nvalid from: 2026-12-25\nvalid to: 2999-12-31\n"+
+		assert.Equal(t, "edition: 261225-dev-r2\nvalid from: 2026-12-25\nvalid to: 2999-12-31\n"+
 			"no differences in records\nno manifest changes\n", check.String())
 	}
 }
@@ -155,7 +155,7 @@ func TestCheckSeed_ReportsDifferencesAndWritesNothing(t *testing.T) {
 	check, err := db.CheckSeedBytes(ctx, ownerPool, []byte(changed), db.SeedOptions{})
 	require.NoError(t, err)
 
-	assert.Equal(t, `edition: 261225-dev
+	assert.Equal(t, `edition: 261225-dev-r2
 valid from: 2026-12-25
 valid to: 2999-12-31
 changed aerodrome LZZ1: ad_category, name
@@ -205,7 +205,7 @@ func TestCheckSeed_ChangedEndDateOfACitedEditionWithoutLocks(t *testing.T) {
 	check, err := db.CheckSeedBytes(ctx, ownerPool, []byte(shortened), db.SeedOptions{})
 	require.NoError(t, err)
 
-	assert.Equal(t, "edition: 261225-dev\nvalid from: 2026-12-25\nvalid to: 2999-11-30 (current: 2999-12-31)\n"+
+	assert.Equal(t, "edition: 261225-dev-r2\nvalid from: 2026-12-25\nvalid to: 2999-11-30 (current: 2999-12-31)\n"+
 		"no differences in records\nno manifest changes\n", check.String())
 	require.NoError(t, blocker.Rollback(ctx))
 	assert.Equal(t, before, writtenRows(ctx, t, ownerPool))
@@ -220,7 +220,7 @@ func TestCheckSeed_RefusesWhatALoadRefuses(t *testing.T) {
 	before := writtenRows(ctx, t, ownerPool)
 
 	older := replaceSeed(t, fixture,
-		`airac_edition: "261225-dev"`, `airac_edition: "261127-dev"`,
+		`airac_edition: "261225-dev-r2"`, `airac_edition: "261127-dev"`,
 		`edition_valid_from: "2026-12-25"`, `edition_valid_from: "2026-11-27"`,
 	)
 	tests := []struct {
@@ -255,7 +255,7 @@ func TestCheckSeed_RefusesWhatALoadRefuses(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, allowed.Changes)
 	require.NotNil(t, allowed.Current)
-	assert.Equal(t, "261225-dev", allowed.Current.Edition)
+	assert.Equal(t, "261225-dev-r2", allowed.Current.Edition)
 	assert.Equal(t, before, writtenRows(ctx, t, ownerPool))
 }
 
@@ -287,7 +287,7 @@ func TestCheckSeed_ReportsTheManifestALoadChanges(t *testing.T) {
 	check, err := db.CheckSeedBytes(ctx, ownerPool, []byte(fixture), db.SeedOptions{})
 	require.NoError(t, err)
 
-	assert.Equal(t, `edition: 261225-dev
+	assert.Equal(t, `edition: 261225-dev-r2
 valid from: 2026-12-25
 valid to: 2999-12-31
 no differences in records
@@ -371,7 +371,7 @@ func TestCheckSeed_QuotesValuesWhichCouldForgeLines(t *testing.T) {
 	ctx := context.Background()
 	ownerPool, _, fixture := setupSeedCheckTest(ctx, t)
 	forged := replaceSeed(t, fixture,
-		`airac_edition: "261225-dev"`, `airac_edition: "261225\nno differences in records"`,
+		`airac_edition: "261225-dev-r2"`, `airac_edition: "261225\nno differences in records"`,
 	)
 	forged = strings.Replace(forged, "designator: \"09\"\n    status: open\n    usage: glider_only",
 		"designator: \"09\\e[2K\"\n    status: open\n    usage: glider_only", 1)
@@ -395,7 +395,7 @@ func TestCheckSeed_RefusesValuesWhichTheDatabaseDoesNotTake(t *testing.T) {
 
 	tests := map[string][2]string{
 		"nul in a name":       {"name: Alpha Airfield", `name: "Alpha\0"`},
-		"nul in the edition":  {`airac_edition: "261225-dev"`, `airac_edition: "261225\0"`},
+		"nul in the edition":  {`airac_edition: "261225-dev-r2"`, `airac_edition: "261225\0"`},
 		"nul in a fuel grade": {"- JET A1", `- "JET\0"`},
 		"nul in hours":        {`winter_utc: "07:00-17:00"`, `note: "\0"`},
 		"nul in a pin note":   {"note: Regional 24h TAF", `note: "\0"`},
@@ -407,7 +407,7 @@ func TestCheckSeed_RefusesValuesWhichTheDatabaseDoesNotTake(t *testing.T) {
 		"threshold elevation": {"threshold_elevation_ft: 815", "threshold_elevation_ft: 2147483648"},
 		"station elevation":   {"elevation_ft: 1280", "elevation_ft: 2147483648"},
 		"taf validity":        {"taf_validity_h: 24", "taf_validity_h: 2147483648"},
-		"long edition":        {`"261225-dev"`, `"261225-` + strings.Repeat("x", 64) + `"`},
+		"long edition":        {`"261225-dev-r2"`, `"261225-` + strings.Repeat("x", 64) + `"`},
 		"long designator": {
 			"designator: \"09\"\n    status: open\n    usage: glider_only",
 			`designator: "` + strings.Repeat("9", 65) + "\"\n    status: open\n    usage: glider_only",

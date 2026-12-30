@@ -5,7 +5,7 @@
 source: seed
 origin: seed
 status: verified
-airac_edition: "261225-dev"
+airac_edition: "261225-dev-r2"
 edition_valid_from: "2026-12-25"
 edition_valid_to: "2999-12-31"
 
@@ -207,6 +207,9 @@ stations:
       metar:
         winter_utc: "07:00-17:00"
         interval_min: 60
+      taf:
+        issue_utc: ["0615", "0815", "1115"]
+        issue_summer_utc: ["0515", "0715", "1015"]
     taf_validity_h: 9
   - icao: LZZ2
     name: Bravo Regional
@@ -221,6 +224,8 @@ stations:
       metar:
         winter_utc: H24
         interval_min: 30
+      taf:
+        issue_utc: ["0515", "1115", "1715", "2315"]
     taf_validity_h: 24
   - icao: LZZ8
     name: North Ridge Weather
@@ -248,6 +253,8 @@ stations:
       metar:
         winter_utc: "06:00-20:00"
         interval_min: 30
+      taf:
+        issue_utc: ["0815", "1115"]
     taf_validity_h: 9
 
 station_pins:

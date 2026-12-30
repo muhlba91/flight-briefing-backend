@@ -497,7 +497,7 @@ func TestFlights_ChangedProfilesReferenceData(t *testing.T) {
 	refreshFlight(p.ctx, t, e.h, flightID)
 	e.requireChanged(t, p, flightID)
 
-	load(`airac_edition: "261225-dev"`, `airac_edition: "261225-dev-r2"`)
+	load(`airac_edition: "261225-dev-r2"`, `airac_edition: "261225-dev-r3"`)
 	e.requireChanged(t, p, flightID, api.ChangedProfileReferenceData)
 
 	minima := e.minima(t, p)
@@ -521,7 +521,7 @@ func TestFlights_ChangedProfilesReferenceDataOfARoute(t *testing.T) {
 	require.Equal(t, api.BriefingJobStateSucceeded, awaitRun(e.ctx, t, e.h, flightID).State)
 	assert.Empty(t, sentFlight(t, send, flightID).ChangedProfiles)
 
-	loadFixture(t, ownerPool, `airac_edition: "261225-dev"`, `airac_edition: "261225-dev-r2"`)
+	loadFixture(t, ownerPool, `airac_edition: "261225-dev-r2"`, `airac_edition: "261225-dev-r3"`)
 	assert.Equal(
 		t,
 		[]api.ChangedProfile{api.ChangedProfileReferenceData},

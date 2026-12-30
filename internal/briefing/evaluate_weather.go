@@ -877,7 +877,7 @@ func processStationTaf(
 		if sr.Taf != nil && !future {
 			rec.IssuedAt = issueTime(sr.Taf.IssuedAtUTC)
 		}
-		handleMissingTaf(wctx, &rec, st, ad, nowUTC)
+		handleMissingTaf(wctx, &rec, st, sr.Taf, ad, nowUTC)
 		return inputID
 	}
 
@@ -938,7 +938,7 @@ func rateStationTaf(
 	case untrusted:
 		wctx.hasUncoveredTaf = wctx.hasUncoveredTaf || !inValidity
 	case validFrom.After(ad.WindowStart.UTC()) || validTo.Before(ad.WindowEnd.UTC()) || !inValidity:
-		recordUncoveredTaf(wctx, st, ad, inValidity, nowUTC)
+		recordUncoveredTaf(wctx, st, taf, ad, inValidity, nowUTC)
 	}
 	// such a group can hold any hazard, also in a TAF which misses the window
 	if hasUnknown {
@@ -1009,13 +1009,14 @@ func recordTafDateProblem(wctx *aerodromeWeatherContext, stICAO string, taf *wea
 func recordUncoveredTaf(
 	wctx *aerodromeWeatherContext,
 	st weather.SelectedStation,
+	taf *weather.Taf,
 	ad AerodromeEvalInput,
 	inValidity bool,
 	nowUTC time.Time,
 ) {
 	wctx.hasUncoveredTaf = true
 	uncovered := uncoveredTaf{stationICAO: st.Station.ICAO}
-	ahead, expected := expectedTaf(st.Station, ad.WindowEnd, nowUTC)
+	ahead, expected := expectedTaf(st.Station, taf, ad.WindowStart, ad.WindowEnd, nowUTC)
 	if ahead {
 		if !inValidity {
 			recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, expected)
@@ -1050,6 +1051,7 @@ func handleMissingTaf(
 	wctx *aerodromeWeatherContext,
 	rec *SnapshotInput,
 	st weather.SelectedStation,
+	taf *weather.Taf,
 	ad AerodromeEvalInput,
 	nowUTC time.Time,
 ) {
@@ -1061,7 +1063,7 @@ func handleMissingTaf(
 		recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusNotYetAvailable, avail.ExpectedAt)
 		return
 	}
-	if ahead, expected := expectedTaf(st.Station, ad.WindowEnd, nowUTC); ahead {
+	if ahead, expected := expectedTaf(st.Station, taf, ad.WindowStart, ad.WindowEnd, nowUTC); ahead {
 		rec.Status = InputStatusNotYetAvailable
 		rec.ExpectedAt = expected
 		wctx.inputs = append(wctx.inputs, *rec)
@@ -1073,26 +1075,39 @@ func handleMissingTaf(
 	recordMissingInput(wctx, st.Station.ICAO, sourceTaf, InputStatusMissing, nil)
 }
 
-// expectedTaf reports whether the first regular TAF which covers the end of the flight window is still ahead, and
-// its start. Routine TAFs below 12 h of validity start every 3 h, longer ones every 6 h (ICAO Annex 3). There is
-// no start without a known validity, or outside the hours of the station.
-func expectedTaf(st weather.Station, windowEnd, nowUTC time.Time) (bool, *time.Time) {
+// expectedTaf reports whether a regular TAF which serves the flight window is still ahead, and its issue time: the
+// first one which starts no later than the time covered so far and ends no earlier than the window. Without listed
+// issue times no time is named, and routine TAFs below 12 h of validity count as issued every 3 h, longer ones every
+// 6 h (ICAO Annex 3).
+func expectedTaf(
+	st weather.Station,
+	newest *weather.Taf,
+	windowStart, windowEnd, nowUTC time.Time,
+) (bool, *time.Time) {
 	if st.TafValidityH == nil || *st.TafValidityH <= 0 {
 		return windowEnd.UTC().Add(-defaultTafLeadHorizon).After(nowUTC), nil
 	}
 	validity := time.Duration(*st.TafValidityH) * time.Hour
-	cycle := longTafCycle
-	if validity < longTafValidity {
-		cycle = shortTafCycle
+	if !st.HasTafIssueTimes(nowUTC) {
+		cycle := longTafCycle
+		if validity < longTafValidity {
+			cycle = shortTafCycle
+		}
+		start := windowEnd.UTC().Add(-validity + cycle - time.Nanosecond).Truncate(cycle)
+		return start.After(nowUTC), nil
 	}
-	start := windowEnd.UTC().Add(-validity + cycle - time.Nanosecond).Truncate(cycle)
-	if !start.After(nowUTC) {
+	covered := windowStart.UTC()
+	if newest != nil && !newest.ValidFromUTC.After(covered) && newest.ValidToUTC.After(covered) {
+		covered = newest.ValidToUTC.UTC()
+	}
+	issue, ok := st.NextTafIssue(nowUTC.UTC(), covered, newest, func(issue time.Time) bool {
+		from := weather.TafValidityStart(issue)
+		return !from.After(covered) && !from.Add(validity).Before(windowEnd)
+	})
+	if !ok {
 		return false, nil
 	}
-	if !weather.EvaluateStationHours(st, start).IsOpen {
-		return true, nil
-	}
-	return true, &start
+	return true, &issue
 }
 
 func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
