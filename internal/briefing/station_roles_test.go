@@ -161,7 +161,6 @@ func TestEvaluate_HazardsOfATafStationRateOrBarGreenBesideACompleteOwnReport(t *
 		"trend with storm": {"31006KT 9999 FEW040 TEMPO TSRA", rules.CheckThunderstorm, briefing.RatingRed},
 		"hail":             {"31006KT 9999 GR FEW040", rules.CheckVisibility, briefing.RatingPurple},
 		"funnel cloud":     {"31006KT 9999 +FC FEW040", rules.CheckCeiling, briefing.RatingPurple},
-		"wind shear":       {"31006KT 9999 FEW040 WS R31", rules.CheckCrosswind, briefing.RatingPurple},
 		"recent squall":    {"31006KT 9999 FEW040 RESQ", rules.CheckSurfaceWind, briefing.RatingPurple},
 	} {
 		t.Run(name, func(t *testing.T) {

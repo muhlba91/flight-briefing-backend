@@ -1,6 +1,7 @@
 package briefing_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -218,7 +219,7 @@ func TestEvaluate_AReferenceGapBesideACompleteOwnMetarNeitherCapsNorEnds(t *test
 	}
 }
 
-func TestEvaluate_AReferenceMetarStillMakesACompleteOwnCheckWorse(t *testing.T) {
+func TestEvaluate_AReferenceMetarRatesNoCheckBesideACompleteOwnOne(t *testing.T) {
 	t.Parallel()
 
 	now := atClock(9, 15)
@@ -226,15 +227,14 @@ func TestEvaluate_AReferenceMetarStillMakesACompleteOwnCheckWorse(t *testing.T) 
 		issued string
 		groups string
 		check  string
-		want   string
 	}{
-		"old with fog":            {"260755Z", "31006KT 0300 FG FEW040 10/02", rules.CheckVisibility, briefing.RatingRed},
-		"old with a strong wind":  {"260755Z", "31030KT 9999 FEW040 10/02", rules.CheckSurfaceWind, briefing.RatingRed},
-		"a gust without speed":    {"260900Z", "310//G35KT 9999 FEW040 10/02", rules.CheckSurfaceWind, briefing.RatingRed},
-		"unreadable cloud base":   {"260755Z", "31006KT 9999 BKN/// 10/02", rules.CheckCeiling, briefing.RatingPurple},
-		"current without vis":     {"260900Z", "31006KT //// FEW040 10/02", rules.CheckVisibility, briefing.RatingPurple},
-		"an unrecognized group":   {"260755Z", "31006KT 9999 FEW040 10/02 ABCDEF", rules.CheckCeiling, briefing.RatingPurple},
-		"newer without a weather": {"260910Z", "31006KT 9999 FEW040 10/02 //////", rules.CheckCeiling, briefing.RatingPurple},
+		"old with fog":            {"260755Z", "31006KT 0300 FG FEW040 10/02", rules.CheckVisibility},
+		"old with a strong wind":  {"260755Z", "31030KT 9999 FEW040 10/02", rules.CheckSurfaceWind},
+		"a gust without speed":    {"260900Z", "310//G35KT 9999 FEW040 10/02", rules.CheckSurfaceWind},
+		"unreadable cloud base":   {"260755Z", "31006KT 9999 BKN/// 10/02", rules.CheckCeiling},
+		"current without vis":     {"260900Z", "31006KT //// FEW040 10/02", rules.CheckVisibility},
+		"an unrecognized group":   {"260755Z", "31006KT 9999 FEW040 10/02 ABCDEF", rules.CheckCeiling},
+		"newer without a weather": {"260910Z", "31006KT 9999 FEW040 10/02 //////", rules.CheckCeiling},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -242,7 +242,13 @@ func TestEvaluate_AReferenceMetarStillMakesACompleteOwnCheckWorse(t *testing.T) 
 			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf),
 				pinnedReport(t, now, "LZT2", "reference", "METAR LZT2 "+tc.issued+" "+tc.groups+" Q1013", ""))
 
-			assert.Equal(t, tc.want, ratingOf(t, res, tc.check), name)
+			assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, tc.check), name)
+			// a missing value is no hazard, so it is only listed as unchecked
+			said := []string{notCheckedText(res)}
+			for _, note := range notesOf(res, briefing.NoteIDTafStationMetar) {
+				said = append(said, note.Reason)
+			}
+			assert.Contains(t, strings.Join(said, "\n"), "LZT2", name)
 		})
 	}
 }

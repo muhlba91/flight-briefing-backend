@@ -88,7 +88,7 @@ All numeric checks evaluate raw unrounded values.
 
 ## Hazards Without a Check
 
-No check rates these reported hazards. Each one is listed in `not_checked` with its group as reported (`not_rated`), and no weather check rates `green`. Worse ratings stand.
+No check rates these reported hazards. Each one is listed in `not_checked` with its group as reported (`not_rated`), and no weather check rates `green`, except for runway wind shear of another station as in [Station Roles](#station-roles). Worse ratings stand.
 
 | Hazard | Groups |
 | --- | --- |
@@ -113,7 +113,7 @@ A METAR line which cannot be read is listed with its text in `not_checked` (`mis
 
 An answer with invalid characters counts as a report which cannot be read: for a TAF no weather check rates `green`, for a METAR only while it counts for the rating. It is listed without its text. Skipped reports which are listed with their text are limited to three per station and reason, a TAF to 1,000 bytes and a METAR line to 200 bytes, followed by the number of further ones.
 
-A `NIL` or `CNL` report with further groups lists these groups, and no weather check rates `green`; for a METAR only while it counts for the rating.
+A `NIL` or `CNL` report with further groups lists these groups, and no weather check rates `green`; for a METAR only while it counts for the rating, except as in [Station Roles](#station-roles).
 
 Of two METAR lines or TAFs of a station with the same issue time, `CNL`, `NIL`, `COR` or `AMD` can make one replace the other. Reports which differ only in white space, a trailing `=` or the leading `METAR`, `SPECI` or `TAF` are one. Otherwise which of them holds is unknown: each further one is listed with its text and in the missing inputs (`failed`), and the hazards of all count. No weather check rates `green`, for METAR lines only while the METAR of that station counts for the rating, except as in [Station Roles](#station-roles). Such TAFs also cover no flight window.
 
@@ -135,7 +135,7 @@ A TAF which does not cover the whole window is a gap in the inputs, so the input
 
 The expected time is the opening time of a station which has not opened yet, else the start of the first regular TAF which covers the end of the window. Routine TAFs with a validity below 12 h are issued every 3 h, longer ones every 6 h (ICAO Annex 3). No time is given without a known validity of the station, or when that start is outside its hours. Without a known validity the next issue counts as ahead until 24 h before the end of the window.
 
-A METAR or TAF issued more than 10 min after the evaluation time is not current data: the gap is listed in `not_checked` and in the missing inputs (`failed`), and no weather check rates `green`. This also applies to `NIL` and `CNL` reports. If the station and source are in the missing inputs already, that entry stays the only one. Such a METAR line is skipped, so that an older real report wins, and is listed with its raw text within the limits above; if every line is from the future, the station has no METAR. A TAF from the future is skipped and listed in the same way when the answer holds another readable TAF which is current or has no issue time. Else the latest one from the future is rated like one with an unrecognized token, so its hazards stand, but it does not cover the flight window and is listed as `failed` also when it misses the window. Differing TAFs from the future with that issue time are all rated, and the further ones are listed as those with the same issue time.
+A METAR or TAF issued more than 10 min after the evaluation time is not current data: the gap is listed in `not_checked` and in the missing inputs (`failed`), and no weather check rates `green`, for a METAR except as in [Station Roles](#station-roles). This also applies to `NIL` and `CNL` reports. If the station and source are in the missing inputs already, that entry stays the only one. Such a METAR line is skipped, so that an older real report wins, and is listed with its raw text within the limits above; if every line is from the future, the station has no METAR. A TAF from the future is skipped and listed in the same way when the answer holds another readable TAF which is current or has no issue time. Else the latest one from the future is rated like one with an unrecognized token, so its hazards stand, but it does not cover the flight window and is listed as `failed` also when it misses the window. Differing TAFs from the future with that issue time are all rated, and the further ones are listed as those with the same issue time.
 
 The dates of a TAF name a day and hour without a month. No weather check rates `green` with a TAF which has no issue time, or whose validity starts more than 24 h after its issue time or after the evaluation time. It is treated like a TAF from the future: listed with that reason in `not_checked` and in the missing inputs (`failed`), its hazards stand, and it does not cover the flight window. A TAF without an issue time cannot be ordered among others, so next to a current one it is skipped and listed with its text, and no weather check rates `green`. Without a current TAF with an issue time, all differing forecasts without one are rated, as nothing shows which is newer: `COR` and `AMD` replace none of them. The one which is valid the longest is chosen, and the others are listed as further reports without an issue time. A `NIL` or `CNL` report next to a forecast is skipped and listed with its text. Copies are one. Such answers are cached only for the short recheck time (`data-sources.md`). Otherwise the validity of a TAF may start in the future.
 
@@ -177,25 +177,37 @@ For a partial or expired TAF, the only path to `green` is a separate covering TA
 
 ## Station Roles
 
-What the METAR of a station may do depends on its pin role and on whether it lies within the limits for a `reference` station, `reference_max_distance_nm` (25 NM) and `reference_max_elev_diff_ft` (1,500 ft). A TAF rates alike in every role. A distant pin is a pinned station outside these limits, whatever its role. Its category is `distant_pin`.
+What the report of a station may do depends on its pin role, on whether it lies within the limits for a `reference` station, `reference_max_distance_nm` (25 NM) and `reference_max_elev_diff_ft` (1,500 ft), and, for a METAR, on whether the own METAR is complete. A TAF rates alike in every role. A distant pin is a pinned station outside these limits, whatever its role. Its category is `distant_pin`. Another station is any but the aerodrome's own.
 
-| Role | Report | What it may do |
+| Station | Report | What it may do |
 | --- | --- | --- |
-| `taf`, another station than the aerodrome | TAF | rate every check like any TAF |
-| `taf`, another station than the aerodrome | METAR, own METAR complete for the check | thunderstorm, CB and freezing precipitation rate the check, never `green`, recent ones too; a hazard without a check bars `green`; anything else is a note |
-| `taf`, another station than the aerodrome | METAR, own METAR not complete for the check | make the check worse, never `green` |
+| role `taf`, another station | TAF | rate every check like any TAF |
 | distant pin, elevation within `reference_max_elev_diff_ft` of the aerodrome | TAF | cover the window at any distance, after the TAFs of `own` and `reference` stations |
 | distant pin, elevation outside `reference_max_elev_diff_ft` | TAF | no `green` alone, as a distant proxy; `not_checked` names it |
-| distant pin | METAR | make departure, quick check, destination and alternate worse, never `green` and no current local METAR; with role `taf`, the `taf` rows apply too |
+| another station | METAR, own METAR complete for the check | as in the table below |
+| `reference`, distant proxy | METAR, own METAR not complete for the check | rate as in [METAR and TAF Evaluation](#metar-and-taf-evaluation) |
+| role `taf` or distant pin | METAR, own METAR not complete for the check | make the check worse, never `green`; a distant pin does so for departure, quick check, destination and alternate |
 
+While the own METAR is complete for a check, the METAR of another station does not rate it, runway ends included:
+
+| Its METAR has | What it may do |
+| --- | --- |
+| thunderstorm, CB or freezing precipitation, also in a trend or as recent weather | rates `amber` or `red`, never `green` or `incomplete` |
+| a hazard without a check, except runway wind shear | bars `green` |
+| runway wind shear, such as `WS R29` or `WS ALL RWY` | is listed in `not_checked` and named in the note |
+| unreadable, unrecognized, future or same-time parts, `//` | sets no cap; listed as usual and named in the note |
+| anything else | is named in the note |
+
+- A METAR which only adds a note, or gives no thunderstorm or freezing precipitation, sets no cap, ends no check and is no input of a finding.
+- From 2 to 3 h ahead, the METAR of the station whose TAF may give the forecast also makes a check which a TAF can rate worse, never `green`, although the own METAR is complete. This is the first `reference` station, else covering distant pin, whose TAF covers the window; without one, every station with a TAF which overlaps the window. The dewpoint spread stays with the own METAR.
+- Caps which the METAR of another station sets for unrecognized, unreadable, future or same-time parts and for runway wind shear apply only to checks for which the own METAR is not complete.
+- Where the METAR of a distant proxy is ignored, for destination and alternate, it stays ignored.
 - A METAR which can never give `green` (a distant pin, role `taf`, and from 2 h ahead a distant proxy) leaves a check `unknown` when no TAF and no other METAR rates it and the METAR cannot tell it, or only that it is incomplete. `amber`, `red` and judgement still count. Under 2 h a distant proxy alone keeps the check `purple` `incomplete`.
-- `//` present weather is listed once for each METAR: of the aerodrome as `present weather sensor inoperative (//)`, of another station with its code.
+- `//` present weather is listed once for each METAR: of the aerodrome as `present weather sensor inoperative (//)`, of another station with its code. A visibility, wind or dewpoint which a `reference` station lacks is named in `not_checked`.
 - A forecast which rests on the TAF of a distant pin is named in a note (`note_id: distant_forecast`), which also says when no report of the aerodrome or of a `reference` station is there.
 - The METAR of a station pinned for its TAF is no current local METAR under 2 h.
 - The own METAR is complete for a check when it counts, has no unrecognized group, its answer holds no line which is unreadable, from the future or of the same issue time, and it and its trends give the value: a readable sky for the ceiling, a visibility, present weather for thunderstorm and freezing precipitation, both temperatures for the dewpoint spread, and a direction or `VRB` with a speed for the wind checks.
-- While the own METAR is complete for a check, the METAR of a `reference` station which is older than the own one, or lacks the wind for a wind check, only makes the check worse. It sets no cap for a value it lacks and ends no check, and `not_checked` names what it lacks. A missing or unreadable cloud base and an unrecognized group keep their cap.
-- While the own METAR is complete, unrecognized groups, unreadable, future or same-time lines and `//` present weather of a station pinned for its TAF set no cap. They are listed as usual.
-- The note (`note_id: taf_station_metar`) names for each station pinned for its TAF what its METAR and its trends over the window report and the own METAR covers: a visibility below the personal `green` limit, fog and other obscurations also without a visibility, precipitation, a cloud base below the personal `green` ceiling or unreadable, a temperature spread below the personal minimum, present weather `//`, unreadable groups and a wind over a personal `green` or a `red` limit. It changes no rating.
+- The note (`note_id: taf_station_metar`) names for each other station what its METAR and its trends over the window report and the own METAR covers: a visibility below the personal `green` limit, fog and other obscurations also without a visibility, precipitation, a cloud base below the personal `green` ceiling or unreadable, a temperature spread below the personal minimum, present weather `//`, unreadable groups, runway wind shear and a wind over a personal `green` or a `red` limit. For a station pinned for its TAF it says that the station is used for its forecast. It changes no rating.
 - A finding which a station pinned for its TAF decides, by METAR or TAF, holds `via_station`, `distance_nm` and `elev_diff_ft` in its `values`.
 
 ## Crosswind and Runway Selection
@@ -207,7 +219,7 @@ Runway wind evaluation filters the aerodrome's seed runways to `status: open` an
 - Runways with `heading_source: estimated` widen the sweep by +/-7 degrees and emit an unrated informational `estimated_runway_heading` note (`kind: note`, `rating: null`).
 - Ratings compare raw floating-point components against limits; values equal to a crosswind or tailwind boundary count as beyond it. Display integers round conservatively (`ceil` for crosswind and tailwind, `floor` for headwind).
 - Best runway selection minimizes the combined crosswind and tailwind rating, then breaks ties within a 1.0 kt tolerance by declared distances, paved surface (`Asphalt`, `Bitumen`, `Concrete`), longer length and lexicographic designator.
-- Each runway end of the crosswind check (`runway_ends`) shows its worst rating and components across all wind reports which count for the rating, also those which make no check worse. The METAR of a station pinned for its TAF which is only a note stays out, and an incomplete rating worsens no end. The rating of the check and the chosen runway do not depend on it. Where only reports which can never give `green` have a wind, the crosswind check stays `unknown` and shows their runway ends, wind and favored runway only when an end is `amber`, `red` or a judgement call, never with a `green` end.
+- Each runway end of the crosswind check (`runway_ends`) shows its worst rating and components across all wind reports which count for the rating, also those which make no check worse. The METAR of another station which is only a note stays out, and an incomplete rating worsens no end. The rating of the check and the chosen runway do not depend on it. Where only reports which can never give `green` have a wind, the crosswind check stays `unknown` and shows their runway ends, wind and favored runway only when an end is `amber`, `red` or a judgement call, never with a `green` end.
 - When `registration_id` is null on a quick check, `not_checked` records `aircraft crosswind limit` with reason `not_provided`. Personal minima still trigger `amber` or `purple` `judgement`, and clear crosswinds cap at `purple` `incomplete`.
 - When the active aircraft type revision is `unverified`, `SnapshotReference.unverified` is set to `true`, `not_checked` records the unverified profile, `green` crosswinds cap at `purple` (`incomplete`) and `amber` crosswinds carry `sub_type: incomplete`; `red` still stands.
 
