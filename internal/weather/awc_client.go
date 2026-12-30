@@ -165,6 +165,9 @@ func (c *AWCClient) fetch(ctx context.Context, request FetchRequest) (FetchResul
 	}
 
 	key := "awc:" + kind + ":" + icao
+	if !request.ReplacedAt.IsZero() {
+		key = "awc:" + kind + "-valid:" + icao
+	}
 	now := c.now().UTC()
 
 	if cached, ok, cachedErr := c.lookupCache(key, kind, now, true); ok {
@@ -180,7 +183,12 @@ func (c *AWCClient) fetch(ctx context.Context, request FetchRequest) (FetchResul
 			return cached, cachedErr
 		}
 		// detached, so that the cancel of the first caller does not end the fetch which others share
-		res, retryAfter, fetchErr := c.doFetchWithRetry(context.WithoutCancel(ctx), kind, icao)
+		res, retryAfter, fetchErr := c.doFetchWithRetry(
+			context.WithoutCancel(ctx),
+			kind,
+			icao,
+			!request.ReplacedAt.IsZero(),
+		)
 		if fetchErr != nil {
 			// a fetch which got no turn or met the pause says nothing about the station, so the next one asks again
 			if !errors.Is(fetchErr, ErrRequestWait) && !errors.Is(fetchErr, ErrRequestsPaused) {
@@ -188,7 +196,7 @@ func (c *AWCClient) fetch(ctx context.Context, request FetchRequest) (FetchResul
 			}
 			return FetchResult{}, fetchErr
 		}
-		c.storeCache(key, res, request.MetarInterval)
+		c.storeCache(key, res, request)
 		return res, nil
 	})
 
@@ -234,8 +242,8 @@ func (c *AWCClient) lookupCache(key, kind string, now time.Time, recordMetric bo
 	return res, true, nil
 }
 
-func (c *AWCClient) storeCache(key string, res FetchResult, metarInterval time.Duration) {
-	expiresAt := c.cacheExpiry(res, metarInterval)
+func (c *AWCClient) storeCache(key string, res FetchResult, request FetchRequest) {
+	expiresAt := c.cacheExpiry(res, request)
 	c.mu.Lock()
 	c.evictCacheLocked(res.FetchedAt, key)
 	c.cache[key] = cacheEntry{result: res, expiresAt: expiresAt}
@@ -355,8 +363,12 @@ func (c *AWCClient) releaseSem() {
 	<-c.sem
 }
 
-func (c *AWCClient) doFetchWithRetry(ctx context.Context, kind, icao string) (FetchResult, time.Duration, error) {
-	endpoint := c.buildEndpointURL(kind, icao)
+func (c *AWCClient) doFetchWithRetry(
+	ctx context.Context,
+	kind, icao string,
+	validNow bool,
+) (FetchResult, time.Duration, error) {
+	endpoint := c.buildEndpointURL(kind, icao, validNow)
 
 	// limits all waits of this fetch; each request has a timeout of its own, which they do not shorten
 	waitCtx, cancelWait := context.WithTimeout(ctx, MaxRequestWait)
@@ -619,12 +631,18 @@ func parseRetryAfter(resp *http.Response, now time.Time) time.Duration {
 	return 0
 }
 
-func (c *AWCClient) buildEndpointURL(kind, icao string) string {
+// buildEndpointURL asks for the newest reports, or with validNow for the TAF which holds now, as the service
+// returns the newest one also when it starts later.
+func (c *AWCClient) buildEndpointURL(kind, icao string, validNow bool) string {
 	base := strings.TrimRight(c.cfg.BaseURL, "/")
 	q := url.Values{}
 	q.Set("ids", icao)
 	if kind == FetchKindMetar {
 		q.Set("hours", "3")
+	}
+	if validNow {
+		q.Set("date", c.now().UTC().Format(time.RFC3339))
+		q.Set("time", "valid")
 	}
 	q.Set("format", "raw")
 	return fmt.Sprintf("%s/api/data/%s?%s", base, kind, q.Encode())

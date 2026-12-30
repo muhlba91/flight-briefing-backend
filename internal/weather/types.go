@@ -573,6 +573,8 @@ type FetchRequest struct {
 	Kind string
 	// MetarInterval is the METAR report interval of the station, defaults to the client's MetarDefaultInterval.
 	MetarInterval time.Duration
+	// ReplacedAt, for a TAF, asks for the one valid now instead of the newest, which starts at this time.
+	ReplacedAt time.Time
 }
 
 // AllReadings returns every individual wind reading represented by w.
