@@ -119,7 +119,7 @@ The attribution is not part of the content hash. Loading the cited edition again
 | `name`, `country` | yes | Non-empty station name and 2-letter uppercase ISO country code (`^[A-Z]{2}$`) |
 | `lat`, `lon`, `elevation_ft` | yes | Finite coordinates and station elevation |
 | `reports[]` | yes | Non-empty deduplicated subset of `metar`, `taf` and `speci` |
-| `hours` | no | Typed object with `metar` and/or `taf` sections (unknown keys rejected); `winter_utc` and `summer_utc` accept `H24`, `PPR` or `<start>-<end>` using `HH:MM`, `BCMT`, `SR`, `SS` or `ECET`; `interval_min` in 1 to 1440; `winter_periods_utc` entries as 4-digit strings |
+| `hours` | no | Typed object with `metar` and/or `taf` sections (unknown keys rejected); `winter_utc` and `summer_utc` accept `H24`, `PPR` or `<start>-<end>` using `HH:MM`, `BCMT`, `SR`, `SS` or `ECET`; `interval_min` in 1 to 1440; `winter_periods_utc` entries as 4-digit strings; `taf.issue_utc` and `taf.issue_summer_utc` list the routine TAF issue times as unique, ascending `HHMM` strings |
 | `taf_validity_h` | no | Positive standard TAF validity length in hours |
 
 #### `station_pins[]`

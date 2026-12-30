@@ -16,46 +16,163 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
-func TestExpectedTaf_FollowsTheIssueCycle(t *testing.T) {
+func TestExpectedTaf(t *testing.T) {
 	t.Parallel()
 
-	now := utcTime(2026, time.December, 26, 9, 15)
-	today := utcTime(2026, time.December, 26, 14, 0)
-	tomorrow := utcTime(2026, time.December, 27, 14, 0)
-	hours := func(v int) *int { return &v }
-	at := func(day, hour int) *time.Time {
-		v := utcTime(2026, time.December, day, hour, 0)
-		return &v
+	day := func(d, hour, minute int) time.Time { return utcTime(2026, time.December, d, hour, minute) }
+	summer := func(hour, minute int) time.Time { return utcTime(2027, time.June, 26, hour, minute) }
+	now := day(26, 9, 15)
+	threeHourly := []string{"0215", "0515", "0815", "1115", "1415", "1715", "2015", "2315"}
+	daytime := []string{"0615", "0815", "1115"}
+	sent := func(at time.Time, validFrom time.Time, modifiers ...string) *weather.Taf {
+		return &weather.Taf{
+			IssuedAtUTC: at, ValidFromUTC: validFrom, ValidToUTC: validFrom.Add(30 * time.Hour), Modifiers: modifiers,
+		}
+	}
+	partial := func(validFrom, validTo time.Time) *weather.Taf {
+		return &weather.Taf{IssuedAtUTC: validFrom.Add(-45 * time.Minute), ValidFromUTC: validFrom, ValidToUTC: validTo}
 	}
 
 	for name, tc := range map[string]struct {
-		validity  *int
-		closed    bool
-		windowEnd time.Time
-		ahead     bool
-		start     *time.Time
+		validity       int
+		issues, summer []string
+		newest         *weather.Taf
+		now            time.Time
+		from, to       time.Time
+		ahead          bool
+		issue          time.Time
 	}{
-		"3 h validity is issued every 3 h":   {hours(3), false, today, true, at(26, 12)},
-		"9 h validity is issued every 3 h":   {hours(9), false, tomorrow, true, at(27, 6)},
-		"12 h validity is issued every 6 h":  {hours(12), false, tomorrow, true, at(27, 6)},
-		"24 h validity is issued every 6 h":  {hours(24), false, tomorrow, true, at(26, 18)},
-		"the covering one is already out":    {hours(24), false, today, false, nil},
-		"no time without a known validity":   {nil, false, tomorrow, true, nil},
-		"near window without known validity": {nil, false, today, false, nil},
-		"no time outside the station hours":  {hours(24), true, tomorrow, true, nil},
+		"the next 3 h issue of a 30 h station": {
+			validity: 30, issues: threeHourly, now: now, from: day(26, 14, 0), to: day(26, 16, 0),
+			ahead: true, issue: day(26, 11, 15),
+		},
+		"the next issue serves a window of today": {
+			validity: 9, issues: daytime, now: now, from: day(26, 19, 0), to: day(26, 20, 0),
+			ahead: true, issue: day(26, 11, 15),
+		},
+		"the first issue of tomorrow starts after an early flight": {
+			validity: 9, issues: daytime, now: day(26, 12, 0), from: day(27, 6, 0), to: day(27, 7, 30),
+		},
+		"tomorrow's first issue serves a morning flight": {
+			validity: 9, issues: daytime, now: day(26, 12, 0), from: day(27, 8, 0), to: day(27, 10, 0),
+			ahead: true, issue: day(27, 6, 15),
+		},
+		"no issue serves a late evening flight": {
+			validity: 9, issues: daytime, now: now, from: day(26, 20, 30), to: day(26, 22, 0),
+		},
+		"tomorrow's issues do not serve this evening": {
+			validity: 9, issues: daytime, now: day(26, 12, 0), from: day(26, 19, 0), to: day(26, 20, 0),
+		},
+		"summer issue times": {
+			validity: 9, issues: daytime, summer: []string{"0515"}, now: summer(4, 0),
+			from: summer(8, 0), to: summer(9, 0), ahead: true, issue: summer(5, 15),
+		},
+		"one list all year": {
+			validity: 9, issues: daytime, now: summer(4, 0), from: summer(8, 0), to: summer(9, 0),
+			ahead: true, issue: summer(6, 15),
+		},
+		"no list for the season": {
+			validity: 9, summer: daytime, now: now, from: day(27, 13, 0), to: day(27, 14, 0), ahead: true,
+		},
+		"no list": {validity: 9, now: now, from: day(27, 13, 0), to: day(27, 14, 0), ahead: true},
+		"no list and the covering one is already out": {
+			validity: 24, now: now, from: day(26, 13, 0), to: day(26, 14, 0),
+		},
+		"a TAF sent early counts as its issue": {
+			validity: 30, issues: threeHourly, newest: sent(day(26, 8, 12), day(26, 9, 0)), now: day(26, 8, 13),
+			from: day(26, 14, 0), to: day(26, 16, 0), ahead: true, issue: day(26, 11, 15),
+		},
+		"a correction sent early counts as its issue": {
+			validity: 30, issues: threeHourly, newest: sent(day(26, 8, 12), day(26, 9, 0), "COR"),
+			now: day(26, 8, 13), from: day(26, 14, 0), to: day(26, 16, 0), ahead: true, issue: day(26, 11, 15),
+		},
+		"an amendment of the running forecast leaves the issue ahead": {
+			validity: 30, issues: threeHourly, newest: sent(day(26, 8, 0), day(26, 8, 0), "AMD"), now: day(26, 8, 5),
+			from: day(26, 14, 0), to: day(26, 16, 0), ahead: true, issue: day(26, 8, 15),
+		},
+		"an amendment which starts where the issue would counts as it": {
+			validity: 30, issues: threeHourly, newest: sent(day(26, 8, 12), day(26, 9, 0), "AMD"), now: day(26, 8, 13),
+			from: day(26, 14, 0), to: day(26, 16, 0), ahead: true, issue: day(26, 11, 15),
+		},
+		"a TAF sent more than 30 min early is not the issue": {
+			validity: 30, issues: threeHourly, newest: sent(day(26, 7, 40), day(26, 8, 0)), now: day(26, 8, 0),
+			from: day(26, 14, 0), to: day(26, 16, 0), ahead: true, issue: day(26, 8, 15),
+		},
+		"the next one continues the current TAF": {
+			validity: 9, issues: daytime, newest: partial(day(26, 6, 0), day(26, 15, 0)), now: now,
+			from: day(26, 14, 0), to: day(26, 16, 0), ahead: true, issue: day(26, 11, 15),
+		},
+		"the next one leaves a gap after the current TAF": {
+			validity: 9, issues: daytime, newest: partial(day(26, 6, 0), day(26, 10, 0)), now: now,
+			from: day(26, 9, 30), to: day(26, 16, 0),
+		},
+		"an issue on the hour is valid from the following one": {
+			validity: 9, issues: []string{"1200"}, now: now, from: day(26, 12, 30), to: day(26, 14, 0),
+		},
+		"valid from the window start": {
+			validity: 9, issues: []string{"1200"}, now: now, from: day(26, 13, 0), to: day(26, 14, 0),
+			ahead: true, issue: day(26, 12, 0),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			st := validityStation("LZA1")
-			st.TafValidityH = tc.validity
-			if tc.closed {
-				st.Hours = weather.StationHours{Metar: &weather.MetarHours{WinterUTC: "07:00-17:00", IntervalMin: 30}}
-			}
+			st.TafValidityH = &tc.validity
+			st.Hours.Taf = &weather.TafHours{IssueUTC: tc.issues, IssueSummerUTC: tc.summer}
 
-			ahead, start := briefing.ExpectedTafForTest(st, tc.windowEnd, now)
+			ahead, issue := briefing.ExpectedTafForTest(st, tc.newest, tc.from, tc.to, tc.now)
 
 			assert.Equal(t, tc.ahead, ahead)
-			assert.Equal(t, tc.start, start)
+			if tc.issue.IsZero() {
+				assert.Nil(t, issue)
+				return
+			}
+			require.NotNil(t, issue)
+			assert.Equal(t, tc.issue, *issue)
+		})
+	}
+}
+
+func TestEvaluate_TafExpectedAtIssue(t *testing.T) {
+	t.Parallel()
+
+	now := utcTime(2026, time.December, 26, 9, 15)
+	for name, tc := range map[string]struct {
+		raw   string
+		issue time.Time
+	}{
+		"without a TAF":                  {"", utcTime(2026, time.December, 26, 11, 15)},
+		"with a canceled TAF":            {"TAF LZA1 260900Z 2609/2618 CNL", utcTime(2026, time.December, 26, 11, 15)},
+		"after a TAF which ends early":   {"TAF LZA1 260500Z 2606/2614 31006KT CAVOK", utcTime(2026, time.December, 26, 11, 15)},
+		"after a TAF already sent early": {"TAF LZA1 261050Z 2612/2614 31006KT CAVOK", time.Time{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			at := now
+			if strings.Contains(tc.raw, "261050Z") {
+				at = utcTime(2026, time.December, 26, 10, 55)
+			}
+			rep := ownReport(t, at, "", tc.raw)
+			validity := 9
+			rep.Selected.Station.TafValidityH = &validity
+			rep.Selected.Station.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0815", "1115"}}
+
+			res := evaluateRole(t, briefing.RoleQuickCheck, at, utcTime(2026, time.December, 26, 14, 0), rep)
+
+			var found bool
+			for _, m := range res.InputsStatus.MissingInputs {
+				if m.Subject != "LZA1" || m.Source != "taf" {
+					continue
+				}
+				found = true
+				if tc.issue.IsZero() {
+					assert.Nil(t, m.ExpectedAt)
+					continue
+				}
+				require.NotNil(t, m.ExpectedAt)
+				assert.Equal(t, tc.issue, *m.ExpectedAt)
+			}
+			assert.True(t, found)
 		})
 	}
 }

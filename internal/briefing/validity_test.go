@@ -421,6 +421,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 			rep := ownReport(t, now, "", taf)
 			validity := 3
 			rep.Selected.Station.TafValidityH = &validity
+			rep.Selected.Station.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0915", "1115", "1215"}}
 			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, rep)
 			want := item
 			if taf == ended {
@@ -429,8 +430,8 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 			assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonNotYetAvailable, want))
 			require.Len(t, tafEntries(res), 1)
 			assert.Equal(t, briefing.InputStatusNotYetAvailable, tafEntries(res)[0].Status)
-			// valid for 3 h and issued every 3 h, so the one from 1200Z is the first to cover 1400Z
-			assert.Equal(t, utcTime(2026, time.December, 26, 12, 0), *tafEntries(res)[0].ExpectedAt)
+			// valid for 3 h from 1200Z, the one of 1115Z is the first to reach 1400Z
+			assert.Equal(t, utcTime(2026, time.December, 26, 11, 15), *tafEntries(res)[0].ExpectedAt)
 			assert.NotContains(t, res.InputsStatus.Summary, allOK)
 		})
 	}

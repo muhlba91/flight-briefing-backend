@@ -21,8 +21,8 @@ import (
 func TestCanonicalSeedHash_MatchesPinnedFixtureDigest(t *testing.T) {
 	t.Parallel()
 
-	// Pinned to the canonical SHA-256 digest established in commit 703f2ca for deploy/dev/seed-fixture.yaml.
-	const pinnedFixtureSHA256 = "0f35548daaf2ad6ce9984e652bf0e6398b2c7b7a61cf4ccbb7a3c37cb34110f2"
+	// Pinned to the canonical SHA-256 digest of edition 261225-dev-r2 of deploy/dev/seed-fixture.yaml.
+	const pinnedFixtureSHA256 = "33b2f29962e2c8e79e71ee0ddc9228b11e6bb350a2a37c4d064f97fc555cfa47"
 
 	fixtureBytes, err := os.ReadFile(seedFixturePath())
 	require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestLoadSeedBytes_HardenedValidation(t *testing.T) {
 	t.Parallel()
 
 	const (
-		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev\"\n" +
+		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r2\"\n" +
 			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2999-12-31\"\n"
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
@@ -586,6 +586,64 @@ func TestLoadSeedBytes_HardenedValidation(t *testing.T) {
 	}
 }
 
+func TestCanonicalSeedHash_TafIssueTimes(t *testing.T) {
+	t.Parallel()
+
+	fixtureBytes, err := os.ReadFile(seedFixturePath())
+	require.NoError(t, err)
+	hash := func(taf string) string {
+		got, hashErr := db.CanonicalSeedHash([]byte(tafHoursSeed(taf)))
+		require.NoError(t, hashErr)
+		return got
+	}
+	without := hash("{winter_utc: H24}")
+
+	assert.Equal(t, without, hash("{winter_utc: H24, issue_utc: [], issue_summer_utc: []}"))
+	assert.NotEqual(t, without, hash("{winter_utc: H24, issue_utc: [\"0815\"]}"))
+	assert.NotEqual(t, without, hash("{winter_utc: H24, issue_summer_utc: [\"0715\"]}"))
+	assert.Contains(t, string(fixtureBytes), "issue_utc")
+}
+
+func TestLoadSeedBytes_TafIssueTimes(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"issue_utc", "issue_summer_utc"} {
+		for name, list := range map[string]string{
+			"too short": `["815"]`, "with a colon": `["08:15"]`, "not a number": `["08x5"]`,
+			"no such hour": `["2415"]`, "no such minute": `["0860"]`, "unsorted": `["1115", "0815"]`,
+			"duplicate": `["0815", "0815"]`,
+		} {
+			t.Run(key+" "+name, func(t *testing.T) {
+				t.Parallel()
+				_, err := db.CanonicalSeedHash([]byte(tafHoursSeed("{" + key + ": " + list + "}")))
+				require.ErrorIs(t, err, db.ErrInvalidSeedData)
+			})
+		}
+	}
+}
+
+// tafHoursSeed is a small valid seed whose station has these TAF hours.
+func tafHoursSeed(taf string) string {
+	return `source: seed
+origin: seed
+status: verified
+airac_edition: "261225-taf"
+edition_valid_from: "2026-12-25"
+edition_valid_to: "2999-12-31"
+aerodromes:
+  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, lat: 46.5, lon: 10.5, elevation_ft: 800,
+     mag_var_deg: 4.0, own_metar: true, own_taf: true}
+runways:
+  - {aerodrome_icao: LZZ1, designator: "09", status: open, usage: normal, true_heading: 94.0,
+     heading_source: published, length_m: 900, width_m: 23, surface: Asphalt, has_declared_distances: false}
+stations:
+  - {icao: LZZ1, name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800, reports: [metar, taf],
+     taf_validity_h: 9, hours: {taf: ` + taf + `}}
+station_pins:
+  - {aerodrome_icao: LZZ1, station_icao: LZZ1, role: own}
+`
+}
+
 func TestLoadSeed_EditionImmutability(t *testing.T) {
 	ownerURL, appURL := requireTestDBURLs(t)
 	ctx := context.Background()
@@ -621,8 +679,8 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 	mutatedYAML := strings.Replace(fixtureYAML, "name: Alpha Airfield", "name: Alpha Modified", 1)
 	_, err = db.LoadSeedBytes(ctx, ownerPool, []byte(mutatedYAML), db.SeedOptions{})
 	require.ErrorIs(t, err, db.ErrSeedEditionImmutable)
-	assert.Contains(t, err.Error(), "261225-dev")
 	assert.Contains(t, err.Error(), "261225-dev-r2")
+	assert.Contains(t, err.Error(), "261225-dev-r2-r2")
 
 	// verify database was not mutated
 	adAfterRefusal, err := queries.GetCurrentSeedAerodromeByICAO(ctx, "LZZ1")
@@ -674,14 +732,14 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 	assert.Equal(t, initialAerodromeIDs, querySeedAerodromeIDs(ctx, t, ownerPool, initialVersionID))
 	assert.Equal(t, initialRunwayIDs, querySeedRunwayIDs(ctx, t, ownerPool, initialVersionID))
 
-	// 3. loading a new edition (261225-dev-r2) with changed content succeeds while preserving old version
+	// 3. loading a new edition (261225-dev-r3) with changed content succeeds while preserving old version
 	newEditionYAML := strings.NewReplacer(
-		`airac_edition: "261225-dev"`, `airac_edition: "261225-dev-r2"`,
+		`airac_edition: "261225-dev-r2"`, `airac_edition: "261225-dev-r3"`,
 		"name: Alpha Airfield", "name: Alpha Revised",
 	).Replace(fixtureYAML)
 	newSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(newEditionYAML), db.SeedOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, "261225-dev-r2", newSummary.Edition)
+	assert.Equal(t, "261225-dev-r3", newSummary.Edition)
 
 	afterNewEdition, err := queries.GetCurrentSeedVersion(ctx)
 	require.NoError(t, err)
@@ -754,7 +812,7 @@ func citeCurrentSeed(ctx context.Context, t *testing.T, appPool *pgxpool.Pool) {
 		SnapshotID: snapID,
 		Kind:       "reference",
 		RefID:      version.CurrentVersionID,
-		Label:      "seed 261225-dev",
+		Label:      "seed 261225-dev-r2",
 		Hash:       *version.Hash,
 	})
 	require.NoError(t, err)

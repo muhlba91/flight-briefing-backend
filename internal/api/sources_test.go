@@ -41,7 +41,7 @@ func TestSources_AttributionAddedAfterTheBriefing(t *testing.T) {
 	source := aerodromes()
 	assert.Equal(t, "Reference data prepared by the operator of this app", source.Name)
 	assert.Nil(t, source.Url)
-	assert.Equal(t, "261225-dev", *source.Edition)
+	assert.Equal(t, "261225-dev-r2", *source.Edition)
 	assert.Nil(t, me().DefaultSeedAttribution)
 
 	fixture, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "seed-fixture.yaml"))

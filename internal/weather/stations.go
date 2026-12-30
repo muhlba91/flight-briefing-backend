@@ -384,11 +384,15 @@ func categoryOrder(cat string) int {
 }
 
 func activeScheduleString(hours *MetarHours, refUTC time.Time) string {
-	loc, err := time.LoadLocation(viennaTimeZone)
-	if err == nil && refUTC.In(loc).IsDST() && strings.TrimSpace(hours.SummerUTC) != "" {
+	if strings.TrimSpace(hours.SummerUTC) != "" && isSummerTime(refUTC) {
 		return strings.TrimSpace(hours.SummerUTC)
 	}
 	return strings.TrimSpace(hours.WinterUTC)
+}
+
+func isSummerTime(refUTC time.Time) bool {
+	loc, err := time.LoadLocation(viennaTimeZone)
+	return err == nil && refUTC.In(loc).IsDST()
 }
 
 func parseScheduleWindow(schedule string, lat, lon float64, dateUTC time.Time) (time.Time, time.Time, bool) {

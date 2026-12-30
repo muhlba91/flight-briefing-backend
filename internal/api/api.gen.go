@@ -1867,7 +1867,7 @@ type InputsStatus struct {
 
 // InputsStatusMissingItem defines model for InputsStatusMissingItem.
 type InputsStatusMissingItem struct {
-	// ExpectedAt with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
+	// ExpectedAt with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the issue time of the next routine one which serves the window; null when it is not known
 	ExpectedAt *time.Time  `json:"expected_at"`
 	Source     string      `json:"source"`
 	Status     InputStatus `json:"status"`
@@ -2441,7 +2441,7 @@ type SnapshotInput struct {
 	DistanceNm *float64 `json:"distance_nm"`
 	ElevDiffFt *int     `json:"elev_diff_ft"`
 
-	// ExpectedAt with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the start of the first one which covers the end of the window; null when it is not known
+	// ExpectedAt with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the issue time of the next routine one which serves the window; null when it is not known
 	ExpectedAt      *time.Time         `json:"expected_at"`
 	FetchedAt       *time.Time         `json:"fetched_at"`
 	Id              openapi_types.UUID `json:"id"`

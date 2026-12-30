@@ -80,10 +80,16 @@ func CruiseSpeedForTest(aircraft *AircraftInput, setting string, altitudeFt int)
 
 // ExpectedTafForTest exposes the start of the first TAF which covers a window.
 // st: The station of the TAF.
+// newest: The newest TAF of the station, nil without one.
+// windowStart: The start of the flight window.
 // windowEnd: The end of the flight window.
 // nowUTC: The evaluation time.
-func ExpectedTafForTest(st weather.Station, windowEnd, nowUTC time.Time) (bool, *time.Time) {
-	return expectedTaf(st, windowEnd, nowUTC)
+func ExpectedTafForTest(
+	st weather.Station,
+	newest *weather.Taf,
+	windowStart, windowEnd, nowUTC time.Time,
+) (bool, *time.Time) {
+	return expectedTaf(st, newest, windowStart, windowEnd, nowUTC)
 }
 
 // EvaluateWithWindowsForTest evaluates a route after giving its aerodromes the windows of buildEvalInput.

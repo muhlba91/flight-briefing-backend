@@ -27,6 +27,7 @@ import (
 	"go.yaml.in/yaml/v4/plugin/loaderlimits"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/profiles"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
 const (
@@ -212,6 +213,8 @@ type seedTAFHours struct {
 	WinterUTC        *string         `json:"winter_utc,omitempty"         yaml:"winter_utc"`
 	SummerUTC        *string         `json:"summer_utc,omitempty"         yaml:"summer_utc"`
 	WinterPeriodsUTC []string        `json:"winter_periods_utc,omitempty" yaml:"winter_periods_utc"`
+	IssueUTC         []string        `json:"issue_utc,omitempty"          yaml:"issue_utc"`
+	IssueSummerUTC   []string        `json:"issue_summer_utc,omitempty"   yaml:"issue_summer_utc"`
 	ValidityNote     *string         `json:"validity_note,omitempty"      yaml:"validity_note"`
 	Note             *string         `json:"note,omitempty"               yaml:"note"`
 	explicitNullKeys map[string]bool `json:"-"                            yaml:"-"`
@@ -677,6 +680,12 @@ func canonicalSeedTAFHours(t *seedTAFHours) map[string]any {
 	}
 	if t.WinterPeriodsUTC != nil {
 		out["winter_periods_utc"] = t.WinterPeriodsUTC
+	}
+	if len(t.IssueUTC) > 0 {
+		out["issue_utc"] = t.IssueUTC
+	}
+	if len(t.IssueSummerUTC) > 0 {
+		out["issue_summer_utc"] = t.IssueSummerUTC
 	}
 	if t.ValidityNote != nil {
 		out["validity_note"] = *t.ValidityNote
@@ -1276,6 +1285,12 @@ func validateTAFHours(icao string, t *seedTAFHours) error {
 				ErrInvalidSeedData, p, icao)
 		}
 	}
+	for key, issues := range map[string][]string{"issue_utc": t.IssueUTC, "issue_summer_utc": t.IssueSummerUTC} {
+		if !areIssueTimes(issues) {
+			return fmt.Errorf("%w: hours.taf.%s on station %q needs unique, ascending HHMM times",
+				ErrInvalidSeedData, key, icao)
+		}
+	}
 	if t.ValidityNote != nil && strings.TrimSpace(*t.ValidityNote) == "" {
 		return fmt.Errorf("%w: empty string in hours.taf on station %q", ErrInvalidSeedData, icao)
 	}
@@ -1347,6 +1362,19 @@ func allASCIIDigits(s string) bool {
 	}
 	for i := range len(s) {
 		if !isASCIIDigit(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// areIssueTimes reports whether every entry is a clock time of the form HHMM, each later than the one before.
+func areIssueTimes(issues []string) bool {
+	for i, issue := range issues {
+		if _, err := time.Parse(weather.TafIssueLayout, issue); err != nil || !isFourDigits(issue) {
+			return false
+		}
+		if i > 0 && issue <= issues[i-1] {
 			return false
 		}
 	}
