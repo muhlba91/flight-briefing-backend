@@ -1,0 +1,105 @@
+package briefing
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
+	"github.com/muhlba91/flight-briefing-backend/internal/weather"
+)
+
+// otherReport is a METAR or TAF answer of another station than the aerodrome, while it can count for the rating.
+type otherReport struct {
+	inputID uuid.UUID
+	station weather.SelectedStation
+	// unread is set when a part of the answer cannot be read or trusted
+	unread bool
+}
+
+// processOtherMetar processes the METAR of another station than the aerodrome. What cannot be read of it bars green
+// only for the checks which the METAR of the aerodrome itself does not cover, so it is kept apart.
+func processOtherMetar(
+	wctx *aerodromeWeatherContext,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	mode metarEvalMode,
+	thresholds weather.TafThresholds,
+) {
+	var inputID uuid.UUID
+	reason := capsApart(wctx, func() {
+		inputID = processStationMetar(wctx, sr, ad, nowUTC, mode, thresholds)
+		if slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool {
+			return pm.inputID == inputID && pm.hasUnknownToks
+		}) {
+			wctx.hasUnknownTokens = true
+		}
+	})
+	wctx.otherMetarCapReason = cmp.Or(wctx.otherMetarCapReason, reason)
+	if stationMetarUse(ad.Role, sr.Selected, mode) != metarNote {
+		wctx.otherMetars = append(wctx.otherMetars, otherReport{
+			inputID: inputID, station: sr.Selected, unread: reason != "",
+		})
+	}
+}
+
+// processOtherTaf is processOtherMetar for the TAF of another station.
+func processOtherTaf(
+	wctx *aerodromeWeatherContext,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	thresholds weather.TafThresholds,
+) {
+	var inputID uuid.UUID
+	reason := capsApart(wctx, func() {
+		inputID = processStationTaf(wctx, sr, ad, nowUTC, thresholds)
+	})
+	wctx.otherTafCapReason = cmp.Or(wctx.otherTafCapReason, reason)
+	wctx.otherTafs = append(wctx.otherTafs, otherReport{inputID: inputID, station: sr.Selected, unread: reason != ""})
+}
+
+// processOwnTaf processes the TAF of the aerodrome itself and remembers an answer which cannot be trusted in full.
+func processOwnTaf(
+	wctx *aerodromeWeatherContext,
+	sr StationReportInput,
+	ad AerodromeEvalInput,
+	nowUTC time.Time,
+	thresholds weather.TafThresholds,
+) {
+	failed := len(wctx.failedInputs)
+	processStationTaf(wctx, sr, ad, nowUTC, thresholds)
+	if sr.TafParseErr != nil || len(wctx.failedInputs) > failed {
+		wctx.ownTafDoubtful = true
+	}
+}
+
+// capsApart runs process and returns why its report bars green, which it keeps from the aerodrome as a whole.
+func capsApart(wctx *aerodromeWeatherContext, process func()) string {
+	unknown, failed := wctx.hasUnknownTokens, wctx.failedCapReason
+	wctx.hasUnknownTokens, wctx.failedCapReason = false, ""
+	process()
+	reason := wctx.failedCapReason
+	if wctx.hasUnknownTokens {
+		reason = capReasonUnknownGroup
+	}
+	wctx.hasUnknownTokens, wctx.failedCapReason = unknown, failed
+	return reason
+}
+
+// gapCapReason says why a green check is not to be trusted, or is empty.
+func (wctx *aerodromeWeatherContext) gapCapReason(check string) string {
+	reason := wctx.weatherGapCapReason
+	if !ownMetarComplete(wctx, check) {
+		reason = cmp.Or(reason, wctx.otherMetarCapReason)
+	}
+	// no TAF has a dewpoint, so the own METAR decides there what another station's TAF may cap
+	spreadFromOwn := check == rules.CheckDewpointSpread && ownMetarComplete(wctx, check)
+	if !ownTafComplete(wctx, check) && !spreadFromOwn {
+		reason = cmp.Or(reason, wctx.otherTafCapReason)
+	}
+	return reason
+}

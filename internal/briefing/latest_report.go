@@ -28,6 +28,13 @@ type unratedMetar struct {
 type reportHazards struct {
 	words  []string
 	groups []string
+	// hazard is set when the words name one which rates or bars green
+	hazard bool
+}
+
+func (h *reportHazards) danger(word string) {
+	h.word(word)
+	h.hazard = true
 }
 
 func (h *reportHazards) word(word string) {
@@ -51,6 +58,12 @@ func reportUnratedMetars(wctx *aerodromeWeatherContext, in EvalInput) ([]Finding
 	for _, m := range wctx.unratedMetars {
 		var hazards reportHazards
 		for _, report := range m.reports {
+			// of a distant proxy only its dangerous weather is worth a note
+			if reportsDangerOnly(m.station) {
+				addDangerousRecent(&hazards, report)
+				addDangerous(&hazards, report.Elements)
+				continue
+			}
 			if err := addReportHazards(&hazards, wctx, m, report, in); err != nil {
 				return nil, err
 			}
@@ -72,17 +85,23 @@ func latestReportNote(subject string, m unratedMetar, words []string, timeDispla
 	noteID := NoteIDLatestReport
 	icao := m.station.Station.ICAO
 	text := joinWords(words)
+	from := icao
+	values := map[string]any{
+		valKeyStationICAO: icao,
+		valKeyIssuedAt:    m.issued.Format(time.RFC3339),
+	}
+	if m.station.Category != weather.StationCategoryOwn {
+		from = fmt.Sprintf("%s (%s)", icao, distanceText(m.station.DistanceNM))
+		values[valKeyDistanceNM] = m.station.DistanceNM
+	}
 	return Finding{
 		ID:      mustUUIDv7(),
 		Kind:    KindNote,
 		NoteID:  &noteID,
 		Subject: subject,
 		Reason: fmt.Sprintf("Latest report from %s, %s. %s. Not part of the rating.",
-			icao, daylight.FormatDisplay(m.issued, timeDisplay, nil), text),
-		Values: map[string]any{
-			valKeyStationICAO: icao,
-			valKeyIssuedAt:    m.issued.Format(time.RFC3339),
-		},
+			from, daylight.FormatDisplay(m.issued, timeDisplay, nil), text),
+		Values:   values,
 		InputIDs: []uuid.UUID{m.inputID},
 	}
 }
@@ -92,11 +111,17 @@ func latestReportNote(subject string, m unratedMetar, words []string, timeDispla
 func joinWords(words []string) string {
 	listed := slices.Clone(words)
 	for i := 1; i < len(listed); i++ {
-		if r := []rune(listed[i]); len(r) > 1 && unicode.IsUpper(r[0]) && unicode.IsLower(r[1]) {
-			listed[i] = string(unicode.ToLower(r[0])) + string(r[1:])
-		}
+		listed[i] = lowerStart(listed[i])
 	}
 	return strings.Join(listed, ", ")
+}
+
+// lowerStart writes a word which starts a sentence as one within it.
+func lowerStart(word string) string {
+	if r := []rune(word); len(r) > 1 && unicode.IsUpper(r[0]) && unicode.IsLower(r[1]) {
+		return string(unicode.ToLower(r[0])) + string(r[1:])
+	}
+	return word
 }
 
 // keepStaleMetar remembers a stale METAR of the aerodrome itself, whose hazards are named with its unchecked item.

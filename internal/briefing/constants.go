@@ -50,9 +50,11 @@ const (
 	// NoteIDAfterWindowHazard is the awareness note with the hazards without a rating which are forecast shortly after
 	// the departure window.
 	NoteIDAfterWindowHazard = "after_window_hazard"
-	// NoteIDTafStationMetar is the awareness note with what the METAR of a station pinned for its TAF says and no
-	// check rates.
-	NoteIDTafStationMetar = "taf_station_metar"
+	// NoteIDOtherStationReport is the awareness note with what the METAR of another station reports and no check
+	// rates.
+	NoteIDOtherStationReport = "other_station_report"
+	// NoteIDOtherStationForecast is NoteIDOtherStationReport for its TAF.
+	NoteIDOtherStationForecast = "other_station_forecast"
 	// NoteIDDistantForecast is the awareness note that the forecast is the one of a distant pinned station.
 	NoteIDDistantForecast = "distant_forecast"
 

@@ -55,7 +55,7 @@ func (h *namedHazards) addUnratedFog(el weather.Elements, redM int) {
 // hazardSource is a report which forecasts hazards shortly after the window.
 type hazardSource struct {
 	inputID uuid.UUID
-	station string
+	station weather.SelectedStation
 	kind    string
 	issued  time.Time
 }
@@ -95,11 +95,11 @@ func reportAfterWindowHazards(wctx *aerodromeWeatherContext, in EvalInput) []Fin
 		}
 	}
 	for _, pm := range wctx.afterMetars {
-		collect(hazardSource{pm.inputID, pm.selected.Station.ICAO, sourceMetar, pm.metar.IssuedAtUTC.UTC()},
+		collect(hazardSource{pm.inputID, pm.selected, sourceMetar, pm.metar.IssuedAtUTC.UTC()},
 			trendElements(pm.eval.OverlappingTrends), metarUse(wctx, pm, rules.CheckVisibility) != metarNote)
 	}
 	for _, pt := range wctx.afterTafs {
-		collect(hazardSource{pt.inputID, pt.selected.Station.ICAO, sourceTaf, pt.taf.IssuedAtUTC.UTC()},
+		collect(hazardSource{pt.inputID, pt.selected, sourceTaf, pt.taf.IssuedAtUTC.UTC()},
 			tafElements(pt.eval), tafCountsAfter(wctx, pt, rules.CheckVisibility, ""))
 	}
 	if len(sources) == 0 {
@@ -175,10 +175,20 @@ func afterWindowNote(subject string, hazards namedHazards, sources []hazardSourc
 	from := make([]string, 0, len(sources))
 	inputIDs := make([]uuid.UUID, 0, len(sources))
 	for _, source := range sources {
-		from = append(from, fmt.Sprintf("%s, %s",
-			formatSourceLabel(source.station, source.kind),
-			daylight.FormatDisplay(source.issued, timeDisplay, nil)))
+		label := formatSourceLabel(source.station.Station.ICAO, source.kind)
+		if source.station.Category != weather.StationCategoryOwn {
+			label += fmt.Sprintf(" (%s)", distanceText(source.station.DistanceNM))
+		}
+		from = append(from, fmt.Sprintf("%s, %s", label, daylight.FormatDisplay(source.issued, timeDisplay, nil)))
 		inputIDs = append(inputIDs, source.inputID)
+	}
+	first := sources[0]
+	values := map[string]any{
+		valKeyStationICAO: first.station.Station.ICAO,
+		valKeyIssuedAt:    first.issued.Format(time.RFC3339),
+	}
+	if first.station.Category != weather.StationCategoryOwn {
+		values[valKeyDistanceNM] = first.station.DistanceNM
 	}
 	return Finding{
 		ID:      mustUUIDv7(),
@@ -187,10 +197,7 @@ func afterWindowNote(subject string, hazards namedHazards, sources []hazardSourc
 		Subject: subject,
 		Reason: fmt.Sprintf("Shortly after your window: %s. From %s. Not part of the rating.",
 			strings.Join(named, ", "), strings.Join(from, " and ")),
-		Values: map[string]any{
-			valKeyStationICAO: sources[0].station,
-			valKeyIssuedAt:    sources[0].issued.Format(time.RFC3339),
-		},
+		Values:   values,
 		InputIDs: dedupUUIDs(inputIDs),
 	}
 }

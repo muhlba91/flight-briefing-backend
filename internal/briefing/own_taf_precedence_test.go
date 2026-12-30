@@ -52,9 +52,14 @@ func TestEvaluate_ACompleteOwnTafKeepsOtherTafsFromRating(t *testing.T) {
 			assert.Equal(t,
 				findCheck(t, alone.Findings, "LZA1", rules.CheckCrosswind).Values["runway_ends"],
 				findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind).Values["runway_ends"], name)
-			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			notes := notesOf(res, briefing.NoteIDOtherStationForecast)
+			// a distant proxy is noted for dangerous weather only
+			if name == "distant proxy" {
+				assert.Empty(t, notes, name)
+				return
+			}
 			require.Len(t, notes, 1, name)
-			assert.Contains(t, notes[0].Reason, "Forecast of LZT2, issued 0800Z: ", name)
+			assert.Contains(t, notes[0].Reason, "Forecast of LZT2 (8 NM), issued 0800Z: ", name)
 			for _, want := range []string{"fog", "ceiling 200 ft", "over the red limit"} {
 				assert.Contains(t, strings.ToLower(notes[0].Reason), strings.ToLower(want), name)
 			}
@@ -176,7 +181,7 @@ func TestEvaluate_WhatAnotherTafCannotTellSetsNoCapBesideACompleteOwnOne(t *test
 			for _, check := range tafChecks() {
 				assert.Equal(t, briefing.RatingGreen, ratingOf(t, res, check), "%s %s", name, check)
 			}
-			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			notes := notesOf(res, briefing.NoteIDOtherStationForecast)
 			require.Len(t, notes, 1, name)
 			assert.Contains(t, notes[0].Reason, "unreadable groups", name)
 			assert.Contains(t, notCheckedText(res), "LZT2", name)
@@ -223,23 +228,25 @@ func TestEvaluate_AnotherReportShortlyAfterTheWindowIsNoted(t *testing.T) {
 
 	now := atClock(9, 15)
 	const after = "31030KT 0300 FG"
-	for name, neighbour := range map[string]briefing.StationReportInput{
-		"METAR trend": neighbourReport(t, weather.StationCategoryReference,
-			neighbourHead+calmGroups+" TEMPO FM1100 "+after, ""),
-		"TAF": neighbourReport(t, weather.StationCategoryReference, "",
-			otherTaf+"31006KT 9999 FEW040 TEMPO 2611/2612 "+after),
+	for name, tc := range map[string]struct {
+		neighbour briefing.StationReportInput
+		noteID    string
+	}{
+		"METAR trend": {neighbourReport(t, weather.StationCategoryReference,
+			"METAR LZT2 260910Z "+calmGroups+" TEMPO FM1105 "+after, ""), briefing.NoteIDOtherStationReport},
+		"TAF": {neighbourReport(t, weather.StationCategoryReference, "",
+			otherTaf+"31006KT 9999 FEW040 TEMPO 2611/2612 "+after), briefing.NoteIDOtherStationForecast},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf), neighbour)
+			res := evaluateDeparting(t, reportsAt(t, now, calmMetar, calmTaf), tc.neighbour)
 
 			assert.Equal(t, briefing.RatingGreen, res.Overall.Rating, name)
-			notes := notesOf(res, briefing.NoteIDTafStationMetar)
+			notes := notesOf(res, tc.noteID)
 			require.Len(t, notes, 1, name)
-			for _, want := range []string{"fog", "over the red limit"} {
-				assert.Contains(t, strings.ToLower(notes[0].Reason), want, name)
-			}
+			assert.Contains(t, notes[0].Reason, ": after the window: fog, ", name)
+			assert.Contains(t, notes[0].Reason, "over the red limit", name)
 		})
 	}
 }
