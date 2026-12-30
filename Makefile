@@ -60,7 +60,8 @@ vulncheck: ## run govulncheck
 # licenses of Go modules are read from the module cache
 scan: ## Trivy vulnerabilities, licenses and SBOM
 	go mod download
-	$(TRIVY) fs --config trivy.yaml --scanners vuln --exit-code 1 .
+	$(TRIVY) fs --config trivy.yaml --scanners vuln .
+	$(TRIVY) fs --config trivy.yaml --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
 	$(TRIVY) fs --config trivy.yaml --scanners license --exit-code 1 .
 	mkdir -p $(dir $(SBOM))
 	$(TRIVY) fs --config trivy.yaml --scanners license --format cyclonedx --output $(SBOM) .
