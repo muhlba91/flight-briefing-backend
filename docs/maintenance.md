@@ -29,6 +29,7 @@ Three data files and one dev-only verification toolset govern briefing accuracy 
 | `reference_max_elev_diff_ft` | ft | Maximum absolute elevation difference for classifying a station as `reference` (`> 0` and `<= 20000`) |
 | `aircraft_crosswind_red_margin_kt` | kt | Margin subtracted from POH maximum demonstrated crosswind for the red boundary (`> 0` and `<= 30`) |
 | `metar_stale_after_min` | min | METAR age after which an observation is `stale` (`> 0` and `<= 1440`) |
+| `taf_publication_delay_min` | min | Time after a listed TAF issue time by which that forecast is due (`> 0` and `<= 180`) |
 | `shortly_after_window_min` | min | Minutes after a departure window in which a forecast `red` condition rates `amber` (`> 0` and `<= 180`) |
 
 ### `checks` Entry Fields

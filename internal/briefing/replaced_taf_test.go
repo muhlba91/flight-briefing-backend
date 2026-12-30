@@ -3,6 +3,8 @@ package briefing_test
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,35 +153,63 @@ func TestEvaluate_ReplacedTaf(t *testing.T) {
 			return rep
 		}
 	}
-	for name, without := range map[string]func(*testing.T, briefing.StationReportInput) briefing.StationReportInput{
-		"not fetchable":   failed,
-		"empty":           answered(""),
-		"ended":           answered("TAF LZA1 260215Z 2603/2608 31006KT 9999 FEW040"),
-		"not yet valid":   answered(newClear),
-		"canceled":        answered("TAF LZA1 260515Z 2606/2615 CNL"),
-		"unreadable text": answered("TAF LZA1 FOOBAR"),
-	} {
-		t.Run("the gap is listed when the old one is "+name, func(t *testing.T) {
-			t.Parallel()
-			now := handoverNow()
-			rep := without(t, ownReport(t, now, "METAR LZA1 260850Z 31006KT 9999 FEW040 04/M02 Q1022", newClear))
-			reference := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0,
-				now, "", "TAF LZA2 260515Z 2606/2615 31006KT 9999 FEW040")
+	// without the old one, own alone and beside a reference station whose TAF covers
+	rated := func(
+		t *testing.T,
+		without func(*testing.T, briefing.StationReportInput) briefing.StationReportInput,
+		alone, covered string,
+	) {
+		t.Helper()
+		now := handoverNow()
+		rep := without(t, ownReport(t, now, "METAR LZA1 260850Z 31006KT 9999 FEW040 04/M02 Q1022", newClear))
+		reference := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0,
+			now, "", "TAF LZA2 260515Z 2606/2615 31006KT 9999 FEW040")
 
-			for _, stations := range [][]briefing.StationReportInput{{rep}, {rep, reference}} {
-				res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, stations...)
+		for _, tc := range []struct {
+			rating   string
+			stations []briefing.StationReportInput
+		}{{alone, []briefing.StationReportInput{rep}}, {covered, []briefing.StationReportInput{rep, reference}}} {
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, tc.stations...)
 
-				requireRatings(t, res, briefing.RatingPurple, forecastChecks()...)
-				var listed []string
-				for _, m := range res.InputsStatus.MissingInputs {
-					if m.Subject == "LZA1" && m.Source == "taf" {
-						listed = append(listed, m.Status)
-					}
+			requireRatings(t, res, tc.rating, forecastChecks()...)
+			var listed []string
+			for _, m := range res.InputsStatus.MissingInputs {
+				if m.Subject == "LZA1" && m.Source == "taf" {
+					listed = append(listed, m.Status)
 				}
-				assert.Len(t, listed, 1)
-				require.Len(t, tafInputsOf(res), 2)
-				assert.NotEqual(t, briefing.InputStatusOK, tafInputsOf(res)[1].Status)
 			}
+			assert.Len(t, listed, 1)
+			require.Len(t, tafInputsOf(res), 2)
+			assert.NotEqual(t, briefing.InputStatusOK, tafInputsOf(res)[1].Status)
+		}
+	}
+
+	for name, without := range map[string]func(*testing.T, briefing.StationReportInput) briefing.StationReportInput{
+		"empty":         answered(""),
+		"ended":         answered("TAF LZA1 260215Z 2603/2608 31006KT 9999 FEW040"),
+		"not yet valid": answered(newClear),
+		"canceled":      answered("TAF LZA1 260515Z 2606/2615 CNL"),
+	} {
+		t.Run("another TAF stands in when the old one is "+name, func(t *testing.T) {
+			t.Parallel()
+			rated(t, without, briefing.RatingPurple, briefing.RatingGreen)
+		})
+	}
+
+	for name, without := range map[string]func(*testing.T, briefing.StationReportInput) briefing.StationReportInput{
+		"not fetchable":                       failed,
+		"unreadable text":                     answered("TAF LZA1 FOOBAR"),
+		"invalid characters":                  answered("TAF LZA1 260515Z 2606/2615 \x00"),
+		"from the future":                     answered("TAF LZA1 261115Z 2612/2621 31006KT 9999 FEW040"),
+		"not valid with unknown group":        answered(newClear + " FOOBAR"),
+		"not valid and without an issue time": answered("TAF LZA1 2610/2618 31006KT 9999 FEW040"),
+		"not valid with unconfirmed dates":    answered("TAF LZA1 260515Z 2809/2818 31006KT 9999 FEW040"),
+		"ended beside an unreadable one": answered(
+			"TAF LZA1 260215Z 2603/2608 31006KT 9999 FEW040=\nTAF LZA1 FOOBAR"),
+	} {
+		t.Run("no green when the old one is "+name, func(t *testing.T) {
+			t.Parallel()
+			rated(t, without, briefing.RatingPurple, briefing.RatingPurple)
 		})
 	}
 
@@ -275,7 +305,10 @@ func (f *handoverFetcher) FetchBatch(
 func TestFetchAndParseStations_AsksForTheReplacedTaf(t *testing.T) {
 	t.Parallel()
 
-	station := weather.SelectedStation{Station: weather.Station{ICAO: "LZA1", Reports: []string{"taf"}}}
+	hours := &weather.TafHours{IssueUTC: []string{"0815"}}
+	station := weather.SelectedStation{Station: weather.Station{
+		ICAO: "LZA1", Reports: []string{"taf"}, Hours: weather.StationHours{Taf: hours},
+	}}
 	for name, tc := range map[string]struct {
 		newest      string
 		windowStart time.Time
@@ -301,6 +334,10 @@ func TestFetchAndParseStations_AsksForTheReplacedTaf(t *testing.T) {
 			reports := briefing.FetchAndParseStationsForTest(context.Background(), svc,
 				[]weather.SelectedStation{station}, handoverNow(), starts)
 
+			// the cache ends the answer when the next issue is due
+			require.NotEmpty(t, fetcher.reqs)
+			assert.Equal(t, hours, fetcher.reqs[0].TafHours)
+			assert.Equal(t, 50*time.Minute, fetcher.reqs[0].TafDelay)
 			if !tc.asks {
 				require.Len(t, fetcher.reqs, 1)
 				assert.Nil(t, reports[0].Replaced)
@@ -452,4 +489,293 @@ func TestJobWorker_FetchesTheReplacedTaf(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{upstream.text["taf:LZZ1"], upstream.text["taf-valid:LZZ1"]}, tafs)
 	assert.Equal(t, 1, upstream.hits["taf-valid:LZZ1"])
+}
+
+func TestEvaluate_ReplacedTafEnds(t *testing.T) {
+	t.Parallel()
+
+	thunderstorm := func(t *testing.T, now, etd time.Time, old, newest string) briefing.Finding {
+		t.Helper()
+		rep := replacedBy(t, ownReport(t, now, "", newest), now, old)
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, rep)
+		return findCheck(t, res.Findings, "LZA1", rules.CheckThunderstorm)
+	}
+
+	t.Run("shortly after the window with the newer one", func(t *testing.T) {
+		t.Parallel()
+		// the window ends at 08:45 and the new TAF starts at 09:00
+		f := thunderstorm(t, atClock(8, 30), atClock(7, 45), oldClear+" FM260850 31006KT 9999 TSRA FEW040CB", newClear)
+
+		assert.Equal(t, briefing.RatingAmber, *f.Rating, f.Reason)
+		require.NotNil(t, f.StaleAt)
+		assert.Equal(t, atClock(18, 0), f.StaleAt.UTC())
+	})
+
+	t.Run("at its own end when the newer one starts later", func(t *testing.T) {
+		t.Parallel()
+		f := thunderstorm(t, handoverNow(), atClock(9, 0),
+			"TAF LZA1 260515Z 2606/2609 31006KT 9999 TSRA FEW040CB",
+			"TAF LZA1 260815Z 2610/2618 31006KT 9999 FEW040")
+
+		assert.Equal(t, briefing.RatingRed, *f.Rating, f.Reason)
+		require.NotNil(t, f.StaleAt)
+		assert.Equal(t, atClock(9, 0), f.StaleAt.UTC())
+	})
+}
+
+func TestCoverAsPair(t *testing.T) {
+	t.Parallel()
+
+	parsed := func(t *testing.T, raw string) *weather.Taf {
+		t.Helper()
+		taf, err := weather.ParseTaf(raw, handoverNow())
+		require.NoError(t, err)
+		return taf
+	}
+	for name, tc := range map[string]struct {
+		change func(old, newest *weather.Taf)
+		want   bool
+	}{
+		"both can be trusted": {func(_, _ *weather.Taf) {}, true},
+		"two old ones with one issue time": {
+			func(old, _ *weather.Taf) { old.SameTime = []*weather.Taf{old} }, false,
+		},
+		"the old one without an issue time": {
+			func(old, _ *weather.Taf) { old.IssuedAtUTC = time.Time{} }, false,
+		},
+		"the newer one without an issue time": {
+			func(_, newest *weather.Taf) { newest.IssuedAtUTC = time.Time{} }, false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			old, newest := parsed(t, oldClear), parsed(t, newClear)
+			tc.change(old, newest)
+
+			assert.Equal(t, tc.want,
+				briefing.CoverAsPairForTest(old, newest, handoverNow(), atClock(10, 0), handoverNow()))
+		})
+	}
+}
+
+// uncoveredItems are the items of the briefing which say that a TAF does not cover the flight window.
+func uncoveredItems(res briefing.EvalResult) []string {
+	var out []string
+	for _, item := range res.NotChecked {
+		if strings.Contains(item.Item, "does not cover the flight window") {
+			out = append(out, item.Item)
+		}
+	}
+	return out
+}
+
+func TestEvaluate_ReplacedTafWhichCannotCover(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the missing one is listed once", func(t *testing.T) {
+		t.Parallel()
+		now := handoverNow()
+		rep := ownReport(t, now, "", newClear)
+		briefing.ReplacedTafForTest(&rep, weather.FetchResult{}, weather.ErrUpstreamUnreachable, now)
+
+		res := evaluateRole(t, briefing.RoleQuickCheck, now, atClock(9, 0), rep)
+
+		assert.Empty(t, uncoveredItems(res))
+	})
+
+	t.Run("two with one issue time cover nothing", func(t *testing.T) {
+		t.Parallel()
+		// the window ends at 09:00, when the new TAF starts
+		now, etd := atClock(8, 30), atClock(8, 0)
+		twice := oldClear + "\nTAF LZA1 260515Z 2606/2615 31008KT 9999 FEW040"
+		rep := replacedBy(t, ownReport(t, now, "", newClear), now, twice)
+		// only the aerodrome's own gap is listed beside a TAF which covers
+		rep.Selected.Category = weather.StationCategoryReference
+		in := quickCheckAt(t, now, etd, rep)
+		in.Aerodromes[0].Aerodrome.ICAO = "LZA3"
+
+		res, err := evaluateChecked(t, in)
+
+		require.NoError(t, err)
+		assert.NotEmpty(t, uncoveredItems(res))
+	})
+}
+
+func TestEvaluate_NotYetValidTafCountsAsCovered(t *testing.T) {
+	t.Parallel()
+
+	// the window starts before the new TAF and ends after it
+	now := atClock(8, 30)
+	validity := 9
+	st := validityStation("LZA1")
+	st.TafValidityH = &validity
+	st.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0515", "0815", "1115", "1415"}}
+	rep := replacedBy(
+		t,
+		makeStationReport(t, st, weather.StationCategoryOwn, 0, 0, 0, now, "", newClear),
+		now,
+		oldClear,
+	)
+	in := quickCheckAt(t, now, atClock(9, 0), rep)
+	in.Aerodromes[0].WindowEnd, in.Aerodromes[0].CoreEnd = atClock(19, 0), atClock(19, 0)
+
+	res, err := evaluateChecked(t, in)
+	require.NoError(t, err)
+
+	gaps := slices.DeleteFunc(res.InputsStatus.MissingInputs, func(m briefing.InputsStatusMissingItem) bool {
+		return m.Source != "taf"
+	})
+	require.Len(t, gaps, 1)
+	missing := gaps[0]
+	assert.Equal(t, briefing.InputStatusNotYetAvailable, missing.Status)
+	require.NotNil(t, missing.ExpectedAt)
+	assert.Equal(t, atClock(11, 15), missing.ExpectedAt.UTC())
+}
+
+func TestEvaluate_ReplacedTafOfAnotherStationNotFetched(t *testing.T) {
+	t.Parallel()
+
+	now := handoverNow()
+	other := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now, "",
+		"TAF LZA2 260815Z 2609/2618 31006KT 9999 FEW040")
+	briefing.ReplacedTafForTest(&other, weather.FetchResult{}, weather.ErrUpstreamUnreachable, now)
+
+	res := evaluateRole(t, briefing.RoleQuickCheck, now, atClock(9, 0),
+		handover(t, now, oldClear, newClear), other)
+
+	for _, note := range notesOf(res, briefing.NoteIDOtherStationForecast) {
+		assert.NotContains(t, note.Reason, "unreadable")
+	}
+}
+
+func TestEvaluate_ReplacedTafInTransition(t *testing.T) {
+	t.Parallel()
+
+	for name, old := range map[string]string{
+		"over the new start":      oldClear + " BECMG 2608/2610 TSRA",
+		"ending at the new start": oldClear + " BECMG 2608/2609 TSRA",
+		"ending with the old one": "TAF LZA1 260515Z 2606/2609 31006KT 9999 FEW040 BECMG 2608/2609 TSRA",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			now := atClock(8, 30)
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, atClock(8, 45),
+				handover(t, now, old, newClear))
+
+			f := findCheck(t, res.Findings, "LZA1", rules.CheckThunderstorm)
+			assert.Equal(t, briefing.RatingAmber, *f.Rating, f.Reason)
+			assert.Contains(t, f.Reason, "BECMG in transition")
+		})
+	}
+}
+
+func TestEvaluate_ReplacedTafFromTheFuture(t *testing.T) {
+	t.Parallel()
+
+	now := handoverNow()
+	// issued after now, though its validity holds
+	old := "TAF LZA1 260915Z 2606/2615 31006KT 9999 FEW040"
+	for name, tc := range map[string]struct{ old, rating string }{
+		"it covers nothing": {old, briefing.RatingPurple},
+		"its hazards stand": {old + " TEMPO 2608/2610 TSRA", briefing.RatingRed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, atClock(9, 0), handover(t, now, tc.old, newClear))
+			requireRatings(t, res, tc.rating, rules.CheckThunderstorm)
+		})
+	}
+}
+
+// invalid characters are an answer which cannot be read, not a failed request.
+func TestEvaluate_ReplacedTafWithInvalidCharacters(t *testing.T) {
+	t.Parallel()
+
+	now := handoverNow()
+	rep := ownReport(t, now, "", newClear)
+	briefing.ReplacedTafForTest(&rep, weather.FetchResult{}, weather.ErrInvalidWeatherText, now)
+
+	res := evaluateRole(t, briefing.RoleQuickCheck, now, atClock(9, 0), rep)
+
+	var items []string
+	for _, item := range res.NotChecked {
+		items = append(items, item.Item)
+	}
+	assert.Contains(t, items, "LZA1 TAF until the newest one starts (could not be checked: received, but unreadable)")
+}
+
+func TestEvaluate_ReplacedTafBesideAnUntrustedOne(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(8, 30)
+	storm := oldClear + " TEMPO 2609/2610 TSRA"
+	for name, newest := range map[string]string{
+		"two with one issue time": newClear + "\nTAF LZA1 260815Z 2609/2618 31008KT 9999 FEW040",
+		"from the future":         "TAF LZA1 260915Z 2609/2618 31006KT 9999 FEW040",
+		"without an issue time":   "TAF LZA1 2609/2618 31006KT 9999 FEW040",
+		"with unconfirmed dates":  "TAF LZA1 260815Z 2809/2818 31006KT 9999 FEW040",
+	} {
+		for window, tc := range map[string]struct {
+			etd    time.Time
+			rating string
+		}{
+			"within the window": {atClock(8, 45), briefing.RatingRed},
+			"shortly after it":  {atClock(7, 45), briefing.RatingAmber},
+		} {
+			t.Run(name+" "+window, func(t *testing.T) {
+				t.Parallel()
+				rep := handover(t, now, storm, newClear)
+				briefing.TafReportForTest(&rep, newest, now)
+
+				res := evaluateRole(t, briefing.RoleQuickCheck, now, tc.etd, rep)
+
+				f := findCheck(t, res.Findings, "LZA1", rules.CheckThunderstorm)
+				assert.Equal(t, tc.rating, *f.Rating, f.Reason)
+			})
+		}
+		t.Run(name+" at another station", func(t *testing.T) {
+			t.Parallel()
+			other := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now,
+				"", "")
+			briefing.TafReportForTest(&other, strings.ReplaceAll(newest, "LZA1", "LZA2"), now)
+			other = replacedBy(t, other, now, strings.ReplaceAll(storm, "LZA1", "LZA2"))
+
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, atClock(8, 45),
+				handover(t, now, oldClear, newClear), other)
+
+			f := findCheck(t, res.Findings, "LZA1", rules.CheckThunderstorm)
+			assert.Equal(t, briefing.RatingRed, *f.Rating, f.Reason)
+		})
+	}
+}
+
+func TestEvaluate_NoteBesideTheReplacedTaf(t *testing.T) {
+	t.Parallel()
+
+	now := handoverNow()
+	const newest = "TAF LZA2 260815Z 2609/2618 31006KT 0800 FG BKN002"
+	for name, tc := range map[string]struct {
+		old    string
+		inputs int
+	}{
+		"none":                 {"", 1},
+		"an ended one":         {"TAF LZA2 260215Z 2603/2608 31006KT 0800 FG BKN002", 1},
+		"one not valid yet":    {"TAF LZA2 260830Z 2610/2618 31006KT 0800 FG BKN002", 1},
+		"a clear one of later": {"TAF LZA2 260915Z 2606/2615 31006KT 9999 FEW040", 1},
+		"a storm of later":     {"TAF LZA2 260915Z 2606/2615 31006KT 9999 TS FEW040CB", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			other := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now,
+				"", newest)
+			other = replacedBy(t, other, now, tc.old)
+
+			res := evaluateRole(t, briefing.RoleQuickCheck, now, atClock(9, 0),
+				handover(t, now, oldClear, newClear), other)
+
+			note := noteOf(t, res, briefing.NoteIDOtherStationForecast)
+			assert.Equal(t, atClock(8, 15).Format(time.RFC3339), note.Values["issued_at_utc"])
+			assert.Len(t, note.InputIDs, tc.inputs, note.Reason)
+		})
+	}
 }

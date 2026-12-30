@@ -69,7 +69,6 @@ func TestEvaluate_GreenEndsAtDeparturePhase(t *testing.T) {
 
 	etd := utcTime(2026, time.December, 26, 14, 0)
 	phaseStart := utcTime(2026, time.December, 26, 12, 0)
-	tafEnd := utcTime(2026, time.December, 27, 6, 0)
 	const taf = "TAF LZA1 260500Z 2606/2706 31006KT CAVOK"
 
 	for _, role := range []string{briefing.RoleQuickCheck, briefing.RoleDeparture} {
@@ -90,34 +89,26 @@ func TestEvaluate_GreenEndsAtDeparturePhase(t *testing.T) {
 		}
 	}
 
-	t.Run("worse rating keeps its stale_at", func(t *testing.T) {
+	t.Run("a worse rating ends there too", func(t *testing.T) {
 		t.Parallel()
 		now := utcTime(2026, time.December, 26, 7, 0)
 		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd,
 			ownReport(t, now, "", "TAF LZA1 260500Z 2606/2706 31006KT 6000 FEW040"))
 		vis := findCheck(t, res.Findings, "LZA1", rules.CheckVisibility)
 		require.Equal(t, briefing.RatingAmber, *vis.Rating)
-		assert.Equal(t, tafEnd, *vis.StaleAt)
+		assert.Equal(t, phaseStart, *vis.StaleAt)
 	})
 
 	for _, role := range []string{briefing.RoleDestination, briefing.RoleAlternate} {
-		t.Run(role+" keeps the forecast end", func(t *testing.T) {
+		t.Run(role+" ends there too", func(t *testing.T) {
 			t.Parallel()
 			now := utcTime(2026, time.December, 26, 7, 0)
 			res := evaluateRole(t, role, now, etd, ownReport(t, now, "", taf))
 			f := findCheck(t, res.Findings, "LZA1", rules.CheckVisibility)
 			require.Equal(t, briefing.RatingGreen, *f.Rating)
-			assert.Equal(t, tafEnd, *f.StaleAt)
+			assert.Equal(t, phaseStart, *f.StaleAt)
 		})
 	}
-
-	t.Run("note has no end", func(t *testing.T) {
-		t.Parallel()
-		note := []briefing.Finding{{Kind: briefing.KindNote, Subject: "LZA1"}}
-		briefing.EndGreenAtDeparturePhaseForTest(note, briefing.AerodromeEvalInput{Role: briefing.RoleQuickCheck},
-			briefing.EvalInput{NowUTC: utcTime(2026, time.December, 26, 7, 0), ETD: etd})
-		assert.Nil(t, note[0].StaleAt)
-	})
 
 	t.Run("departure phase keeps the observation age", func(t *testing.T) {
 		t.Parallel()
@@ -130,7 +121,7 @@ func TestEvaluate_GreenEndsAtDeparturePhase(t *testing.T) {
 	})
 }
 
-func TestEvaluate_OnlyGreenEndsAtDeparturePhase(t *testing.T) {
+func TestEvaluate_EveryColorEndsAtDeparturePhase(t *testing.T) {
 	t.Parallel()
 
 	etd := utcTime(2026, time.December, 26, 14, 0)
@@ -138,22 +129,22 @@ func TestEvaluate_OnlyGreenEndsAtDeparturePhase(t *testing.T) {
 	now := utcTime(2026, time.December, 26, 7, 0)
 	seen := map[string]bool{}
 	for name, taf := range map[string]string{
-		"red":     "TAF LZA1 260500Z 2606/2706 31006KT 0800 TSRA BKN003CB",
-		"purple":  "TAF LZA1 260500Z 2606/2706 31006KT CAVOK XYZZY",
-		"unknown": "",
+		"red":    "TAF LZA1 260500Z 2606/2706 31006KT 0800 TSRA BKN003CB",
+		"purple": "TAF LZA1 260500Z 2606/2706 31006KT CAVOK XYZZY",
 	} {
 		res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, ownReport(t, now, "", taf))
 		for _, f := range res.Findings {
-			if f.Rating == nil || *f.Rating == briefing.RatingGreen {
+			// the runway checks have no wind to rest on without a METAR, daylight rests on no report
+			if f.Rating == nil || *f.Rating == briefing.RatingGreen || f.StaleAt == nil {
 				continue
 			}
 			seen[*f.Rating] = true
-			if f.StaleAt != nil {
-				assert.NotEqual(t, phaseStart, *f.StaleAt, "%s %s", name, *f.CheckCode)
+			if *f.CheckCode != rules.CheckDaylight {
+				assert.Equal(t, phaseStart, *f.StaleAt, "%s %s", name, *f.CheckCode)
 			}
 		}
 	}
-	assert.True(t, seen[briefing.RatingRed] && seen[briefing.RatingPurple] && seen[briefing.RatingUnknown], seen)
+	assert.True(t, seen[briefing.RatingRed] && seen[briefing.RatingPurple], seen)
 }
 
 // assertOneInput proves that LZA1 has exactly one missing input of the source.

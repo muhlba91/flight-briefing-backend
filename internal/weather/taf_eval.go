@@ -254,7 +254,7 @@ func EvaluateTafAt(in TafEvalInput) (TafEvalResult, error) {
 		seg.SettledOverlapsCore = nextSettledOverlapsCore(
 			timeline,
 			idx,
-			in.Taf.ValidToUTC,
+			in.Taf,
 			in.CoreStartUTC,
 			in.CoreEndUTC,
 		)
@@ -619,20 +619,22 @@ func clearObscurations(el *Elements) {
 func nextSettledOverlapsCore(
 	timeline []TafSegment,
 	idx int,
-	tafValidTo time.Time,
+	taf *Taf,
 	coreStart, coreEnd time.Time,
 ) bool {
 	if idx+1 < len(timeline) {
 		next := timeline[idx+1]
 		if next.Kind == GroupKindBECMG {
-			return IntervalsOverlap(next.StartUTC, next.EndUTC, coreStart, coreEnd)
+			// one which is cut before it settles holds nothing
+			return next.StartUTC.Before(next.EndUTC) && IntervalsOverlap(next.StartUTC, next.EndUTC, coreStart, coreEnd)
 		}
 		if !next.StartUTC.After(timeline[idx].EndUTC) {
 			return false
 		}
 	}
 	seg := timeline[idx]
-	if seg.Kind == GroupKindBECMGTransition && !seg.OutOfValidity && !seg.EndUTC.Before(tafValidTo) {
+	if seg.Kind == GroupKindBECMGTransition && !seg.OutOfValidity && !taf.CutShort &&
+		!seg.EndUTC.Before(taf.ValidToUTC) {
 		return coreEnd.After(seg.EndUTC)
 	}
 	return false

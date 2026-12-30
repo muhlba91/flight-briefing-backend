@@ -268,6 +268,8 @@ type Taf struct {
 	// SameTime lists the other reports of a payload which have the issue time of this one, or none as this one, differ
 	// from it and neither replace it nor are replaced by it, so that which of them holds is unknown.
 	SameTime []*Taf `json:"same_time,omitempty"`
+	// CutShort is set when a newer TAF ends this one early, so that a BECMG in transition does not settle at its end.
+	CutShort bool `json:"cut_short,omitempty"`
 }
 
 // DateProblem says why the validity dates of the TAF cannot be trusted at nowUTC, as words which follow "TAF", or
@@ -575,6 +577,10 @@ type FetchRequest struct {
 	MetarInterval time.Duration
 	// ReplacedAt, for a TAF, asks for the one valid now instead of the newest, which starts at this time.
 	ReplacedAt time.Time
+	// TafHours lists the issue times of the station, which end the cache time of a TAF when the next one is due.
+	TafHours *TafHours
+	// TafDelay is how long after its issue time a TAF is due.
+	TafDelay time.Duration
 }
 
 // AllReadings returns every individual wind reading represented by w.

@@ -65,7 +65,8 @@ func TestEvaluate_AStationWhichCannotGiveGreenDoesNotStandInForTheOwnDewpoint(t 
 		assert.NotContains(t, spread.Values, "via_station")
 		assert.Len(t, spread.InputIDs, 1)
 		require.NotNil(t, spread.StaleAt)
-		assert.Equal(t, atClock(10, 30), spread.StaleAt.UTC())
+		// the start of the departure refresh window ends it before the METAR does
+		assert.Equal(t, atClock(9, 45), spread.StaleAt.UTC())
 	})
 	t.Run("an amber spread of another station lists the own gap", func(t *testing.T) {
 		t.Parallel()

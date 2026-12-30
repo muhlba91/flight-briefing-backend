@@ -10,8 +10,6 @@ import (
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
-const capReasonReplacedTaf = "no forecast until the newest one starts"
-
 // coverageStart is the time from which a TAF has to cover a window: its start, and now while the window is running.
 func coverageStart(windowStart, windowEnd, nowUTC time.Time) time.Time {
 	if nowUTC.After(windowStart) && nowUTC.Before(windowEnd) {
@@ -20,23 +18,29 @@ func coverageStart(windowStart, windowEnd, nowUTC time.Time) time.Time {
 	return windowStart.UTC()
 }
 
-// validAt reports whether the answer is a TAF which holds at nowUTC, as only such a one can stand before a newer one.
-func (r *TafReport) validAt(nowUTC time.Time) bool {
+// holdsAt reports whether the answer is a forecast whose validity includes nowUTC, as only such a one can stand
+// before a newer one.
+func (r *TafReport) holdsAt(nowUTC time.Time) bool {
 	t := r.Taf
 	return r.FetchErr == nil && r.ParseErr == nil && t != nil && !t.IsNil && !t.IsCanceled &&
-		!isIssuedInFuture(t.IssuedAtUTC, nowUTC) &&
 		!t.ValidFromUTC.After(nowUTC) && nowUTC.Before(t.ValidToUTC)
 }
 
-// readReplacedInput adds the input of the TAF which a newer one is about to replace and returns it for the rating.
-// Without one which is valid now, the time until the newer one starts is listed as missing and bars green.
+// validAt reports whether the answer holds at nowUTC and can be trusted to cover.
+func (r *TafReport) validAt(nowUTC time.Time) bool {
+	return r.holdsAt(nowUTC) && !isIssuedInFuture(r.Taf.IssuedAtUTC, nowUTC)
+}
+
+// readReplacedInput adds the input of the TAF which a newer one is about to replace and returns it for the rating,
+// nil without one which is valid now. It reports whether that gap is listed here and bars green, as the service gave
+// no answer which can be read. An answer without such a TAF is missing coverage like any other.
 func readReplacedInput(
 	wctx *aerodromeWeatherContext,
 	st weather.SelectedStation,
 	report *TafReport,
 	ad AerodromeEvalInput,
 	nowUTC time.Time,
-) (*weather.Taf, uuid.UUID) {
+) (*weather.Taf, uuid.UUID, bool) {
 	icao := st.Station.ICAO
 	rec := newStationSnapshotInput(mustUUIDv7(), sourceTaf, ad.Aerodrome.ICAO, st, report.FetchedAt, nowUTC)
 	rec.replaced = true
@@ -44,53 +48,89 @@ func readReplacedInput(
 		raw := report.Raw
 		rec.Payload = &raw
 	}
-	if t := report.Taf; t != nil && !t.IsNil && !t.IsCanceled {
+	t := report.Taf
+	if t != nil && !t.IsNil && !t.IsCanceled {
 		validFrom, validTo := t.ValidFromUTC.UTC(), t.ValidToUTC.UTC()
 		rec.IssuedAt, rec.ValidFrom, rec.ValidTo = issueTime(t.IssuedAtUTC), &validFrom, &validTo
 	}
 
-	var cause string
-	switch {
-	case report.validAt(nowUTC):
+	fetchErr, parseErr := classifyReportErrors(report.FetchErr, report.ParseErr)
+	if fetchErr != nil || parseErr != nil {
+		rec.Status = InputStatusFailed
+		wctx.inputs = append(wctx.inputs, rec)
+		recordReplacedFailure(wctx, icao, fetchErr, parseErr)
+		return nil, rec.ID, true
+	}
+
+	// as for the newest answer: what is skipped is listed, and a future issue time is not current data
+	recordSkippedTafs(wctx, icao, t)
+	if t != nil && isIssuedInFuture(t.IssuedAtUTC, nowUTC) {
+		recordFailedReport(wctx, icao, sourceTaf, capReasonFutureReport,
+			fmt.Sprintf("%s TAF issue time is in the future", icao))
+	}
+	if report.holdsAt(nowUTC) {
 		rec.Status = InputStatusOK
 		wctx.inputs = append(wctx.inputs, rec)
-		recordSkippedTafs(wctx, icao, report.Taf)
-		return report.Taf, rec.ID
-	case report.FetchErr != nil:
-		rec.Status, cause = InputStatusFailed, fetchFailureCause(report.FetchErr)
-	case report.ParseErr != nil:
-		rec.Status, cause = InputStatusFailed, "received, but unreadable"
+		return t, rec.ID, false
+	}
+	// an ended forecast holds nothing any more
+	if t != nil && (t.IsNil || t.IsCanceled || nowUTC.Before(t.ValidToUTC)) && recordUnknownTafTokens(wctx, icao, t) {
+		wctx.hasUnknownTokens = true
+	}
+	// dates which cannot be confirmed can hide that it holds
+	if t != nil && !t.IsNil && !t.IsCanceled {
+		recordTafDateProblem(wctx, icao, t, nowUTC)
+	}
+	rec.Status = InputStatusMissing
+	wctx.inputs = append(wctx.inputs, rec)
+	return nil, rec.ID, false
+}
+
+// recordReplacedFailure lists the time until the newest TAF starts as missing, when the one valid now could not be
+// fetched or read. A failed request never gives a green.
+func recordReplacedFailure(wctx *aerodromeWeatherContext, icao string, fetchErr, parseErr error) {
+	cause := "received, but unreadable"
+	if fetchErr != nil {
+		cause = fetchFailureCause(fetchErr)
+	} else {
+		// it can hold any hazard
+		wctx.hasUnknownTokens = true
+		var future *weather.FutureIssueError
 		var unreadable *weather.UnreadableReportError
-		if errors.As(report.ParseErr, &unreadable) {
+		switch {
+		case errors.As(parseErr, &future):
+			recordFutureLines(wctx, icao, sourceTaf, future.Lines)
+			recordUnreadableReports(wctx, icao, sourceTaf, future.Unreadable)
+		case errors.As(parseErr, &unreadable):
 			recordUnreadableReports(wctx, icao, sourceTaf, unreadable.Reports)
 		}
-	default:
-		rec.Status, cause = InputStatusMissing, "the weather service gave none which is valid now"
 	}
-	wctx.inputs = append(wctx.inputs, rec)
 	wctx.hasUncoveredTaf = true
 	wctx.missingItems = append(wctx.missingItems, InputsStatusMissingItem{
 		Subject: icao, Source: sourceTaf, Status: InputStatusMissing,
 	})
-	recordFailedReport(wctx, icao, sourceTaf, capReasonReplacedTaf,
+	// apart from failedCapReason, so that a note on another station does not call its groups unreadable
+	wctx.replacedCapReason = capReasonReplacedTaf
+	recordFailedReport(wctx, icao, sourceTaf, "",
 		fmt.Sprintf("%s TAF until the newest one starts (could not be checked: %s)", icao, cause))
-	return nil, rec.ID
 }
 
 // coverAsPair reports whether a TAF and the newer one which replaces it can be trusted and cover the window together.
 func coverAsPair(old, newest *weather.Taf, from, to, nowUTC time.Time) bool {
-	return len(old.SameTime) == 0 && old.DateProblem(nowUTC) == "" && newest.DateProblem(nowUTC) == "" &&
+	return len(old.SameTime) == 0 && !isIssuedInFuture(old.IssuedAtUTC, nowUTC) && old.DateProblem(nowUTC) == "" &&
+		newest.DateProblem(nowUTC) == "" &&
 		coverTogether([]*weather.Taf{cutTaf(old, newest.ValidFromUTC), newest}, from, to)
 }
 
 // cutTaf ends a TAF where a newer one starts, so that nothing of it from then on rates. What cannot be read of it
 // stays, also a change group outside its validity, whose time cannot be trusted.
 func cutTaf(taf *weather.Taf, at time.Time) *weather.Taf {
-	if !at.Before(taf.ValidToUTC) {
+	if at.After(taf.ValidToUTC) {
 		return taf
 	}
 	cut := *taf
 	cut.ValidToUTC = at.UTC()
+	cut.CutShort = true
 	cut.Groups = make([]weather.TafGroup, 0, len(taf.Groups))
 	for _, group := range taf.Groups {
 		if !group.OutOfValidity {

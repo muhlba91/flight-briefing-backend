@@ -296,7 +296,7 @@ func evaluateAerodrome(
 	notes = append(notes, stationNotes...)
 	notChecked = append(notChecked, listMissingSensors(&wctx, in.Minima.Data.TempDewpointSpreadGreenMinC)...)
 
-	endGreenAtDeparturePhase(findings, ad, in)
+	endRatings(findings, &wctx, in)
 
 	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
 	findings = append(findings, notes...)
@@ -311,20 +311,6 @@ func evaluateAerodrome(
 		notChecked[i].Subject, notChecked[i].SubjectRole = &ad.Aerodrome.ICAO, &ad.Role
 	}
 	return wctx.inputs, findings, notChecked, wctx.missingItems, nil
-}
-
-// endGreenAtDeparturePhase makes the green findings of a departure or quick check aerodrome stale when the departure
-// phase starts, if they were evaluated before it: from then on a current METAR is required (ADR 12).
-func endGreenAtDeparturePhase(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
-	phaseStart := in.ETD.UTC().Add(-in.refreshWindow())
-	if (ad.Role != RoleQuickCheck && ad.Role != RoleDeparture) || phaseStart.Before(in.NowUTC.UTC()) {
-		return
-	}
-	for i := range findings {
-		if findings[i].Rating != nil && *findings[i].Rating == RatingGreen {
-			findings[i].StaleAt = minTimePtr(findings[i].StaleAt, &phaseStart)
-		}
-	}
 }
 
 // checkedSpan returns the first and the last time which any check of the flight reads reference data for.

@@ -235,12 +235,16 @@ const (
 	metarTrendValidityH     = 2
 	outOfValidityFMSpan     = 24 * time.Hour
 	day                     = 24 * time.Hour
-	metricLabelKind         = "kind"
-	convCB                  = "CB"
-	convTCU                 = "TCU"
-	coverVV                 = "VV"
-	coverBKN                = "BKN"
-	coverOVC                = "OVC"
+	// tafIssueHorizon is how far ahead the next listed issue is looked for.
+	tafIssueHorizon = 2 * day
+	// tafEarlyIssue is how long before its listed time a TAF may be sent to count as that issue.
+	tafEarlyIssue   = 30 * time.Minute
+	metricLabelKind = "kind"
+	convCB          = "CB"
+	convTCU         = "TCU"
+	coverVV         = "VV"
+	coverBKN        = "BKN"
+	coverOVC        = "OVC"
 )
 
 const (

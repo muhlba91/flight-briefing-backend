@@ -413,6 +413,7 @@ defaults:
   reference_max_elev_diff_ft: 1500
   aircraft_crosswind_red_margin_kt: 3.0
   metar_stale_after_min: 90
+  taf_publication_delay_min: 50
   shortly_after_window_min: 30
 checks:
   - code: ceiling

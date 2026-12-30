@@ -208,8 +208,14 @@ stations:
         winter_utc: "07:00-17:00"
         interval_min: 60
       taf:
-        issue_utc: ["0615", "0815", "1115"]
-        issue_summer_utc: ["0515", "0715", "1015"]
+        issue_utc:
+          - "0615"
+          - "0815"
+          - "1115"
+        issue_summer_utc:
+          - "0515"
+          - "0715"
+          - "1015"
     taf_validity_h: 9
   - icao: LZZ2
     name: Bravo Regional
@@ -225,7 +231,11 @@ stations:
         winter_utc: H24
         interval_min: 30
       taf:
-        issue_utc: ["0515", "1115", "1715", "2315"]
+        issue_utc:
+          - "0515"
+          - "1115"
+          - "1715"
+          - "2315"
     taf_validity_h: 24
   - icao: LZZ8
     name: North Ridge Weather
@@ -254,7 +264,9 @@ stations:
         winter_utc: "06:00-20:00"
         interval_min: 30
       taf:
-        issue_utc: ["0815", "1115"]
+        issue_utc:
+          - "0815"
+          - "1115"
     taf_validity_h: 9
 
 station_pins:

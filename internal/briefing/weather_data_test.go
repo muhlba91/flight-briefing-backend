@@ -61,7 +61,7 @@ func TestExpectedTaf(t *testing.T) {
 			validity: 9, issues: daytime, now: now, from: day(26, 20, 30), to: day(26, 22, 0),
 		},
 		"tomorrow's issues do not serve this evening": {
-			validity: 9, issues: daytime, now: day(26, 12, 0), from: day(26, 19, 0), to: day(26, 20, 0),
+			validity: 9, issues: daytime, now: day(26, 12, 5), from: day(26, 19, 0), to: day(26, 20, 0),
 		},
 		"summer issue times": {
 			validity: 9, issues: daytime, summer: []string{"0515"}, now: summer(4, 0),
@@ -106,6 +106,20 @@ func TestExpectedTaf(t *testing.T) {
 			validity: 9, issues: daytime, newest: partial(day(26, 6, 0), day(26, 10, 0)), now: now,
 			from: day(26, 9, 30), to: day(26, 16, 0),
 		},
+		"a late TAF stays expected": {
+			validity: 9, issues: daytime, now: day(26, 8, 16), from: day(26, 9, 0), to: day(26, 14, 0),
+			ahead: true, issue: day(26, 8, 15),
+		},
+		"from its issue plus the delay the next one is expected": {
+			validity: 9, issues: daytime, now: day(26, 9, 5), from: day(26, 12, 0), to: day(26, 14, 0),
+			ahead: true, issue: day(26, 11, 15),
+		},
+		"a TAF which came late is the one of its issue": {
+			validity: 9, issues: daytime, newest: &weather.Taf{
+				IssuedAtUTC: day(26, 8, 20), ValidFromUTC: day(26, 9, 0), ValidToUTC: day(26, 10, 0),
+			}, now: day(26, 9, 4),
+			from: day(26, 9, 5), to: day(26, 14, 0),
+		},
 		"a started window takes the next issue which starts in it": {
 			validity: 9, issues: daytime, now: day(26, 9, 10), from: day(26, 9, 0), to: day(26, 14, 0),
 			ahead: true, issue: day(26, 11, 15),
@@ -116,6 +130,17 @@ func TestExpectedTaf(t *testing.T) {
 		"a started window keeps to the end of the current TAF": {
 			validity: 9, issues: daytime, newest: partial(day(26, 6, 0), day(26, 10, 0)), now: day(26, 9, 10),
 			from: day(26, 9, 0), to: day(26, 16, 0),
+		},
+		"a canceled TAF covers nothing": {
+			validity: 9, issues: daytime, newest: &weather.Taf{
+				IssuedAtUTC: day(26, 8, 30), ValidFromUTC: day(26, 6, 0), ValidToUTC: day(26, 15, 0),
+				Modifiers: []string{"AMD"}, IsCanceled: true,
+			}, now: day(26, 9, 10), from: day(26, 10, 0), to: day(26, 14, 0),
+		},
+		"a NIL TAF covers nothing": {
+			validity: 9, issues: daytime, newest: &weather.Taf{
+				IssuedAtUTC: day(26, 8, 30), ValidFromUTC: day(26, 6, 0), ValidToUTC: day(26, 15, 0), IsNil: true,
+			}, now: day(26, 9, 10), from: day(26, 10, 0), to: day(26, 14, 0),
 		},
 		"an issue on the hour is valid from the following one": {
 			validity: 9, issues: []string{"1200"}, now: now, from: day(26, 12, 30), to: day(26, 14, 0),

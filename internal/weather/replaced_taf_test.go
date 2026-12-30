@@ -71,7 +71,7 @@ func TestAWCClient_ReplacedTafRequest(t *testing.T) {
 	}, upstream.queries)
 }
 
-// the answers are fetched at 13:00 and kept for 40 min at most.
+// the answers are fetched at 13:00, or later by the given time, and kept for 40 min at most.
 func TestAWCClient_ReplacedTafCacheTime(t *testing.T) {
 	t.Parallel()
 
@@ -80,23 +80,28 @@ func TestAWCClient_ReplacedTafCacheTime(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body       string
 		replacedAt time.Time
+		later      time.Duration
 		lifetime   time.Duration
 	}{
-		"until the new start":                {long, at(13, 20), 20 * time.Minute},
-		"until the fetch cache time":         {long, at(15, 0), weather.DefaultTafTTL},
-		"until 1 min after the old one ends": {"TAF LZA1 190415Z 1905/1913 27006KT CAVOK", at(15, 0), time.Minute},
-		"a valid one which ends soon": {
-			"TAF LZA1 190415Z 1905/1914 27006KT CAVOK", at(15, 0), weather.DefaultTafTTL,
+		"until the new start":        {long, at(13, 20), 0, 20 * time.Minute},
+		"until the fetch cache time": {long, at(15, 0), 0, weather.DefaultTafTTL},
+		"one which has ended":        {"TAF LZA1 190415Z 1905/1913 27006KT CAVOK", at(15, 0), 0, time.Minute},
+		"until 1 min after the old one ends": {
+			"TAF LZA1 190415Z 1905/1914 27006KT CAVOK", at(15, 0), 30 * time.Minute, 31 * time.Minute,
 		},
-		"an empty answer":       {"", at(15, 0), time.Minute},
-		"one not valid yet":     {"TAF LZA1 191215Z 1914/1922 27006KT CAVOK", at(15, 0), time.Minute},
-		"one which cannot read": {"TAF LZA1 FOOBAR", at(15, 0), time.Minute},
+		"a valid one which ends soon": {
+			"TAF LZA1 190415Z 1905/1914 27006KT CAVOK", at(15, 0), 0, weather.DefaultTafTTL,
+		},
+		"an empty answer":       {"", at(15, 0), 0, time.Minute},
+		"one not valid yet":     {"TAF LZA1 191215Z 1914/1922 27006KT CAVOK", at(15, 0), 0, time.Minute},
+		"one which cannot read": {"TAF LZA1 FOOBAR", at(15, 0), 0, time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			upstream := &replacedUpstream{valid: tc.body}
 			clock := newCacheClock(0)
 			client := replacedClient(upstream, clock)
+			clock.Advance(tc.later)
 
 			fetchReplaced(t, client, tc.replacedAt)
 			clock.Advance(tc.lifetime - time.Second)

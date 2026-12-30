@@ -63,20 +63,21 @@ const (
 	maxYAMLDepth          = 16
 	maxYAMLNodes          = 4096
 
-	minCeilingFt        = 100.0
-	maxCeilingFt        = 50000.0
-	minVisibilityKm     = 0.5
-	maxVisibilityKm     = 100.0
-	minWindKt           = 1.0
-	maxWindKt           = 100.0
-	minDewpointSpreadC  = 0.5
-	maxDewpointSpreadC  = 50.0
-	minDaylightMarginM  = 1.0
-	maxDaylightMarginM  = 360.0
-	maxWindowMin        = 1440
-	maxMetarStaleMin    = 1440
-	maxShortlyAfterMin  = 180
-	maxRefDistanceNM    = 500.0
-	maxRefElevDiffFt    = 20000
-	maxCrosswindMarginK = 30.0
+	minCeilingFt           = 100.0
+	maxCeilingFt           = 50000.0
+	minVisibilityKm        = 0.5
+	maxVisibilityKm        = 100.0
+	minWindKt              = 1.0
+	maxWindKt              = 100.0
+	minDewpointSpreadC     = 0.5
+	maxDewpointSpreadC     = 50.0
+	minDaylightMarginM     = 1.0
+	maxDaylightMarginM     = 360.0
+	maxWindowMin           = 1440
+	maxMetarStaleMin       = 1440
+	maxShortlyAfterMin     = 180
+	maxPublicationDelayMin = 180
+	maxRefDistanceNM       = 500.0
+	maxRefElevDiffFt       = 20000
+	maxCrosswindMarginK    = 30.0
 )

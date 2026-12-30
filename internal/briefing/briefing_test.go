@@ -4834,7 +4834,7 @@ func TestEvaluate_EscalationWindRankAmberRedAboveJudgementRed(t *testing.T) {
 	now := utcTime(2026, time.December, 26, 7, 30)
 	etd := utcTime(2026, time.December, 26, 10, 0)
 	metarStaleAt := utcTime(2026, time.December, 26, 8, 30)
-	tafValidTo := utcTime(2026, time.December, 27, 6, 0)
+	windowStart := utcTime(2026, time.December, 26, 9, 0)
 
 	evalPair := func(t *testing.T, metarWind, tafWind string) briefing.EvalResult {
 		t.Helper()
@@ -4854,6 +4854,8 @@ func TestEvaluate_EscalationWindRankAmberRedAboveJudgementRed(t *testing.T) {
 				},
 			}},
 			Rules: loadTestRules(t),
+			// shorter than the default, so that it ends nothing before the METAR does
+			RefreshWindow: time.Hour,
 		})
 		require.NoError(t, err)
 		return res
@@ -4885,7 +4887,7 @@ func TestEvaluate_EscalationWindRankAmberRedAboveJudgementRed(t *testing.T) {
 		assert.Nil(t, xw.SubType)
 		assert.True(t, xw.ExceedsRed)
 		require.NotNil(t, xw.StaleAt)
-		assert.Equal(t, tafValidTo, *xw.StaleAt)
+		assert.Equal(t, windowStart, *xw.StaleAt)
 		assert.Len(t, xw.InputIDs, 1)
 	})
 }

@@ -230,6 +230,11 @@ const (
 	// DefaultMaxStations is the number of weather stations one briefing uses at most.
 	DefaultMaxStations = 20
 
+	// DefaultRefreshWindow is the departure refresh window without one in the configuration.
+	DefaultRefreshWindow = departurePhaseMaxLead
+	// MaxRefreshWindow is the longest departure refresh window of the configuration.
+	MaxRefreshWindow = metarEscalationMaxLead
+
 	// CeilingStateMeasured indicates a numeric cloud ceiling or vertical visibility was resolved.
 	CeilingStateMeasured = "measured"
 	// CeilingStateNoCeiling indicates clear sky or no BKN/OVC/VV ceiling layer was reported.
@@ -272,27 +277,28 @@ const (
 	valKeyIssuedAt            = "issued_at_utc"
 	valKeyStationCategory     = "station_category"
 	valKeyViaStation          = "via_station"
-	valKeyDistanceNM          = "distance_nm"
-	valKeyElevDiffFt          = "elev_diff_ft"
-	valKeyConditions          = "conditions"
-	valKeyCeilingState        = "ceiling_state"
-	valKeyUnit                = "unit"
-	valKeyRawValue            = "raw_value"
-	valKeyDisplayValue        = "display_value"
-	valKeyChosenDesignator    = "chosen_designator"
-	valKeyHeadingTrueDeg      = "heading_true_deg"
-	valKeyHeadingSource       = "heading_source"
-	valKeySteadyTailwind      = "steady_tailwind_kt"
-	valKeySteadyTWDisplay     = "steady_tailwind_display_kt"
-	valKeyPersonalLimitKt     = "personal_limit_kt"
-	valKeyRedLimitKt          = "red_limit_kt"
-	cloudCoverBKN             = "BKN"
-	cloudCoverOVC             = "OVC"
-	cloudBaseDivisor          = 100
-	departurePhaseMaxLead     = 2 * time.Hour
-	// DefaultRefreshWindow and MaxRefreshWindow bound the departure refresh window of the configuration.
-	DefaultRefreshWindow    = departurePhaseMaxLead
-	MaxRefreshWindow        = metarEscalationMaxLead
+	valKeyNextForecastDue     = "next_forecast_due_utc"
+	valKeyDepartureRefresh    = "departure_refresh_utc"
+	// the closing sentence of a note, for clients which write their own.
+	valKeyClosing           = "closing"
+	valKeyDistanceNM        = "distance_nm"
+	valKeyElevDiffFt        = "elev_diff_ft"
+	valKeyConditions        = "conditions"
+	valKeyCeilingState      = "ceiling_state"
+	valKeyUnit              = "unit"
+	valKeyRawValue          = "raw_value"
+	valKeyDisplayValue      = "display_value"
+	valKeyChosenDesignator  = "chosen_designator"
+	valKeyHeadingTrueDeg    = "heading_true_deg"
+	valKeyHeadingSource     = "heading_source"
+	valKeySteadyTailwind    = "steady_tailwind_kt"
+	valKeySteadyTWDisplay   = "steady_tailwind_display_kt"
+	valKeyPersonalLimitKt   = "personal_limit_kt"
+	valKeyRedLimitKt        = "red_limit_kt"
+	cloudCoverBKN           = "BKN"
+	cloudCoverOVC           = "OVC"
+	cloudBaseDivisor        = 100
+	departurePhaseMaxLead   = 2 * time.Hour
 	metarEscalationMaxLead  = 3 * time.Hour
 	dayOfFlightPhaseMaxLead = 12 * time.Hour
 	defaultTafLeadHorizon   = 24 * time.Hour

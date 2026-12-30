@@ -38,7 +38,7 @@ func TestEvaluate_TheNoteOfAnotherStationNamesItsDistanceAndConditions(t *testin
 		note.Reason)
 	assert.Equal(t, map[string]any{
 		"station_icao": "LZT2", "distance_nm": 8.0, "elev_diff_ft": 30, "issued_at_utc": "2026-12-26T09:00:00Z",
-		"conditions": []string{"Freezing fog", "Temp/dewpoint spread 0.0 C"},
+		"conditions": []string{"Freezing fog", "Temp/dewpoint spread 0.0 C"}, "closing": "not_rated",
 	}, note.Values)
 }
 
@@ -505,6 +505,32 @@ func TestEvaluate_ANoteKeepsTheIssueTimeOfAReportWhichDoesNotReachTheWindow(t *t
 
 			assert.Contains(t, note.Reason, "issued 0800Z: unreadable groups.", name)
 			assert.Equal(t, "2026-12-26T08:00:00Z", note.Values["issued_at_utc"], name)
+		})
+	}
+}
+
+func TestEvaluate_NoteClosing(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		taf     string
+		closing any
+	}{
+		"not rated":    {"31006KT 0500 FG VV001", "not_rated"},
+		"hazards only": {"31006KT 9999 TS FEW040CB", "hazards_only"},
+		"neither":      {"31006KT 9999 FEW040 FOOBAR", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			now := atClock(9, 15)
+			other := makeStationReport(t, validityStation("LZA2"), weather.StationCategoryReference, 10, 90, 0, now,
+				"", "TAF LZA2 260815Z 2609/2618 "+tc.taf)
+			res := evaluateRole(t, briefing.RoleDestination, now, atClock(10, 0),
+				ownReport(t, now, "", morning), other)
+
+			notes := notesOf(res, briefing.NoteIDOtherStationForecast)
+			require.Len(t, notes, 1)
+			assert.Equal(t, tc.closing, notes[0].Values["closing"], notes[0].Reason)
 		})
 	}
 }

@@ -3686,11 +3686,16 @@ components:
             the one of the aerodrome.
             A finding which a station pinned for its TAF decides names it in `via_station`, with `distance_nm` and
             `elev_diff_ft`.
+            A check which rests on a TAF of a station with listed issue times names in `next_forecast_due_utc`
+            (date-time) when the next forecast is due, so that a client can tell whether `stale_at` has that cause.
+            A check which rests on a report and was evaluated at or before `etd_utc` minus the departure refresh window
+            names that time in `departure_refresh_utc` (date-time) for the same purpose.
             The notes with `note_id` `other_station_report` and `other_station_forecast` name what the METAR or the TAF
             of another station reports and no check rates, and its dangerous weather, which can rate or bar `green`, one
             per station and kind, with `station_icao`, `distance_nm`, `elev_diff_ft`, `conditions` and, when it can
             be read, `issued_at_utc` (date-time). `conditions` holds strings; one that applies only after the window starts
-            with `after the window: `.
+            with `after the window: `. `closing` names the closing sentence of the reason: `not_rated` for "Not part of
+            the rating.", `hazards_only` for "Only hazards count.", and is absent without one.
             The note with `note_id` `distant_forecast` says that the forecast is the one of a distant pinned station, with
             `station_icao` and `distance_nm`.
             The note with `note_id` `after_window_hazard` names the hazards without a rating which are forecast shortly
@@ -3706,9 +3711,12 @@ components:
           format: date-time
           nullable: true
           description: >-
-            When the data behind the finding is too old; every `green` finding has one. A `green` weather finding of a
-            departure or target aerodrome, evaluated before the departure refresh window (server setting, 2 h by default),
-            ends at `etd_utc` minus that window at the latest; when this limit applies, the value is exactly that time.
+            When the data behind the finding is overtaken; every `green` finding has one. A weather check which rests on a
+            report and has a rating ends, whatever that is, at the earliest of: the next forecast being due, the end of
+            the TAF, a METAR which counts turning too old, and `etd_utc` minus the departure refresh window when
+            evaluated at or before that. The window is a server setting, 2 h by default. `values.next_forecast_due_utc`
+            and `values.departure_refresh_utc` name the first and the last of these; when the last applies, the value is
+            exactly that time.
         input_ids:
           type: array
           items:
@@ -3765,7 +3773,8 @@ components:
           nullable: true
           description: >-
             with `not_yet_available` the time the report is expected: the opening time of a station which has not opened
-            yet, else for a TAF the issue time of the next routine one which serves the window; null when it is not known
+            yet, else for a TAF the issue time of the next routine one which serves the window, which can be past while that
+            TAF is late; null when it is not known
         distance_nm:
           type: number
           format: double
@@ -3856,7 +3865,8 @@ components:
           nullable: true
           description: >-
             with `not_yet_available` the time the report is expected: the opening time of a station which has not opened
-            yet, else for a TAF the issue time of the next routine one which serves the window; null when it is not known
+            yet, else for a TAF the issue time of the next routine one which serves the window, which can be past while that
+            TAF is late; null when it is not known
         substitute:
           type: string
           nullable: true

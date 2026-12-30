@@ -73,14 +73,6 @@ func ResolveDefaultETDForTest(nowUTC time.Time, rule *string) time.Time {
 	return resolveDefaultETD(nowUTC, rule)
 }
 
-// EndGreenAtDeparturePhaseForTest exposes endGreenAtDeparturePhase to external tests.
-// findings: Findings of the aerodrome, changed in place.
-// ad: Evaluated aerodrome.
-// in: Evaluation input with the ETD and the current time.
-func EndGreenAtDeparturePhaseForTest(findings []Finding, ad AerodromeEvalInput, in EvalInput) {
-	endGreenAtDeparturePhase(findings, ad, in)
-}
-
 // CruiseSpeedForTest exposes cruiseTable and cruiseSpeed for tests.
 // aircraft: Cruise data of the type.
 // setting: Key of a cruise profile.
@@ -90,7 +82,17 @@ func CruiseSpeedForTest(aircraft *AircraftInput, setting string, altitudeFt int)
 	return speed.tasKt, speed.source, speed.aboveTable
 }
 
-// ExpectedTafForTest exposes the start of the first TAF which covers a window.
+// CoverAsPairForTest reports whether a TAF and the newer one which replaces it cover a span together.
+// old: The TAF valid now.
+// newest: The newer TAF.
+// from: The start of the span.
+// to: The end of the span.
+// nowUTC: The evaluation time.
+func CoverAsPairForTest(old, newest *weather.Taf, from, to, nowUTC time.Time) bool {
+	return coverAsPair(old, newest, from, to, nowUTC)
+}
+
+// ExpectedTafForTest exposes expectedTaf with a forecast due 50 min after its issue time and newest counting alone.
 // st: The station of the TAF.
 // newest: The newest TAF of the station, nil without one.
 // windowStart: The start of the flight window.
@@ -101,7 +103,7 @@ func ExpectedTafForTest(
 	newest *weather.Taf,
 	windowStart, windowEnd, nowUTC time.Time,
 ) (bool, *time.Time) {
-	return expectedTaf(st, newest, windowStart, windowEnd, nowUTC)
+	return expectedTaf(st, newest, false, windowStart, windowEnd, nowUTC, 50*time.Minute)
 }
 
 // EvaluateWithWindowsForTest evaluates a route after giving its aerodromes the windows of buildEvalInput.

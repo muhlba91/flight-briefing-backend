@@ -306,7 +306,8 @@ func TestEvaluate_GreenCeilingOfAnotherStationEndsWithTheReferenceData(t *testin
 	t.Parallel()
 
 	now := utcTime(2027, time.January, 20, 20, 0)
-	etd := utcTime(2027, time.January, 20, 22, 0)
+	// within the refresh window, which else ends every rating earlier
+	etd := utcTime(2027, time.January, 20, 21, 30)
 	rep := tafReport(now, "TAF LZA4 202000Z 2020/2118 31006KT CAVOK")
 	rep.Selected = weather.SelectedStation{
 		Station:  weather.Station{ICAO: "LZA4", ElevationFt: 800, Reports: []string{"taf"}},
@@ -314,7 +315,7 @@ func TestEvaluate_GreenCeilingOfAnotherStationEndsWithTheReferenceData(t *testin
 	}
 	in := quickCheckAt(t, now, etd, rep)
 	in.Seed = validSeed()
-	// a destination keeps the end of its green, the departure phase does not shorten it
+	// a destination needs no METAR of its own
 	in.FlightKind, in.Aerodromes[0].Role = briefing.FlightKindRoute, briefing.RoleDestination
 	res, err := briefing.Evaluate(in)
 	require.NoError(t, err)
@@ -394,7 +395,10 @@ func TestEvaluate_EscalatingMetarKeepsTheEndOfClearWindChecks(t *testing.T) {
 		"METAR LZA1 260900Z 22011KT CAVOK 05/M01 Q1022",
 		"TAF LZA1 260800Z 2609/2712 31005KT CAVOK",
 	)
-	res, err := evaluateChecked(t, quickCheckAt(t, now, etd, rep))
+	in := quickCheckAt(t, now, etd, rep)
+	// a shorter window, so that it ends nothing before the METAR does
+	in.RefreshWindow = time.Hour
+	res, err := evaluateChecked(t, in)
 	require.NoError(t, err)
 
 	xw := findCheck(t, res.Findings, "LZA1", rules.CheckCrosswind)
@@ -403,7 +407,7 @@ func TestEvaluate_EscalatingMetarKeepsTheEndOfClearWindChecks(t *testing.T) {
 	for _, code := range []string{rules.CheckSurfaceWind, rules.CheckGustSpread} {
 		f := findCheck(t, res.Findings, "LZA1", code)
 		require.Equal(t, briefing.RatingGreen, *f.Rating, f.Reason)
-		assert.Equal(t, etd.Add(-2*time.Hour), *f.StaleAt, code)
+		assert.Equal(t, etd.Add(-time.Hour), *f.StaleAt, code)
 		assert.Len(t, f.InputIDs, 2, code)
 	}
 }
@@ -452,6 +456,7 @@ func TestEvaluate_MetarWhichLeavesAWindCheckIncompleteIsKept(t *testing.T) {
 	metar, err := weather.ParseMetar("LZA1 260850Z 360//G12KT CAVOK 10/05 Q1013", now)
 	require.NoError(t, err)
 	in.Aerodromes[0].Stations[0].Metar, in.Aerodromes[0].Stations[0].MetarFetchedAt = metar, now
+	in.RefreshWindow = time.Hour
 	res, err := briefing.Evaluate(in)
 	require.NoError(t, err)
 
