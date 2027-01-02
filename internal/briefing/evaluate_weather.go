@@ -31,13 +31,14 @@ const (
 	maxSkippedMetarBytes  = 200
 	maxSkippedTafBytes    = 1000
 
-	capReasonFutureReport = "weather report with an issue time in the future"
-	capReasonTafDates     = "TAF whose validity dates cannot be confirmed"
-	capReasonSameTime     = "differing weather reports with the same issue time"
-	capReasonUnreadable   = "unreadable TAF"
-	capReasonUnknownGroup = "unrecognized group in weather report"
-	capReasonHazard       = "reported hazard without a check"
-	capReasonReplacedTaf  = "no forecast until the newest one starts"
+	capReasonFutureReport  = "weather report with an issue time in the future"
+	capReasonTafDates      = "TAF whose validity dates cannot be confirmed"
+	capReasonSameTime      = "differing weather reports with the same issue time"
+	capReasonUnreadable    = "unreadable TAF"
+	capReasonUnknownGroup  = "unrecognized group in weather report"
+	capReasonHazard        = "reported hazard without a check"
+	capReasonReplacedTaf   = "no forecast until the newest one starts"
+	capReasonNoCoveringTaf = "no covering own or reference TAF for flight window"
 
 	itemSameTime      = "further report with the same issue time"
 	conditionSameTime = "with the same issue time"
@@ -95,7 +96,13 @@ type aerodromeWeatherContext struct {
 	distantOnly           bool
 	hasUnknownTokens      bool
 	hasUnratedHazards     bool
-	hasUsableWeather      bool
+	// now is the time of the evaluation
+	now time.Time
+	// hazardClauses, unknownGroups and otherUnknownGroups are what a headline names, see headline
+	hazardClauses      []string
+	unknownGroups      []string
+	otherUnknownGroups []string
+	hasUsableWeather   bool
 	// failedInputs are reports which cannot be trusted, failedCapReason says why they bar green
 	failedInputs    []InputsStatusMissingItem
 	failedCapReason string
@@ -126,11 +133,14 @@ type uncoveredTaf struct {
 }
 
 type mergedWeatherCheck struct {
-	rating          string
-	subType         *string
-	basis           *string
-	callout         string
-	capReason       string
+	rating    string
+	subType   *string
+	basis     *string
+	callout   string
+	capReason string
+	// period is the TAF group and its hours which gave the rating, unreadable the group which left it unknown
+	period          string
+	unreadable      string
 	stationICAO     string
 	stationCategory string
 	sourceKind      string
@@ -161,6 +171,7 @@ func prepareAerodromeWeather(
 	mode, requiresMetar := resolveMetarMode(ad, in)
 
 	wctx := aerodromeWeatherContext{
+		now:                    in.NowUTC,
 		maxElevDiffFt:          in.Rules.ReferenceMaxElevDiffFt(),
 		aerodrome:              ad,
 		coverStart:             coverageStart(ad.WindowStart, ad.WindowEnd, in.NowUTC),
@@ -644,6 +655,7 @@ func recordRatedMetar(
 		hazards = append(hazards, trend.Elements.UnratedHazards()...)
 	}
 	recordUnratedHazards(wctx, stICAO, sourceMetar, hazards)
+	recordHazardClause(wctx, stICAO, sourceMetar, hazardGroups{groups: hazards})
 
 	if metarHasWeatherUnknown(metar, evalRes.OverlappingTrends) {
 		item := reasonWeatherSensorInop
@@ -814,6 +826,7 @@ func recordUnknownMetarTokens(wctx *aerodromeWeatherContext, stICAO string, m *w
 			),
 			Reason: ReasonUnknownGroup,
 		})
+		recordUnknownGroups(wctx, stICAO, sourceMetar, strings.Join(m.UnrecognizedTokens, ", "))
 		hasUnknown = true
 	}
 	return hasUnknown
@@ -1057,7 +1070,12 @@ func rateStationTaf(
 		return
 	}
 
-	recordUnratedHazards(wctx, stICAO, sourceTaf, tafHazards(evalRes))
+	var hazards []string
+	for _, hazard := range tafHazards(evalRes) {
+		recordHazardClause(wctx, stICAO, sourceTaf, hazard)
+		hazards = append(hazards, hazard.groups...)
+	}
+	recordUnratedHazards(wctx, stICAO, sourceTaf, hazards)
 
 	wctx.overlappingTafs = append(wctx.overlappingTafs, preparedTaf{
 		inputID:        inputID,
@@ -1123,6 +1141,7 @@ func recordUnknownTafTokens(wctx *aerodromeWeatherContext, stICAO string, taf *w
 		Item:   fmt.Sprintf("%s TAF unrecognized group (%s)", stICAO, detail),
 		Reason: ReasonUnknownGroup,
 	})
+	recordUnknownGroups(wctx, stICAO, sourceTaf, detail)
 	return true
 }
 
@@ -1243,7 +1262,7 @@ func finalizeWeatherContext(wctx *aerodromeWeatherContext) {
 	case wctx.requiresCurrentMetar && !wctx.hasCurrentOwnOrRefMet:
 		wctx.weatherGapCapReason = "no current own or reference METAR available"
 	case !wctx.hasCoveringTaf:
-		wctx.weatherGapCapReason = "no covering own or reference TAF for flight window"
+		wctx.weatherGapCapReason = capReasonNoCoveringTaf
 	}
 }
 
@@ -1411,6 +1430,9 @@ func evaluateNonWindWeatherChecks(
 func outageReason(wctx *aerodromeWeatherContext) string {
 	icao := wctx.aerodrome.Aerodrome.ICAO
 	if wctx.hasUncoveredTaf {
+		if awaited, ok := wctx.awaitedTaf(); ok {
+			return awaited
+		}
 		return fmt.Sprintf("Weather at %s unavailable: no TAF which was read covers the flight window", icao)
 	}
 	return fmt.Sprintf("Weather at %s unavailable: no own, reference, or fallback station data available", icao)
@@ -1545,6 +1567,7 @@ func rateMetarCeiling(pm preparedMetar) mergedWeatherCheck {
 	cr := pm.eval.Ceiling
 	stale := pm.staleAt
 	cand := mergedWeatherCheck{
+		unreadable:        cr.UnreadableGroup,
 		rating:            cr.Rating,
 		callout:           cr.Callout,
 		stationICAO:       pm.selected.Station.ICAO,
@@ -1594,6 +1617,8 @@ func rateTafCeiling(pt preparedTaf, hasCoveringTaf bool) mergedWeatherCheck {
 	cr := effectiveTafCheckRating(pt, pt.eval.Ceiling, hasCoveringTaf)
 	stale := pt.staleAt
 	cand := mergedWeatherCheck{
+		unreadable:        cr.UnreadableGroup,
+		period:            cr.Period,
 		rating:            cr.Rating,
 		callout:           cr.Callout,
 		stationICAO:       pt.selected.Station.ICAO,
@@ -1694,6 +1719,7 @@ func rateMetarVisibility(pm preparedMetar) mergedWeatherCheck {
 		visM = &vis
 	}
 	cand := mergedWeatherCheck{
+		unreadable:        cr.UnreadableGroup,
 		rating:            cr.Rating,
 		callout:           cr.Callout,
 		stationICAO:       pm.selected.Station.ICAO,
@@ -1712,6 +1738,8 @@ func rateTafVisibility(pt preparedTaf, hasCoveringTaf bool) mergedWeatherCheck {
 	cr := effectiveTafCheckRating(pt, pt.eval.Visibility, hasCoveringTaf)
 	stale := pt.staleAt
 	cand := mergedWeatherCheck{
+		unreadable:        cr.UnreadableGroup,
+		period:            cr.Period,
 		rating:            cr.Rating,
 		callout:           cr.Callout,
 		stationICAO:       pt.selected.Station.ICAO,
@@ -1877,6 +1905,7 @@ func rateMetarFreezingPrecip(pm preparedMetar) mergedWeatherCheck {
 func rateTafCategorical(pt preparedTaf, cr weather.CheckRating) mergedWeatherCheck {
 	stale := pt.staleAt
 	cand := mergedWeatherCheck{
+		period:            cr.Period,
 		rating:            cr.Rating,
 		callout:           cr.Callout,
 		stationICAO:       pt.selected.Station.ICAO,
@@ -2035,6 +2064,9 @@ func buildDewpointFinding(
 			srcLabel,
 			gapReason,
 		)
+		if headline, ok := wctx.headline(gapReason); ok {
+			reason = headline
+		}
 	default:
 		reason = fmt.Sprintf("Temp/dewpoint spread %.1f C (%s)", *merged.dewSpreadC, srcLabel)
 	}
@@ -2142,6 +2174,7 @@ func mergeWeatherCandidate(curr *mergedWeatherCheck, cand mergedWeatherCheck) *m
 	// as in the merge of TAF groups, a measured ceiling does not hide an unreadable one of the same rating
 	if curr.rating == RatingPurple && cand.rating == RatingPurple {
 		winner.ceilingUnknown = curr.ceilingUnknown || cand.ceilingUnknown
+		winner.unreadable = cmp.Or(curr.unreadable, cand.unreadable)
 	}
 	winner.inputIDs = combinedIDs
 	winner.staleAt = earliestStale
@@ -2223,6 +2256,12 @@ func formatNilCeilingReason(
 		return fmt.Sprintf("Ceiling unavailable at %s (%s)", icao, src)
 	case RatingPurple:
 		gapReason := resolveWeatherCapReason(m, wctx)
+		if m.ceilingUnknown && m.unreadable != "" {
+			return fmt.Sprintf("Ceiling group unreadable at %s (%s): %s", icao, src, m.unreadable)
+		}
+		if headline, ok := wctx.headline(gapReason); ok {
+			return headline
+		}
 		if m.ceilingUnknown {
 			if gapReason != "" {
 				return fmt.Sprintf("Ceiling group unreadable at %s (%s): %s", icao, src, gapReason)
@@ -2249,7 +2288,7 @@ func formatCeilingReason(
 	ceilingRedFt int,
 	wctx *aerodromeWeatherContext,
 ) string {
-	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx)
+	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx) + periodSuffix(m.rating, m.period)
 	if m.adjustedCeilFt == nil {
 		return formatNilCeilingReason(icao, src, m, wctx)
 	}
@@ -2261,10 +2300,11 @@ func formatCeilingReason(
 		if cloudPart == "" {
 			cloudPart = fmt.Sprintf("%d ft", *m.rawBaseFt)
 		}
-		detail = fmt.Sprintf("%s %s, %+d ft elev", m.stationICAO, cloudPart, m.elevDiffFt)
+		detail = fmt.Sprintf("%s %s, %+d ft elev", m.stationICAO, cloudPart, m.elevDiffFt) +
+			periodSuffix(m.rating, m.period)
 	}
 
-	calloutSuffix := formatCalloutSuffix(m.callout)
+	calloutSuffix := formatCalloutSuffix(m.callout, m.period)
 	switch m.rating {
 	case RatingUnknown:
 		return fmt.Sprintf("Ceiling unavailable at %s (%s)", icao, detail)
@@ -2279,13 +2319,38 @@ func formatCeilingReason(
 			fieldStr, icao, detail, formatFeet(personalMinFt))
 	case RatingPurple:
 		gapReason := resolveWeatherCapReason(m, wctx)
+		if headline, ok := wctx.headline(gapReason); ok {
+			return headline
+		}
 		if gapReason == "" {
 			gapReason = "ceiling group partially unreadable"
+			if m.unreadable != "" {
+				gapReason += ": " + m.unreadable
+			}
 		}
 		return fmt.Sprintf("CIG %s at %s (%s): %s", fieldStr, icao, detail, gapReason)
 	default:
 		return fmt.Sprintf("CIG %s at %s (%s)", fieldStr, icao, detail)
 	}
+}
+
+func formatNilVisibilityReason(icao, src string, m *mergedWeatherCheck, wctx *aerodromeWeatherContext) string {
+	switch {
+	case m.rating == RatingUnknown:
+		return fmt.Sprintf("Visibility unavailable at %s (%s)", icao, src)
+	case m.rating != RatingPurple:
+		return fmt.Sprintf("Visibility clear at %s (%s)", icao, src)
+	case m.unreadable != "":
+		return fmt.Sprintf("Visibility group missing or unreadable at %s (%s): %s", icao, src, m.unreadable)
+	}
+	gapReason := resolveWeatherCapReason(m, wctx)
+	if headline, ok := wctx.headline(gapReason); ok {
+		return headline
+	}
+	if gapReason != "" {
+		return fmt.Sprintf("Visibility at %s (%s): %s", icao, src, gapReason)
+	}
+	return fmt.Sprintf("Visibility group missing or unreadable at %s (%s)", icao, src)
 }
 
 func formatVisibilityReason(
@@ -2295,18 +2360,9 @@ func formatVisibilityReason(
 	visRedKm float64,
 	wctx *aerodromeWeatherContext,
 ) string {
-	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx)
+	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx) + periodSuffix(m.rating, m.period)
 	if m.visM == nil {
-		if m.rating == RatingUnknown {
-			return fmt.Sprintf("Visibility unavailable at %s (%s)", icao, src)
-		}
-		if m.rating == RatingPurple {
-			if gapReason := resolveWeatherCapReason(m, wctx); gapReason != "" {
-				return fmt.Sprintf("Visibility at %s (%s): %s", icao, src, gapReason)
-			}
-			return fmt.Sprintf("Visibility group missing or unreadable at %s (%s)", icao, src)
-		}
-		return fmt.Sprintf("Visibility clear at %s (%s)", icao, src)
+		return formatNilVisibilityReason(icao, src, m, wctx)
 	}
 
 	const visTenKmM = 10000
@@ -2315,7 +2371,7 @@ func formatVisibilityReason(
 	if *m.visM >= visTenKmM {
 		visStr = ">= 10 km"
 	}
-	calloutSuffix := formatCalloutSuffix(m.callout)
+	calloutSuffix := formatCalloutSuffix(m.callout, m.period)
 
 	switch m.rating {
 	case RatingUnknown:
@@ -2329,6 +2385,9 @@ func formatVisibilityReason(
 		return fmt.Sprintf("VIS %s at %s < %.1f km personal limit (%s)", visStr, icao, personalMinKm, src)
 	case RatingPurple:
 		gapReason := resolveWeatherCapReason(m, wctx)
+		if headline, ok := wctx.headline(gapReason); ok {
+			return headline
+		}
 		if gapReason == "" {
 			gapReason = "visibility group partially unreadable"
 		}
@@ -2339,8 +2398,8 @@ func formatVisibilityReason(
 }
 
 func formatHazardReason(name, icao string, m *mergedWeatherCheck, wctx *aerodromeWeatherContext) string {
-	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx)
-	calloutSuffix := formatCalloutSuffix(m.callout)
+	src := formatSourceWithSub(m.stationICAO, m.sourceKind, icao, wctx) + periodSuffix(m.rating, m.period)
+	calloutSuffix := formatCalloutSuffix(m.callout, m.period)
 	switch m.rating {
 	case RatingUnknown:
 		return fmt.Sprintf("%s status unavailable at %s (%s)", name, icao, src)
@@ -2354,6 +2413,9 @@ func formatHazardReason(name, icao string, m *mergedWeatherCheck, wctx *aerodrom
 		return fmt.Sprintf("%s %s at %s (%s)%s", name, verb, icao, src, calloutSuffix)
 	case RatingPurple:
 		gapReason := resolveWeatherCapReason(m, wctx)
+		if headline, ok := wctx.headline(gapReason); ok {
+			return headline
+		}
 		if gapReason == "" {
 			gapReason = reasonWeatherSensorInop
 		}
@@ -2382,8 +2444,9 @@ func formatSourceLabel(stationICAO, sourceKind string) string {
 	return fmt.Sprintf("%s %s", stationICAO, strings.ToUpper(sourceKind))
 }
 
-func formatCalloutSuffix(callout string) string {
-	if strings.TrimSpace(callout) == "" {
+func formatCalloutSuffix(callout, period string) string {
+	// a probability group is already named by its period
+	if strings.TrimSpace(callout) == "" || strings.HasPrefix(period, callout+" ") {
 		return ""
 	}
 	return " (" + callout + ")"

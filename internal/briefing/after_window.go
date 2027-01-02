@@ -288,22 +288,23 @@ func countingAfterTafWinds(pt preparedTaf, wctx *aerodromeWeatherContext) []cros
 
 func afterTafWinds(pt preparedTaf, wctx *aerodromeWeatherContext) []crosswind.WindInput {
 	var cases []crosswind.WindInput
-	add := func(w *weather.Wind, sourceKind string) {
+	add := func(w *weather.Wind, sourceKind, period string) {
 		if w != nil {
 			cases = append(cases, packGroupWindInput(
 				w, pt.selected.Station.ICAO, pt.selected.Category, sourceKind, pt.taf.IssuedAtUTC, &pt.staleAt,
 			))
+			setPeriod(cases[len(cases)-1:], period)
 		}
 	}
 	for _, seg := range pt.eval.PrevailingSegments {
 		if seg.Before != nil {
-			add(seg.Before.Wind, crosswind.SourceTafPrevailing)
+			add(seg.Before.Wind, crosswind.SourceTafPrevailing, seg.Period())
 		}
-		add(seg.Elements.Wind, crosswind.SourceTafPrevailing)
+		add(seg.Elements.Wind, crosswind.SourceTafPrevailing, seg.Period())
 	}
 	for _, g := range pt.eval.OverlappingChangeGroups {
 		if g.HasWind {
-			add(g.Elements.Wind, mapTafOverlaySourceKind(g, wctx.afterStart, wctx.afterEnd))
+			add(g.Elements.Wind, mapTafOverlaySourceKind(g, wctx.afterStart, wctx.afterEnd), g.Period())
 		}
 	}
 	return cases

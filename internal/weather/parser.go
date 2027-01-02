@@ -855,6 +855,9 @@ func applyVisibilityElement(
 	}
 
 	applyVisibility(el, pv.meters, pv.is10KmPlus, pv.isUnknown)
+	if pv.isUnknown {
+		el.UnreadableVisibility = tok
+	}
 	tracker.hasAnyVis = true
 	if !pv.isDirectional {
 		tracker.hasPrevailingVis = true
@@ -889,6 +892,9 @@ func applyCloudElement(
 	}
 
 	applyCloudLayer(el, layer, ceilUnk)
+	if ceilUnk {
+		el.UnreadableCeiling = tok
+	}
 	tracker.hasClouds = true
 	if !isClear {
 		tracker.hasNonClearCloud = true
@@ -930,7 +936,7 @@ func applyCAVOK(el *Elements) {
 	el.CAVOK = true
 	el.VisibilityM = &vis
 	el.Is10KmPlus = true
-	el.VisibilityUnknown = false
+	el.VisibilityUnknown, el.UnreadableVisibility = false, ""
 	el.WeatherUnknown = false
 	el.Weather = nil
 	el.HasTS = false
@@ -941,7 +947,7 @@ func applyCAVOK(el *Elements) {
 	el.Clouds = nil
 	el.VerticalVisibilityFt = nil
 	el.CeilingFtAGL = nil
-	el.CeilingUnknown = false
+	el.CeilingUnknown, el.UnreadableCeiling = false, ""
 	el.HasCB = false
 	el.HasTCU = false
 }

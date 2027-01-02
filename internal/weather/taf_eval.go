@@ -1,6 +1,7 @@
 package weather
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -317,42 +318,47 @@ func evaluateSegmentInto(
 	in TafEvalInput,
 	th TafThresholds,
 ) {
+	period := groupPeriod(seg.Kind, seg.StartUTC, seg.EndUTC)
+	merge := func(curr, cand CheckRating) CheckRating {
+		cand.Period = period
+		return mergeCheck(curr, cand)
+	}
 	if seg.Kind == GroupKindBECMGTransition && seg.Before != nil {
 		if seg.OutOfValidity || in.FullBecmg {
-			res.Ceiling = mergeCheck(res.Ceiling, mergeCheck(
+			res.Ceiling = merge(res.Ceiling, mergeCheck(
 				rateCeiling(*seg.Before, in, th, GroupKindBECMGTransition, true),
 				rateCeiling(seg.Elements, in, th, GroupKindBECMGTransition, true),
 			))
-			res.Visibility = mergeCheck(res.Visibility, mergeCheck(
+			res.Visibility = merge(res.Visibility, mergeCheck(
 				rateVisibility(*seg.Before, th, GroupKindBECMGTransition, true),
 				rateVisibility(seg.Elements, th, GroupKindBECMGTransition, true),
 			))
-			res.Thunderstorm = mergeCheck(res.Thunderstorm, mergeCheck(
+			res.Thunderstorm = merge(res.Thunderstorm, mergeCheck(
 				rateThunderstorm(*seg.Before, GroupKindBECMGTransition),
 				rateThunderstorm(seg.Elements, GroupKindBECMGTransition),
 			))
-			res.FreezingPrecip = mergeCheck(res.FreezingPrecip, mergeCheck(
+			res.FreezingPrecip = merge(res.FreezingPrecip, mergeCheck(
 				rateFreezingPrecip(*seg.Before, GroupKindBECMGTransition),
 				rateFreezingPrecip(seg.Elements, GroupKindBECMGTransition),
 			))
 			return
 		}
-		res.Ceiling = mergeCheck(res.Ceiling, resolveBecmgCheck(
+		res.Ceiling = merge(res.Ceiling, resolveBecmgCheck(
 			rateCeiling(*seg.Before, in, th, GroupKindBECMGTransition, true),
 			rateCeiling(seg.Elements, in, th, GroupKindBECMGTransition, true),
 			seg.SettledOverlapsCore,
 		))
-		res.Visibility = mergeCheck(res.Visibility, resolveBecmgCheck(
+		res.Visibility = merge(res.Visibility, resolveBecmgCheck(
 			rateVisibility(*seg.Before, th, GroupKindBECMGTransition, true),
 			rateVisibility(seg.Elements, th, GroupKindBECMGTransition, true),
 			seg.SettledOverlapsCore,
 		))
-		res.Thunderstorm = mergeCheck(res.Thunderstorm, resolveBecmgCheck(
+		res.Thunderstorm = merge(res.Thunderstorm, resolveBecmgCheck(
 			rateThunderstorm(*seg.Before, GroupKindBECMGTransition),
 			rateThunderstorm(seg.Elements, GroupKindBECMGTransition),
 			seg.SettledOverlapsCore,
 		))
-		res.FreezingPrecip = mergeCheck(res.FreezingPrecip, resolveBecmgCheck(
+		res.FreezingPrecip = merge(res.FreezingPrecip, resolveBecmgCheck(
 			rateFreezingPrecip(*seg.Before, GroupKindBECMGTransition),
 			rateFreezingPrecip(seg.Elements, GroupKindBECMGTransition),
 			seg.SettledOverlapsCore,
@@ -360,10 +366,10 @@ func evaluateSegmentInto(
 		return
 	}
 
-	res.Ceiling = mergeCheck(res.Ceiling, rateCeiling(seg.Elements, in, th, seg.Kind, true))
-	res.Visibility = mergeCheck(res.Visibility, rateVisibility(seg.Elements, th, seg.Kind, true))
-	res.Thunderstorm = mergeCheck(res.Thunderstorm, rateThunderstorm(seg.Elements, seg.Kind))
-	res.FreezingPrecip = mergeCheck(res.FreezingPrecip, rateFreezingPrecip(seg.Elements, seg.Kind))
+	res.Ceiling = merge(res.Ceiling, rateCeiling(seg.Elements, in, th, seg.Kind, true))
+	res.Visibility = merge(res.Visibility, rateVisibility(seg.Elements, th, seg.Kind, true))
+	res.Thunderstorm = merge(res.Thunderstorm, rateThunderstorm(seg.Elements, seg.Kind))
+	res.FreezingPrecip = merge(res.FreezingPrecip, rateFreezingPrecip(seg.Elements, seg.Kind))
 }
 
 func evaluateOverlayGroupInto(
@@ -375,23 +381,54 @@ func evaluateOverlayGroupInto(
 ) {
 	isProb := g.Kind == GroupKindPROB30 || g.Kind == GroupKindPROB40 ||
 		g.Kind == GroupKindPROB30TEMPO || g.Kind == GroupKindPROB40TEMPO
+	period := groupPeriod(g.Kind, g.ValidFromUTC, g.ValidToUTC)
+	merge := func(curr, cand CheckRating) CheckRating {
+		cand = applyOverlayModifier(cand, g.Kind, isProb, inCore)
+		cand.Period = period
+		return mergeOverlayCheck(curr, cand)
+	}
 
 	if g.HasClouds {
-		c := applyOverlayModifier(rateCeiling(g.Elements, in, th, g.Kind, false), g.Kind, isProb, inCore)
-		res.Ceiling = mergeOverlayCheck(res.Ceiling, c)
-		ts := applyOverlayModifier(rateThunderstorm(g.Elements, g.Kind), g.Kind, isProb, inCore)
-		res.Thunderstorm = mergeOverlayCheck(res.Thunderstorm, ts)
+		res.Ceiling = merge(res.Ceiling, rateCeiling(g.Elements, in, th, g.Kind, false))
+		res.Thunderstorm = merge(res.Thunderstorm, rateThunderstorm(g.Elements, g.Kind))
 	}
 	if el, ok := changedVisibility(g.Elements, g.HasVisibility); ok {
-		v := applyOverlayModifier(rateVisibility(el, th, g.Kind, false), g.Kind, isProb, inCore)
-		res.Visibility = mergeOverlayCheck(res.Visibility, v)
+		res.Visibility = merge(res.Visibility, rateVisibility(el, th, g.Kind, false))
 	}
 	if g.HasWeather {
-		ts := applyOverlayModifier(rateThunderstorm(g.Elements, g.Kind), g.Kind, isProb, inCore)
-		res.Thunderstorm = mergeOverlayCheck(res.Thunderstorm, ts)
-		fz := applyOverlayModifier(rateFreezingPrecip(g.Elements, g.Kind), g.Kind, isProb, inCore)
-		res.FreezingPrecip = mergeOverlayCheck(res.FreezingPrecip, fz)
+		res.Thunderstorm = merge(res.Thunderstorm, rateThunderstorm(g.Elements, g.Kind))
+		res.FreezingPrecip = merge(res.FreezingPrecip, rateFreezingPrecip(g.Elements, g.Kind))
 	}
+}
+
+// groupPeriod names a TAF group and its hours, and is empty for the base forecast.
+func groupPeriod(kind string, from, to time.Time) string {
+	from, to = from.UTC(), to.UTC()
+	layout := "15"
+	if from.Minute() != 0 || to.Minute() != 0 {
+		layout = "1504"
+	}
+	switch kind {
+	case GroupKindBase:
+		return ""
+	case GroupKindFM:
+		return "FM " + from.Format("1504") + "Z"
+	case GroupKindBECMG:
+		return "BECMG from " + from.Format(layout) + "Z"
+	case GroupKindBECMGTransition:
+		kind = GroupKindBECMG
+	}
+	return kind + " " + from.Format(layout) + "-" + to.Format(layout) + "Z"
+}
+
+// Period names the change group and its hours, as CheckRating.Period.
+func (g TafGroup) Period() string {
+	return groupPeriod(g.Kind, g.ValidFromUTC, g.ValidToUTC)
+}
+
+// Period names the group of a segment and its hours, as CheckRating.Period.
+func (s TafSegment) Period() string {
+	return groupPeriod(s.Kind, s.StartUTC, s.EndUTC)
 }
 
 // FogWithoutVisibility reports fog at the aerodrome in a change which gives no visibility.
@@ -465,13 +502,19 @@ func rateCeiling(el Elements, in TafEvalInput, th TafThresholds, source string, 
 	c := RateCeilingFt(adjPtr, el.CeilingUnknown, clearOrHasClouds, th.CeilingGreenMinFt, th.CeilingRedFt)
 	c.SourceGroup = source
 	c.RawBaseAtStationFt = rawPtr
+	if el.CeilingUnknown {
+		c.UnreadableGroup = el.UnreadableCeiling
+	}
 	return c
 }
 
 func rateVisibility(el Elements, th TafThresholds, source string, isPrevailing bool) CheckRating {
 	if el.VisibilityM == nil {
 		if el.VisibilityUnknown || (isPrevailing && !el.CAVOK) {
-			return CheckRating{Rating: RatingPurple, SubType: SubTypeIncomplete, SourceGroup: source}
+			return CheckRating{
+				Rating: RatingPurple, SubType: SubTypeIncomplete, SourceGroup: source,
+				UnreadableGroup: el.UnreadableVisibility,
+			}
 		}
 		return CheckRating{Rating: RatingGreen, Basis: BasisPersonal, SourceGroup: source}
 	}
@@ -543,6 +586,7 @@ func mergeBecmgElements(before Elements, g TafGroup) Elements {
 		after.VisibilityM = cloneIntPtr(g.Elements.VisibilityM)
 		after.Is10KmPlus = g.Elements.Is10KmPlus
 		after.VisibilityUnknown = g.Elements.VisibilityUnknown
+		after.UnreadableVisibility = g.Elements.UnreadableVisibility
 		if !g.HasWeather && after.VisibilityM != nil && *after.VisibilityM >= visClearObscMeters {
 			clearObscurations(&after)
 		}
@@ -568,6 +612,7 @@ func mergeBecmgElements(before Elements, g TafGroup) Elements {
 		after.VerticalVisibilityFt = cloneIntPtr(g.Elements.VerticalVisibilityFt)
 		after.CeilingFtAGL = cloneIntPtr(g.Elements.CeilingFtAGL)
 		after.CeilingUnknown = g.Elements.CeilingUnknown
+		after.UnreadableCeiling = g.Elements.UnreadableCeiling
 		after.HasCB = g.Elements.HasCB
 		after.HasTCU = g.Elements.HasTCU
 		after.ClearClouds = g.Elements.ClearClouds
@@ -720,6 +765,7 @@ func mergeCheck(a, b CheckRating) CheckRating {
 	}
 	if out.Rating == RatingPurple {
 		out.CeilingUnknown = a.CeilingUnknown || b.CeilingUnknown
+		out.UnreadableGroup = cmp.Or(a.UnreadableGroup, b.UnreadableGroup)
 	}
 	return out
 }

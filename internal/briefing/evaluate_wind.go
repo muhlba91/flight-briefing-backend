@@ -1,6 +1,7 @@
 package briefing
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"reflect"
@@ -771,6 +772,7 @@ func extractTafWindInputs(pt preparedTaf, ad AerodromeEvalInput) []crosswind.Win
 	stCat := pt.selected.Category
 
 	for idx, seg := range pt.eval.PrevailingSegments {
+		first := len(out)
 		if seg.Kind == weather.GroupKindBECMGTransition && seg.Before != nil {
 			out = append(out, tafWindInputs(
 				seg.Before.Wind, stICAO, stCat, crosswind.SourceTafPrevailing, pt.taf.IssuedAtUTC, &stale,
@@ -780,11 +782,13 @@ func extractTafWindInputs(pt preparedTaf, ad AerodromeEvalInput) []crosswind.Win
 					seg.Elements.Wind, stICAO, stCat, srcKind, pt.taf.IssuedAtUTC, &stale,
 				)...)
 			}
+			setPeriod(out[first:], seg.Period())
 			continue
 		}
 		out = append(out, tafWindInputs(
 			seg.Elements.Wind, stICAO, stCat, crosswind.SourceTafPrevailing, pt.taf.IssuedAtUTC, &stale,
 		)...)
+		setPeriod(out[first:], seg.Period())
 	}
 
 	for _, g := range pt.eval.OverlappingChangeGroups {
@@ -792,7 +796,9 @@ func extractTafWindInputs(pt preparedTaf, ad AerodromeEvalInput) []crosswind.Win
 			continue
 		}
 		srcKind := mapTafOverlaySourceKind(g, ad.CoreStart.UTC(), ad.CoreEnd.UTC())
+		first := len(out)
 		out = append(out, tafWindInputs(g.Elements.Wind, stICAO, stCat, srcKind, pt.taf.IssuedAtUTC, &stale)...)
+		setPeriod(out[first:], g.Period())
 	}
 	for i := range out {
 		out[i].Covers = pt.distantCovers
@@ -822,6 +828,14 @@ func tafBecmgTransitionAfterSource(
 		}
 	}
 	return crosswind.SourceTafPrevailing, true
+}
+
+// setPeriod names the TAF group of winds, also of their conflicting readings.
+func setPeriod(winds []crosswind.WindInput, period string) {
+	for i := range winds {
+		winds[i].Period = period
+		setPeriod(winds[i].ConflictingReadings, period)
+	}
 }
 
 func tafWindInputs(
@@ -1183,7 +1197,12 @@ func finalizeWindCheck(
 	reason := check.Reason
 	if check.StationICAO != "" {
 		srcKind := resolveWindSourceKind(check)
-		src := formatSourceWithSub(check.StationICAO, srcKind, targetICAO, wctx)
+		if check.Period != "" {
+			// the period names the probability group
+			reason = strings.Replace(reason, " (PROB30/40)", "", 1)
+		}
+		src := formatSourceWithSub(check.StationICAO, srcKind, targetICAO, wctx) +
+			periodSuffix(check.Rating, check.Period)
 		reason = fmt.Sprintf("%s (%s)", reason, src)
 	}
 
@@ -1214,6 +1233,13 @@ func finalizeWindCheck(
 			seedCapReason = reasonSeedOutsideValidity
 		}
 		reason = fmt.Sprintf("%s: %s", reason, seedCapReason)
+	}
+	// a cap which has a headline of its own replaces the values of a green check
+	if check.Rating == RatingGreen && rating == RatingPurple {
+		gap := cmp.Or(wctx.gapCapReason(rules.CheckSurfaceWind), windGapReason)
+		if headline, ok := wctx.headline(rules.CheckSurfaceWind, gap); ok {
+			reason = headline
+		}
 	}
 	return rating, subType, reason
 }

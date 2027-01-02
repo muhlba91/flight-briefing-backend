@@ -3684,8 +3684,8 @@ components:
             The note with `note_id` `latest_report` names the `red` conditions, `VCTS` and hazards of a METAR which does
             not count for the rating, with `station_icao` and `issued_at_utc` (date-time), and `distance_nm` when the station is not
             the one of the aerodrome.
-            A finding which a station pinned for its TAF decides names it in `via_station`, with `distance_nm` and
-            `elev_diff_ft`.
+            A check which a station other than the aerodrome decides names it in `via_station`, with `distance_nm` and
+            `elev_diff_ft`. Notes do not, and the reason does not say "via".
             A check which rests on a TAF of a station with listed issue times names in `next_forecast_due_utc`
             (date-time) when the next forecast is due, so that a client can tell whether `stale_at` has that cause.
             A check which rests on a report and was evaluated at or before `etd_utc` minus the departure refresh window

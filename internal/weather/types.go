@@ -82,6 +82,8 @@ type Elements struct {
 	VisibilityM *int `json:"visibility_m,omitempty"`
 	// VisibilityUnknown is true when visibility is reported as ////.
 	VisibilityUnknown bool `json:"visibility_unknown"`
+	// UnreadableVisibility is the visibility group which could not be read, empty when none was given.
+	UnreadableVisibility string `json:"unreadable_visibility,omitempty"`
 	// Is10KmPlus is true when visibility is 9999, CAVOK, or P6SM+.
 	Is10KmPlus bool `json:"is_10km_plus"`
 	// CAVOK is true when CAVOK is reported without contradicting elements.
@@ -110,6 +112,8 @@ type Elements struct {
 	CeilingFtAGL *int `json:"ceiling_ft_agl,omitempty"`
 	// CeilingUnknown is true when VV///, BKN///, OVC///, ///nnn, or missing sky slashes are reported.
 	CeilingUnknown bool `json:"ceiling_unknown"`
+	// UnreadableCeiling is the last cloud group which could not be read in full, empty when none was given.
+	UnreadableCeiling string `json:"unreadable_ceiling,omitempty"`
 	// HasCB is true when any cloud layer carries CB.
 	HasCB bool `json:"has_cb"`
 	// HasTCU is true when any cloud layer carries TCU.
@@ -357,6 +361,10 @@ type CheckRating struct {
 	Callout string
 	// SourceGroup is the TAF group kind that produced this rating.
 	SourceGroup string
+	// Period names the TAF group and its hours, empty for the base forecast and for a METAR.
+	Period string
+	// UnreadableGroup is the group which left the value unknown, empty when none was given.
+	UnreadableGroup string
 	// RawBaseAtStationFt stores the unadjusted station cloud base for ceiling checks.
 	RawBaseAtStationFt *int
 	// AdjustedCeilingFt stores the field-adjusted ceiling for ceiling checks.

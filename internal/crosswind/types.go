@@ -33,6 +33,8 @@ type WindInput struct {
 	Covers bool
 	// SourceKind identifies whether the wind comes from a METAR or a specific TAF segment type.
 	SourceKind string
+	// Period names the TAF group of the wind and its hours, empty for the base forecast and for a METAR.
+	Period string
 	// IssuedAt is the report issue timestamp in UTC.
 	IssuedAt time.Time
 	// StaleAt is the staleness timestamp inherited from the underlying weather input.
@@ -161,6 +163,8 @@ type CheckResult struct {
 	StationCategory string
 	// SourceKind is the governing wind source kind.
 	SourceKind string
+	// Period is the WindInput.Period of the governing wind.
+	Period string
 }
 
 // RunwayEvaluation summarizes the computed components and ratings for one eligible runway end.

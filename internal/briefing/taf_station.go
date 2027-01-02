@@ -1,6 +1,8 @@
 package briefing
 
-// setViaStation names the station pinned for its TAF which decides a finding, with its distance and elevation
+import "github.com/muhlba91/flight-briefing-backend/internal/weather"
+
+// setViaStation names the station other than the aerodrome which decides a finding, with its distance and elevation
 // difference. The reason does not change.
 func setViaStation(f *Finding, wctx *aerodromeWeatherContext, icao string) {
 	// a later pass can give the check to another station, while the values still name the one of the window; without
@@ -11,7 +13,7 @@ func setViaStation(f *Finding, wctx *aerodromeWeatherContext, icao string) {
 		}
 	}
 	for _, sr := range wctx.aerodrome.Stations {
-		if sr.Selected.Station.ICAO == icao && isTafStation(sr.Selected) {
+		if sr.Selected.Station.ICAO == icao && sr.Selected.Category != weather.StationCategoryOwn {
 			f.Values[valKeyViaStation] = icao
 			f.Values[valKeyDistanceNM] = sr.Selected.DistanceNM
 			f.Values[valKeyElevDiffFt] = sr.Selected.ElevDiffFt
@@ -22,7 +24,8 @@ func setViaStation(f *Finding, wctx *aerodromeWeatherContext, icao string) {
 
 func applyViaStations(findings []Finding, wctx *aerodromeWeatherContext) {
 	for i := range findings {
-		if icao, ok := findings[i].Values[valKeyStationICAO].(string); ok {
+		icao, ok := findings[i].Values[valKeyStationICAO].(string)
+		if ok && findings[i].Kind == KindCheck {
 			setViaStation(&findings[i], wctx, icao)
 		}
 	}

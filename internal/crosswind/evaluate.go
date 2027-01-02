@@ -580,6 +580,7 @@ func rateCrosswind(
 		StationICAO:     wc.StationICAO,
 		StationCategory: wc.StationCategory,
 		SourceKind:      wc.SourceKind,
+		Period:          wc.Period,
 	}
 
 	if aircraft == nil {
@@ -766,6 +767,7 @@ func rateTailwind(
 		StationICAO:     wc.StationICAO,
 		StationCategory: wc.StationCategory,
 		SourceKind:      wc.SourceKind,
+		Period:          wc.Period,
 	}
 
 	if comp.SteadyUnknown || wc.SpeedKt == nil {
@@ -865,6 +867,7 @@ func rateSurfaceWind(surfaceWindKt, personalMaxKt, redLimitKt float64, wc WindIn
 		StationICAO:     wc.StationICAO,
 		StationCategory: wc.StationCategory,
 		SourceKind:      wc.SourceKind,
+		Period:          wc.Period,
 	}
 
 	switch {
@@ -896,6 +899,7 @@ func rateGustSpread(gustSpreadKt, personalMaxKt, redLimitKt float64, wc WindInpu
 		StationICAO:     wc.StationICAO,
 		StationCategory: wc.StationCategory,
 		SourceKind:      wc.SourceKind,
+		Period:          wc.Period,
 	}
 
 	if wc.SpeedKt == nil {
