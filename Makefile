@@ -10,6 +10,7 @@ TRIVY        ?= trivy
 ARTIFACT_NAME     := flight-briefing-backend
 IMAGE             ?= $(ARTIFACT_NAME):local
 TESTPARALLELISM   := 8
+FUZZTIME          ?= 30s
 GENERATED         := internal/api/api.gen.go
 OAPI_CODEGEN      := go tool oapi-codegen -config api/oapi-codegen.yaml
 VERSION           ?= local
@@ -18,7 +19,7 @@ SBOM              ?= bin/sbom.cdx.json
 DB_TEST_OWNER_URL ?= postgres://flight_briefing_owner@127.0.0.1:5432/flight_briefing_test?sslmode=disable
 DB_TEST_APP_URL   ?= postgres://flight_briefing_app@127.0.0.1:5432/flight_briefing_test?sslmode=disable
 
-.PHONY: help check lint lint-go lint-markdown lint-actions lint-containerfile lint-shell fix secrets test vulncheck scan license-gate build smoke clean run generate generate-check
+.PHONY: help check lint lint-go lint-markdown lint-actions lint-containerfile lint-shell fix secrets test fuzz vulncheck scan license-gate build smoke clean run generate generate-check
 
 .DEFAULT_GOAL := help
 
@@ -53,6 +54,15 @@ secrets: ## run gitleaks over the working tree
 
 test: ## run the unit and database tests
 	DB_OWNER_URL=$(DB_TEST_OWNER_URL) DB_APP_URL=$(DB_TEST_APP_URL) CGO_ENABLED=1 go test -trimpath -race -v -p 1 -tags=all -parallel $(TESTPARALLELISM) -timeout 2h -covermode atomic -coverprofile=covprofile ./...
+
+# go test fuzzes one target at a time
+fuzz: ## run each fuzz target for FUZZTIME
+	set -e; packages=$$(go list ./...); for package in $$packages; do \
+		listed=$$(go test -list '^Fuzz' $$package); \
+		for target in $$(echo "$$listed" | grep '^Fuzz'); do \
+			go test -trimpath -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) $$package; \
+		done; \
+	done
 
 vulncheck: ## run govulncheck
 	go tool govulncheck ./...
