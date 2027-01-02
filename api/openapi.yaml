@@ -4492,11 +4492,6 @@ components:
           type: string
           format: date-time
           nullable: true
-        earliest_green_stale_at:
-          type: string
-          format: date-time
-          nullable: true
-          description: earliest `stale_at` of the `green` check findings in the latest snapshot
         earliest_stale_at:
           type: string
           format: date-time

@@ -269,7 +269,6 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		OldestInputAt:           r.LatestSnapshotOldestInputAt,
 		Overall:                 unmarshalDirection(r.LatestSnapshotOverall),
 		AutoDirection:           unmarshalDirection(r.LatestSnapshotAutoDirection),
-		EarliestGreenStaleAt:    r.EarliestGreenStaleAt,
 		EarliestStaleAt:         r.EarliestStaleAt,
 		HasExceedsRed:           r.HasExceedsRed,
 		Sequence:                r.Sequence,
@@ -2025,20 +2024,16 @@ func mapFlightSummary(
 		summary.OldestInputAt = latest.OldestInputAt
 		summary.CheckedInTime = latest.CheckedInTime
 
-		var earliestGreen, earliestWeather *time.Time
+		var earliestWeather *time.Time
 		hasExceedsRed := false
 		for _, f := range latest.Findings {
 			if f.ExceedsRed {
 				hasExceedsRed = true
 			}
-			if f.Kind == KindCheck && f.Rating != nil && *f.Rating == RatingGreen && f.StaleAt != nil {
-				earliestGreen = minTimePtr(earliestGreen, f.StaleAt)
-			}
 			if hasWeatherDeadline(f) {
 				earliestWeather = minTimePtr(earliestWeather, f.StaleAt)
 			}
 		}
-		summary.EarliestGreenStaleAt = earliestGreen
 		summary.EarliestStaleAt = earliestWeather
 		summary.HasExceedsRed = hasExceedsRed
 	}

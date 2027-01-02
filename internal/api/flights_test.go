@@ -374,16 +374,16 @@ func TestFlights_EndToEnd(t *testing.T) {
 	// 4. cross-user isolation: userB receives 404 across all flight endpoints
 	assertCrossUserFlightIsolation(ctxB, t, h, created.Id, regActive.Id, etd)
 
-	// 4b. GET /api/flights returns exact earliest_green_stale_at and has_exceeds_red
+	// 4b. GET /api/flights returns exact earliest_stale_at and has_exceeds_red
 	listResp1, err := h.ListFlights(ctxA, api.ListFlightsRequestObject{})
 	require.NoError(t, err)
 	listOK1, ok := listResp1.(api.ListFlights200JSONResponse)
 	require.True(t, ok)
 	require.Len(t, listOK1.Items, 1)
 	assert.False(t, listOK1.Items[0].HasExceedsRed)
-	require.NotNil(t, listOK1.Items[0].EarliestGreenStaleAt)
-	expectedGreenStale := time.Date(2026, time.December, 26, 10, 30, 0, 0, time.UTC)
-	assert.Equal(t, expectedGreenStale, listOK1.Items[0].EarliestGreenStaleAt.UTC())
+	require.NotNil(t, listOK1.Items[0].EarliestStaleAt)
+	expectedStale := time.Date(2026, time.December, 26, 10, 30, 0, 0, time.UTC)
+	assert.Equal(t, expectedStale, listOK1.Items[0].EarliestStaleAt.UTC())
 
 	// 5. mark flight briefed, update weather to gust exceeding red, refresh and check diff and list flags
 	markResp, err := h.MarkFlightBriefed(ctxA, api.MarkFlightBriefedRequestObject{Id: created.Id})
@@ -426,16 +426,16 @@ func TestFlights_EndToEnd(t *testing.T) {
 	assert.Equal(t, api.Amber, refreshed.LatestSnapshot.AutoDirection.Rating)
 	assert.NotEmpty(t, refreshed.ChangeSinceMark)
 
-	// verify GET /api/flights now reports has_exceeds_red = true and exact earliest_green_stale_at
+	// verify GET /api/flights now reports has_exceeds_red = true and exact earliest_stale_at
 	listResp2, err := h.ListFlights(ctxA, api.ListFlightsRequestObject{})
 	require.NoError(t, err)
 	listOK2, ok := listResp2.(api.ListFlights200JSONResponse)
 	require.True(t, ok)
 	require.Len(t, listOK2.Items, 1)
 	assert.True(t, listOK2.Items[0].HasExceedsRed)
-	require.NotNil(t, listOK2.Items[0].EarliestGreenStaleAt)
+	require.NotNil(t, listOK2.Items[0].EarliestStaleAt)
 	// the METAR of the reference station is now older than the complete own one, so it no longer ends a check
-	assert.Equal(t, expectedGreenStale.Add(10*time.Minute), listOK2.Items[0].EarliestGreenStaleAt.UTC())
+	assert.Equal(t, expectedStale.Add(10*time.Minute), listOK2.Items[0].EarliestStaleAt.UTC())
 
 	// 6. soft-delete a flight-referenced registration and verify POST /api/flights returns 404
 	flight2 := createFlight(ctxA, t, h, api.CreateFlightRequest{

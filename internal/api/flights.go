@@ -761,7 +761,6 @@ func mapAPIFlightSummary(s briefing.FlightSummary) FlightSummary {
 		Overall:                 mapAPIDirectionPtr(s.Overall),
 		AutoDirection:           mapAPIDirectionPtr(s.AutoDirection),
 		OldestInputAt:           s.OldestInputAt,
-		EarliestGreenStaleAt:    s.EarliestGreenStaleAt,
 		EarliestStaleAt:         s.EarliestStaleAt,
 		CheckedInTime:           s.CheckedInTime,
 		HasExceedsRed:           s.HasExceedsRed,

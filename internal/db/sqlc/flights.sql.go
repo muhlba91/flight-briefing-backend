@@ -475,7 +475,6 @@ SELECT
     latest.overall AS latest_snapshot_overall,
     latest.auto_direction AS latest_snapshot_auto_direction,
     latest.oldest_input_at AS latest_snapshot_oldest_input_at,
-    earliest_green.stale_at AS earliest_green_stale_at,
     earliest_weather.stale_at AS earliest_stale_at,
     latest.computed AS latest_snapshot_computed,
     carried.fetched_at AS carried_fetched_at,
@@ -594,16 +593,6 @@ LEFT JOIN LATERAL (
     FROM app.finding fn
     WHERE fn.snapshot_id = latest.id
       AND fn.kind = 'check'
-      AND fn.rating = 'green'
-      AND fn.stale_at IS NOT NULL
-    ORDER BY fn.stale_at ASC
-    LIMIT 1
-) earliest_green ON true
-LEFT JOIN LATERAL (
-    SELECT fn.stale_at
-    FROM app.finding fn
-    WHERE fn.snapshot_id = latest.id
-      AND fn.kind = 'check'
       AND fn.check_code <> 'daylight'
       AND fn.rating <> 'unknown'
       AND fn.stale_at IS NOT NULL
@@ -685,7 +674,6 @@ type ListFlightsByUserRow struct {
 	LatestSnapshotOverall       []byte     `json:"latest_snapshot_overall"`
 	LatestSnapshotAutoDirection []byte     `json:"latest_snapshot_auto_direction"`
 	LatestSnapshotOldestInputAt *time.Time `json:"latest_snapshot_oldest_input_at"`
-	EarliestGreenStaleAt        *time.Time `json:"earliest_green_stale_at"`
 	EarliestStaleAt             *time.Time `json:"earliest_stale_at"`
 	LatestSnapshotComputed      []byte     `json:"latest_snapshot_computed"`
 	CarriedFetchedAt            *time.Time `json:"carried_fetched_at"`
@@ -753,7 +741,6 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.LatestSnapshotOverall,
 			&i.LatestSnapshotAutoDirection,
 			&i.LatestSnapshotOldestInputAt,
-			&i.EarliestGreenStaleAt,
 			&i.EarliestStaleAt,
 			&i.LatestSnapshotComputed,
 			&i.CarriedFetchedAt,
