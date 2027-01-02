@@ -119,6 +119,8 @@ make generate
 ```bash
 # linters, tests, govulncheck, generated code, Trivy scan and secret scan
 make check
+# fuzz each target for FUZZTIME (default 30s), not part of CI
+make fuzz FUZZTIME=2m
 # include the real Dex OIDC end-to-end test (requires local postgres and dex running)
 OIDC_TEST_DEX=1 make test
 # every hook on every file

@@ -1730,3 +1730,63 @@ func TestEvaluate_ARunwayEndShowsItsWorstRatingAcrossAllWinds(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluate_ExactSurfaceWindAndGustSpreadLimits(t *testing.T) {
+	t.Parallel()
+
+	r := loadTestRules(t)
+	fixed := fixedFromRules(r)
+	personal := personalFromRules(r)
+	swPersonal, swRed := personal.SurfaceWindGreenMaxKt, fixed.SurfaceWindRedKt
+	gsPersonal, gsRed := personal.GustSpreadGreenMaxKt, fixed.GustSpreadRedKt
+	const steady = 5.0
+
+	evaluate := func(t *testing.T, speed float64, gust *float64) crosswind.EvalResult {
+		t.Helper()
+		res, err := crosswind.Evaluate(crosswind.EvalInput{
+			AerodromeICAO: "LZA1",
+			Runways:       lza1Runways(),
+			WindCases: []crosswind.WindInput{{
+				StationICAO: "LZA1", StationCategory: crosswind.StationCategoryOwn,
+				SourceKind: crosswind.SourceMetar, DirTrueDeg: f64Ptr(140), SpeedKt: f64Ptr(speed), GustKt: gust,
+			}},
+			Aircraft: paTstAircraft(),
+			Fixed:    fixed,
+			Personal: personal,
+		})
+		require.NoError(t, err)
+		return res
+	}
+
+	// a personal limit of surface wind counts when reached, every other limit only when exceeded
+	for name, tc := range map[string]struct {
+		speed float64
+		want  string
+	}{
+		"1 kt under personal": {swPersonal - 1, crosswind.RatingGreen},
+		"at personal":         {swPersonal, crosswind.RatingAmber},
+		"1 kt over personal":  {swPersonal + 1, crosswind.RatingAmber},
+		"at red":              {swRed, crosswind.RatingAmber},
+		"1 kt over red":       {swRed + 1, crosswind.RatingRed},
+	} {
+		t.Run("surface wind "+name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, evaluate(t, tc.speed, nil).SurfaceWind.Rating)
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		spread float64
+		want   string
+	}{
+		"at personal":        {gsPersonal, crosswind.RatingGreen},
+		"1 kt over personal": {gsPersonal + 1, crosswind.RatingAmber},
+		"at red":             {gsRed, crosswind.RatingAmber},
+		"1 kt over red":      {gsRed + 1, crosswind.RatingRed},
+	} {
+		t.Run("gust spread "+name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, evaluate(t, steady, f64Ptr(steady+tc.spread)).GustSpread.Rating)
+		})
+	}
+}

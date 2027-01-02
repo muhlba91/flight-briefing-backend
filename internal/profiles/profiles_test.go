@@ -1,6 +1,8 @@
 package profiles_test
 
 import (
+	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -1068,40 +1070,57 @@ func FuzzParseImport(f *testing.F) {
 		"weight_and_balance:\n  empty_mass_kg: 725\n  empty_arm_m: 2.2\n",
 	}, ""))
 	f.Add("unknown", ":::not-yaml:::\x00\xff")
+	f.Add(profiles.KindPilot, "")
 
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
-	f.Fuzz(func(_ *testing.T, kind string, doc string) {
+	f.Fuzz(func(t *testing.T, kind string, doc string) {
 		parsed, msgs := profiles.ParseImportDocument(kind, doc)
-		if parsed == nil || profiles.HasErrors(msgs) {
+		if parsed == nil {
+			require.True(t, profiles.HasErrors(msgs), "a rejected document says why")
 			return
 		}
+		if profiles.HasErrors(msgs) {
+			return
+		}
+		require.Equal(t, kind, parsed.Kind)
 		switch parsed.Kind {
 		case profiles.KindPilot:
-			if parsed.Pilot != nil {
-				_ = profiles.ValidatePilot(*parsed.Pilot, nil)
-				_, _, _ = profiles.CanonicalJSON(*parsed.Pilot)
-			}
+			require.NotNil(t, parsed.Pilot)
+			requireStorable(t, *parsed.Pilot, profiles.ValidatePilot(*parsed.Pilot, nil))
 		case profiles.KindMinima:
-			if parsed.Minima != nil {
-				_ = profiles.ValidatePersonalMinima(*parsed.Minima, nil)
-				_, _, _ = profiles.CanonicalJSON(*parsed.Minima)
-			}
+			require.NotNil(t, parsed.Minima)
+			requireStorable(t, *parsed.Minima, profiles.ValidatePersonalMinima(*parsed.Minima, nil))
 		case profiles.KindAircraftType:
-			if parsed.AircraftType != nil {
-				_ = profiles.ValidateAircraftType(
-					parsed.AircraftTypeCode,
-					parsed.AircraftTypeName,
-					*parsed.AircraftType,
-				)
-				_, _, _ = profiles.CanonicalJSON(*parsed.AircraftType)
-			}
+			require.NotNil(t, parsed.AircraftType)
+			requireStorable(t, *parsed.AircraftType, profiles.ValidateAircraftType(
+				parsed.AircraftTypeCode,
+				parsed.AircraftTypeName,
+				*parsed.AircraftType,
+			))
 		case profiles.KindRegistration:
-			if parsed.RegistrationData != nil {
-				_ = profiles.ValidateRegistration(parsed.Registration, *parsed.RegistrationData, 1150, now)
-				_, _, _ = profiles.CanonicalJSON(*parsed.RegistrationData)
-			}
+			require.NotNil(t, parsed.RegistrationData)
+			requireStorable(t, *parsed.RegistrationData,
+				profiles.ValidateRegistration(parsed.Registration, *parsed.RegistrationData, 1150, now))
+		default:
+			t.Fatalf("unknown kind %q accepted", parsed.Kind)
 		}
 	})
+}
+
+// requireStorable requires that data which passes validation can be stored and read back.
+func requireStorable[T any](t *testing.T, data T, msgs []profiles.Message) {
+	t.Helper()
+
+	if profiles.HasErrors(msgs) {
+		return
+	}
+	stored, _, err := profiles.CanonicalJSON(data)
+	if errors.Is(err, profiles.ErrDocumentTooLarge) {
+		return
+	}
+	require.NoError(t, err)
+	var read T
+	require.NoError(t, json.Unmarshal(stored, &read))
 }
 
 func TestParseImportDocument_RejectsYAMLEscapedNUL(t *testing.T) {

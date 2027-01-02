@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
@@ -56,6 +59,90 @@ func FuzzParseTaf(f *testing.F) {
 			if midErr == nil && midParsed == nil {
 				t.Fatalf("nil taf with nil error for mid-injected input %q", injected)
 			}
+		}
+	})
+}
+
+func FuzzSelectLatestMetar(f *testing.F) {
+	f.Add("METAR LZA1 161450Z 16015KT 9999 FEW040 13/08 Q1015\nMETAR LZA1 161420Z 18008KT CAVOK 12/07 Q1015=")
+	f.Add("METAR LZA1 161550Z NIL\r\nSPECI COR LZA1 161520Z 27010MPS 4000 BKN001 02/02 A3012")
+	f.Add("GARBAGE\n\nMETAR LZA1 991300Z 16015KT\nMETAR LZA1 171300Z 16015KT 9999\nMETAR LZA1 161350Z 16015KT 9999")
+
+	anchor := time.Date(2026, 12, 16, 15, 40, 0, 0, time.UTC)
+	newer := "METAR LZA1 161530Z 18008KT 9999 FEW040 05/01 Q1024"
+	f.Fuzz(func(t *testing.T, raw string) {
+		latest, err := weather.SelectLatestMetar(raw, anchor)
+		if err != nil {
+			require.Nil(t, latest)
+		} else {
+			require.NotNil(t, latest)
+			assertEveryMetarLineAccounted(t, raw, anchor, latest)
+		}
+
+		// whatever else the answer holds, a newer report in it is never lost
+		if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
+			return
+		}
+		issued := time.Date(2026, 12, 16, 15, 30, 0, 0, time.UTC)
+		for _, payload := range []string{newer + "\n" + raw, raw + "\n" + newer} {
+			got, gotErr := weather.SelectLatestMetar(payload, anchor)
+			require.NoError(t, gotErr)
+			require.False(t, got.IssuedAtUTC.Before(issued), "an older report won in %q", payload)
+		}
+	})
+}
+
+// assertEveryMetarLineAccounted requires that each line is no newer than the latest report or listed as skipped.
+func assertEveryMetarLineAccounted(t *testing.T, raw string, anchor time.Time, latest *weather.Metar) {
+	t.Helper()
+
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parsed, err := weather.ParseMetar(line, anchor)
+		switch {
+		case err != nil:
+			require.Contains(t, latest.SkippedUnparseableLines, line)
+		case parsed.IssuedAtUTC.After(anchor.Add(weather.MaxIssueLead)):
+			require.Contains(t, latest.SkippedFutureLines, line)
+		default:
+			require.False(t, parsed.IssuedAtUTC.After(latest.IssuedAtUTC), "newer line %q lost", line)
+		}
+	}
+}
+
+func FuzzSelectLatestTaf(f *testing.F) {
+	f.Add("TAF LZA9 161115Z 1612/1712 18008KT 9999 FEW040\n  TEMPO 1614/1616 3000 BR=")
+	f.Add("TAF AMD LZA9 161415Z 1615/1712 13007KT CAVOK\nTAF LZA9 161715Z 1618/1718 NIL")
+	f.Add("TAF LZA9 161115Z 1612/1712 CNL=\nGARBAGE=\nTAF LZA9 1612/1712 18008KT")
+
+	anchor := time.Date(2026, 12, 16, 15, 40, 0, 0, time.UTC)
+	newer := "TAF LZA9 161500Z 1615/1721 13007KT 9999 FEW040="
+	f.Fuzz(func(t *testing.T, raw string) {
+		latest, err := weather.SelectLatestTaf(raw, anchor)
+		if err != nil {
+			require.Nil(t, latest)
+		} else {
+			require.NotNil(t, latest)
+		}
+
+		// whatever else the answer holds, a newer report in it is never lost
+		if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
+			return
+		}
+		issued := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+		for _, payload := range []string{newer + "\n" + raw, raw + "\n" + newer} {
+			got, gotErr := weather.SelectLatestTaf(payload, anchor)
+			require.NoError(t, gotErr)
+			require.False(t, got.IssuedAtUTC.Before(issued), "an older report won in %q", payload)
+			require.False(
+				t,
+				got.IssuedAtUTC.After(anchor.Add(weather.MaxIssueLead)),
+				"a future report won in %q",
+				payload,
+			)
 		}
 	})
 }
