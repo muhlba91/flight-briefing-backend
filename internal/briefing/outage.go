@@ -60,8 +60,9 @@ func isOutageError(err error) bool {
 }
 
 // keepsBriefing reports whether the shown briefing stays: a fetch failed with an outage error, none with another one,
-// no answer is news and nothing else the briefing was made with changed. run is the evaluation of the run and in
-// its input. Only the stations which the evaluation stores inputs for count.
+// no answer is news and nothing else the briefing was made with changed. A departure which is now within the refresh
+// window is no change. run is the evaluation of the run and in its input. Only the stations which the evaluation stores
+// inputs for count.
 func keepsBriefing(shown SnapshotDetail, run evaluatedFlight, in EvalInput) bool {
 	if !sameBasis(shown, run, in) {
 		return false
@@ -76,6 +77,11 @@ func keepsBriefing(shown SnapshotDetail, run evaluatedFlight, in EvalInput) bool
 	outage := false
 	for _, input := range run.evalRes.Inputs {
 		if !isStationInput(input) {
+			continue
+		}
+		// only a failed request of this run carries a report
+		if input.CarriedOver {
+			outage = true
 			continue
 		}
 		answer := answerOf(reports[*input.StationICAO], input)
@@ -94,8 +100,13 @@ func keepsBriefing(shown SnapshotDetail, run evaluatedFlight, in EvalInput) bool
 	return outage
 }
 
-func isStationInput(input SnapshotInput) bool {
+func isWeatherInput(input SnapshotInput) bool {
 	return (input.Source == sourceMetar || input.Source == sourceTaf) && input.StationICAO != nil
+}
+
+func isStationInput(input SnapshotInput) bool {
+	// a held one is the report of an earlier run, no answer of this one
+	return !input.Held && isWeatherInput(input)
 }
 
 // shownInput returns the input for the same aerodrome, role, station and report type, or nil. A round trip has one
@@ -136,7 +147,7 @@ func sameReport(input, of SnapshotInput) bool {
 // of its aerodrome together. A report from the future, with unconfirmed dates or next to skipped ones is listed as a
 // gap. A TAF short of the window is not, when the one of another station covers it.
 func isBaseline(shown SnapshotDetail, input *SnapshotInput, run EvalInput) bool {
-	if input == nil || input.Status != InputStatusOK {
+	if input == nil || input.Status != InputStatusOK || input.CarriedOver {
 		return false
 	}
 	missing := slices.ContainsFunc(shown.InputsStatus.MissingInputs, func(m InputsStatusMissingItem) bool {
@@ -201,7 +212,9 @@ func coversWindowOf(shown []SnapshotInput, of SnapshotInput, run EvalInput) bool
 // isNews reports whether an answer says more than the shown input. What cannot be compared is news. current is the
 // input which the run would store for the answer, and baseline is what isBaseline says of the shown one.
 func isNews(answer reportAnswer, current SnapshotInput, shown *SnapshotInput, baseline bool) bool {
-	if shown == nil || shown.Status == InputStatusFailed || answer.incomparable {
+	// an answer which confirms a carried report is news, as the briefing does not count it as checked
+	if shown == nil || shown.Status == InputStatusFailed || answer.incomparable ||
+		shown.CarriedOver && current.Payload != nil {
 		return true
 	}
 	if current.Payload == nil && !answer.withdrawn {
@@ -292,6 +305,11 @@ func sameMetarRoles(shown SnapshotDetail, in EvalInput) bool {
 		}
 		modeThen, requiredThen := resolveMetarMode(ad, then)
 		modeNow, requiredNow := resolveMetarMode(ad, in)
+		// a departure which crossed into the refresh window keeps the briefing, so that a failed request is never
+		// taken for a check
+		if (ad.Role == RoleQuickCheck || ad.Role == RoleDeparture) && modeNow == metarModePrimary {
+			continue
+		}
 		if modeThen != modeNow || requiredThen != requiredNow {
 			return false
 		}

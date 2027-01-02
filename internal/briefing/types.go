@@ -88,8 +88,15 @@ type SnapshotInput struct {
 	ElevDiffFt *int `json:"elev_diff_ft,omitempty"`
 	// Payload holds the verbatim raw METAR or TAF text when available.
 	Payload *string `json:"payload,omitempty"`
+	// SameTime holds the further report texts of the issue time of Payload, which a carried report is rated with.
+	SameTime []string `json:"same_time,omitempty"`
+	// CarriedOver is true for the report of an earlier briefing, used as the request for a newer one failed.
+	CarriedOver bool `json:"carried_over,omitempty"`
 	// replaced marks the TAF valid now beside a newer one during a run, it is not stored
 	replaced bool
+	// Held marks the report of an earlier briefing which is listed only as a held rating rests on it. It is no report
+	// of this one.
+	Held bool `json:"held,omitempty"`
 }
 
 // Finding represents one rated safety check or unrated awareness note for an aerodrome.
@@ -291,6 +298,11 @@ type StationReportInput struct {
 	TafParseErr error
 	// Replaced is the answer for the TAF valid now, asked for while Taf is not valid yet, else nil.
 	Replaced *TafReport
+	// MetarCarried and TafCarried are true for a report taken from the shown briefing after a failed request.
+	MetarCarried, TafCarried bool
+	// MetarCarriedPartly and TafCarriedPartly are true when that briefing listed a gap for the report, so that it may
+	// hold more than the text which it kept.
+	MetarCarriedPartly, TafCarriedPartly bool
 }
 
 // TafReport is the fetched and parsed answer of one TAF request.
@@ -305,6 +317,8 @@ type TafReport struct {
 	Taf *weather.Taf
 	// ParseErr is non-nil when parsing the fetched TAF failed.
 	ParseErr error
+	// Carried is true for a report taken from the shown briefing after a failed request.
+	Carried bool
 }
 
 // AerodromeEvalInput holds all deterministic evaluation inputs for one target aerodrome.
@@ -384,6 +398,8 @@ type EvalInput struct {
 	ETDAfterMin int
 	// RefreshWindow is the time before ETD from which a briefing of the departure rests on the METAR, 2 h when zero.
 	RefreshWindow time.Duration
+	// Shown is the briefing which the flight shows, or nil. A failed request holds its ratings.
+	Shown *SnapshotDetail
 	// PastDepartureWindow marks an evaluation whose departure window has already ended.
 	PastDepartureWindow bool
 	// StationLimit is the number of stations a briefing uses at most, named in the items of StationsOverLimit.
@@ -441,7 +457,7 @@ type SnapshotDetail struct {
 	// Trigger is create, refresh, edit or scheduled.
 	Trigger string
 	// CheckedInTime is true when the snapshot was evaluated within the refresh window before the current departure
-	// time, or later.
+	// time, or later, and no report carried over by it was fetched before that window.
 	CheckedInTime bool
 	// Overall is the overall snapshot direction.
 	Overall Direction
@@ -553,7 +569,7 @@ type FlightSummary struct {
 	// one.
 	EarliestStaleAt *time.Time
 	// CheckedInTime is true when the latest snapshot was evaluated within the refresh window before the current
-	// departure time, or later.
+	// departure time, or later, and no report carried over by it was fetched before that window.
 	CheckedInTime bool
 	// HasExceedsRed is true when any finding in the latest snapshot sets exceeds_red.
 	HasExceedsRed bool

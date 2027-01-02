@@ -2,12 +2,15 @@ package briefing
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/muhlba91/flight-briefing-backend/internal/db/sqlc"
+	"github.com/muhlba91/flight-briefing-backend/internal/rules"
 	"github.com/muhlba91/flight-briefing-backend/internal/weather"
 )
 
@@ -89,7 +92,7 @@ func CruiseSpeedForTest(aircraft *AircraftInput, setting string, altitudeFt int)
 // to: The end of the span.
 // nowUTC: The evaluation time.
 func CoverAsPairForTest(old, newest *weather.Taf, from, to, nowUTC time.Time) bool {
-	return coverAsPair(old, newest, from, to, nowUTC)
+	return coverAsPair(old, newest, from, to, nowUTC, nowUTC)
 }
 
 // ExpectedTafForTest exposes expectedTaf with a forecast due 50 min after its issue time and newest counting alone.
@@ -221,4 +224,73 @@ func SnapshotSourcesForTest(
 // nowUTC: Injected UTC time of the run.
 func StationStatusForTest(report StationReportInput, nowUTC time.Time) string {
 	return stationStatus(report, nowUTC)
+}
+
+// CarryOverForTest exposes carryOver to external tests.
+// shown: The shown briefing of the flight.
+// reports: The answers of a run.
+// nowUTC: Injected UTC time of the run.
+// loadedRules: The rules of the run.
+func CarryOverForTest(
+	shown SnapshotDetail,
+	reports []StationReportInput,
+	nowUTC time.Time,
+	loadedRules *rules.Rules,
+) []StationReportInput {
+	return carryOver(shown, reports, nowUTC, loadedRules.MetarStaleAfterMin())
+}
+
+// CarriedRunForTest evaluates the answers of a run as a job does after the shown briefing, with its reports carried
+// over, and returns what the next run would be shown.
+// shown: The shown briefing, empty before the first run.
+// in: The answers of the run.
+func CarriedRunForTest(shown SnapshotDetail, in EvalInput) (SnapshotDetail, error) {
+	out, _, err := jobRunForTest(shown, in)
+	if err != nil {
+		return SnapshotDetail{}, err
+	}
+	// as stored and read again, so that the next run sees no more than a briefing holds
+	stored, err := json.Marshal(SnapshotDetail{ //nolint:musttag // the stored parts have tags of their own
+		Overall:      out.evalRes.Overall,
+		Aerodromes:   out.evalRes.Aerodromes,
+		Deciding:     out.evalRes.Deciding,
+		Computed:     out.evalRes.Computed,
+		FlightParams: out.flightParams,
+		Inputs:       out.evalRes.Inputs,
+		References:   out.evalRes.References,
+		NotChecked:   out.evalRes.NotChecked,
+		InputsStatus: out.evalRes.InputsStatus,
+		Findings:     out.evalRes.Findings,
+	})
+	if err != nil {
+		return SnapshotDetail{}, fmt.Errorf("failed to store the briefing: %w", err)
+	}
+	var read SnapshotDetail
+	err = json.Unmarshal(stored, &read) //nolint:musttag // as above
+	return read, err
+}
+
+// KeepsShownForTest reports whether a refresh with these answers keeps the shown briefing.
+// shown: The shown briefing.
+// in: The answers of the refresh.
+func KeepsShownForTest(shown SnapshotDetail, in EvalInput) (bool, error) {
+	out, current, err := jobRunForTest(shown, in)
+	if err != nil {
+		return false, err
+	}
+	return keepsBriefing(shown, out, current), nil
+}
+
+// jobRunForTest is the evaluation of a run, and the input of its answers.
+func jobRunForTest(shown SnapshotDetail, in EvalInput) (evaluatedFlight, EvalInput, error) {
+	s := &Service{rules: in.Rules, maxStations: DefaultMaxStations}
+	loaded, reports := loadedForTest(in)
+	if in.FlightKind == FlightKindRoute {
+		loaded.route = &RoutePreview{}
+	}
+	if shown.Findings != nil {
+		loaded.shown = &shown
+	}
+	out, err := s.evaluateLoaded(loaded, carryOver(shown, reports, in.NowUTC, in.Rules.MetarStaleAfterMin()))
+	return out, buildEvalInput(loaded, reports, in.Rules, DefaultMaxStations), err
 }

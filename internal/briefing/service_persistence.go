@@ -38,6 +38,8 @@ type loadedEvalInputs struct {
 	// route is nil for a quick check.
 	route      *RoutePreview
 	aerodromes []loadedAerodrome
+	// shown is the briefing which the flight shows, nil without one.
+	shown *SnapshotDetail
 }
 
 type loadedAerodrome struct {
@@ -84,8 +86,11 @@ type seedAerodromeBundle struct {
 }
 
 type storedInputPayload struct {
-	StationICAO string `json:"station_icao,omitempty"`
-	RawText     string `json:"raw_text,omitempty"`
+	StationICAO string   `json:"station_icao,omitempty"`
+	RawText     string   `json:"raw_text,omitempty"`
+	SameTime    []string `json:"same_time,omitempty"`
+	CarriedOver bool     `json:"carried_over,omitempty"`
+	Held        bool     `json:"held,omitempty"`
 }
 
 type loadedRegRow struct {
@@ -108,7 +113,9 @@ func (s *Service) evaluateLoaded(
 	inputs loadedEvalInputs,
 	stationReports []StationReportInput,
 ) (evaluatedFlight, error) {
-	evalRes, err := Evaluate(buildEvalInput(inputs, stationReports, s.rules, s.maxStations))
+	in := buildEvalInput(inputs, stationReports, s.rules, s.maxStations)
+	in.Shown = inputs.shown
+	evalRes, err := Evaluate(in)
 	if err != nil {
 		return evaluatedFlight{}, fmt.Errorf("failed to evaluate the flight: %w", err)
 	}
@@ -1037,7 +1044,7 @@ func persistSnapshotInputsTx(
 	inputs []SnapshotInput,
 ) error {
 	for _, inp := range inputs {
-		payloadBytes, err := encodeInputPayload(inp.StationICAO, inp.Payload)
+		payloadBytes, err := encodeInputPayload(inp)
 		if err != nil {
 			return err
 		}
@@ -1198,7 +1205,12 @@ func loadFlightDetailInTx(
 		if loadErr != nil {
 			return FlightDetail{}, loadErr
 		}
-		loaded.CheckedInTime = checkedInTime(loaded.Computed, flight.EtdUtc, refreshWindow)
+		loaded.CheckedInTime = checkedInTime(
+			loaded.Computed,
+			oldestCarried(loaded.Inputs),
+			flight.EtdUtc,
+			refreshWindow,
+		)
 		latestSnap = &loaded
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return FlightDetail{}, fmt.Errorf("failed to load latest snapshot: %w", err)
@@ -2034,21 +2046,34 @@ func hasWeatherDeadline(f Finding) bool {
 		f.CheckCode != nil && *f.CheckCode != rules.CheckDaylight
 }
 
-// checkedInTime reports whether a briefing with these computed values was evaluated within the refresh window before
-// the departure, or later. A briefing without an evaluation time was not.
-func checkedInTime(computed map[string]any, etd time.Time, refreshWindow time.Duration) bool {
-	text, _ := computed["evaluated_at"].(string)
-	evaluatedAt, err := time.Parse(time.RFC3339, text)
-	return err == nil && !evaluatedAt.Before(etd.Add(-refreshWindow))
+// oldestCarried is the earliest fetch time of the carried reports of the inputs, nil without one.
+func oldestCarried(inputs []SnapshotInput) *time.Time {
+	var oldest *time.Time
+	for _, input := range inputs {
+		if input.CarriedOver {
+			oldest = minTimePtr(oldest, &input.FetchedAt)
+		}
+	}
+	return oldest
 }
 
-func encodeInputPayload(stationICAO, rawPayload *string) ([]byte, error) {
-	p := storedInputPayload{}
-	if stationICAO != nil {
-		p.StationICAO = *stationICAO
+// checkedInTime reports whether a briefing with these computed values was evaluated within the refresh window before
+// the departure, or later, and no report which it carried over was fetched before that. A briefing without an
+// evaluation time was not.
+func checkedInTime(computed map[string]any, carriedAt *time.Time, etd time.Time, refreshWindow time.Duration) bool {
+	text, _ := computed["evaluated_at"].(string)
+	evaluatedAt, err := time.Parse(time.RFC3339, text)
+	start := etd.Add(-refreshWindow)
+	return err == nil && !evaluatedAt.Before(start) && (carriedAt == nil || !carriedAt.Before(start))
+}
+
+func encodeInputPayload(input SnapshotInput) ([]byte, error) {
+	p := storedInputPayload{SameTime: input.SameTime, CarriedOver: input.CarriedOver, Held: input.Held}
+	if input.StationICAO != nil {
+		p.StationICAO = *input.StationICAO
 	}
-	if rawPayload != nil {
-		p.RawText = *rawPayload
+	if input.Payload != nil {
+		p.RawText = *input.Payload
 	}
 	if p.StationICAO == "" && p.RawText == "" {
 		return nil, nil
@@ -2060,36 +2085,23 @@ func encodeInputPayload(stationICAO, rawPayload *string) ([]byte, error) {
 	return b, nil
 }
 
-func decodeInputPayload(raw []byte) (*string, *string) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
+func decodeInputPayload(raw []byte) storedInputPayload {
 	var p storedInputPayload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, nil
+	if len(raw) == 0 || json.Unmarshal(raw, &p) != nil {
+		return storedInputPayload{}
 	}
-	var stationICAO *string
-	if p.StationICAO != "" {
-		s := p.StationICAO
-		stationICAO = &s
-	}
-	var rawPayload *string
-	if p.RawText != "" {
-		txt := p.RawText
-		rawPayload = &txt
-	}
-	return stationICAO, rawPayload
+	return p
 }
 
 func mapDBSnapshotInputs(rows []sqlc.AppSnapshotInput) []SnapshotInput {
 	out := make([]SnapshotInput, 0, len(rows))
 	for _, r := range rows {
-		stationICAO, rawPayload := decodeInputPayload(r.Payload)
+		payload := decodeInputPayload(r.Payload)
 		out = append(out, SnapshotInput{
 			ID:              r.ID,
 			Source:          r.Source,
 			Subject:         r.Subject,
-			StationICAO:     stationICAO,
+			StationICAO:     optionalText(payload.StationICAO),
 			StationCategory: r.StationCategory,
 			Status:          r.Status,
 			IssuedAt:        r.IssuedAt,
@@ -2100,7 +2112,10 @@ func mapDBSnapshotInputs(rows []sqlc.AppSnapshotInput) []SnapshotInput {
 			DistanceNM:      r.DistanceNm,
 			BearingDeg:      db.ToIntPtr(r.BearingDeg),
 			ElevDiffFt:      db.ToIntPtr(r.ElevDiffFt),
-			Payload:         rawPayload,
+			Payload:         optionalText(payload.RawText),
+			SameTime:        payload.SameTime,
+			CarriedOver:     payload.CarriedOver,
+			Held:            payload.Held,
 			SubjectRole:     r.SubjectRole,
 		})
 	}

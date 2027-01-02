@@ -313,17 +313,9 @@ func (w *JobWorker) finalize(
 			return err
 		}
 
-		evaluated, err := s.evaluateLoaded(inputs, prepared.reports)
+		evaluated, err := s.evaluateRun(txCtx, q, job, inputs, prepared.reports)
 		if err != nil {
 			return err
-		}
-		// only a refresh asks for nothing but new weather, so any other run writes what it got
-		if job.Trigger == TriggerRefresh {
-			in := buildEvalInput(inputs, prepared.reports, s.rules, s.maxStations)
-			// the error rolls the success back
-			if err = checkNewWeather(txCtx, q, job, evaluated, in); err != nil {
-				return err
-			}
 		}
 		snapshotID, raised, err := appendNextSnapshotTx(
 			txCtx,
@@ -351,32 +343,46 @@ func (w *JobWorker) finalize(
 	return sequence, err
 }
 
-// checkNewWeather returns errWeatherUnavailable when the flight shows a briefing which stays, as keepsBriefing decides.
-func checkNewWeather(
+// evaluateRun rates the reports of a run, with those of the shown briefing for the failed requests. It returns
+// errWeatherUnavailable when the flight shows a briefing which stays, as keepsBriefing decides.
+func (s *Service) evaluateRun(
 	ctx context.Context,
 	q *sqlc.Queries,
 	job sqlc.AppBriefingJob,
-	evaluated evaluatedFlight,
-	in EvalInput,
-) error {
+	inputs loadedEvalInputs,
+	reports []StationReportInput,
+) (evaluatedFlight, error) {
+	var shown *SnapshotDetail
 	row, err := q.GetLatestSnapshotByFlightID(ctx, sqlc.GetLatestSnapshotByFlightIDParams{
 		FlightID: job.FlightID,
 		UserID:   job.UserID,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+	if err == nil {
+		loaded, loadErr := loadSnapshotDetail(ctx, q, job.UserID, row)
+		if loadErr != nil {
+			return evaluatedFlight{}, fmt.Errorf("failed to load the shown briefing: %w", loadErr)
+		}
+		shown = &loaded
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return evaluatedFlight{}, fmt.Errorf("failed to load the shown briefing: %w", err)
 	}
+
+	rated := reports
+	if shown != nil {
+		rated = carryOver(*shown, reports, inputs.nowUTC, s.rules.MetarStaleAfterMin())
+		inputs.shown = shown
+	}
+	evaluated, err := s.evaluateLoaded(inputs, rated)
 	if err != nil {
-		return fmt.Errorf("failed to load the shown briefing: %w", err)
+		return evaluatedFlight{}, err
 	}
-	shown, err := loadSnapshotDetail(ctx, q, job.UserID, row)
-	if err != nil {
-		return fmt.Errorf("failed to load the shown briefing: %w", err)
+	// only a refresh asks for nothing but new weather, so any other run writes what it got. The rule compares what
+	// the run was answered, and the error rolls the success back
+	if job.Trigger == TriggerRefresh && shown != nil &&
+		keepsBriefing(*shown, evaluated, buildEvalInput(inputs, reports, s.rules, s.maxStations)) {
+		return evaluatedFlight{}, errWeatherUnavailable
 	}
-	if keepsBriefing(shown, evaluated, in) {
-		return errWeatherUnavailable
-	}
-	return nil
+	return evaluated, nil
 }
 
 func reloadInputs(

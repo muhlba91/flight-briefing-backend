@@ -55,6 +55,25 @@ The app shows a stored `green` as `purple` `stale` in these cases:
 
 A briefing from before an answered change of the departure time, aircraft, alternate or cruise settings is removed, not shown as `stale`.
 
+## Reports of a Failed Station
+
+A report whose request failed with an outage error, as listed [below](#refresh-during-a-weather-outage), is taken from the shown briefing and rated again. This holds for every run, not only a refresh. Any answer carries nothing: an unreadable or oversized one, one without a report, or one for another station.
+
+- A METAR is kept until it is `metar_stale_after_min` (90) minutes past its issue, a TAF until the end of its validity. A [replaced TAF](#replaced-taf) is carried in the same way and ends at the start of the newer one, or at its own end when the newer one cannot be trusted.
+- Its issue time and dates are judged as of that fetch, so a TAF from the future stays one.
+- It keeps the `fetched_at` of its fetch. Its input has status `ok` and `carried_over`, and the input summary says `LZZ1 METAR not fetched, earlier report used` instead of that all inputs are current.
+- The findings of a report fetched before the departure refresh window also end at the start of that window, and the flight is not `checked_in_time`.
+- An input holds its report and any further report of the same issue time, which are rated again with it. Other lines of an answer, such as an unreadable one, are not kept. So where the shown briefing lists any gap for the station and report type, whatever its status, the carried report bars `green`.
+
+Without a shown briefing, as after a [change of the flight](#changing-a-flight), nothing is carried. Nor is anything carried where the shown briefing held no usable report, also when its answer barred `green`.
+
+When a request for a station fails with such an error, no weather check which depended on that station rates better than on the shown briefing, or ends later, until that earlier rating would have expired:
+
+- A check depended on a station when it rests on a report of it, or when the shown briefing had no usable or only a carried report of it for the aerodrome.
+- Where the run rates the check better, the earlier finding stands as it was: rating, reason, values and `stale_at`. The reports it rests on stay listed, and one whose request failed is `carried_over`. An input listed again this way is `held`, as it is not the report of the station in this run: a later run neither carries it nor compares an answer with it. A gap is not listed again.
+- Where the run rates it the same or worse, its finding stands and takes the earlier `stale_at` if that is sooner. Each runway end takes the worse of both.
+- This holds over consecutive failures and ends at the earlier `stale_at`. A finding without one, as an `unknown` one, is held for `metar_stale_after_min` (90) minutes from its evaluation, which is then its `stale_at`, and does not start again while the request keeps failing.
+
 ## Refresh During a Weather Outage
 
 A refresh of a shown briefing fails with `weather_unavailable`, writes no snapshot and is not retried, when all of this holds:
@@ -62,7 +81,7 @@ A refresh of a shown briefing fails with `weather_unavailable`, writes no snapsh
 - At least one report fetch failed with an outage error, also a remembered one: the weather service could not be reached, answered with an error status or asked to wait, no request could start in time, or the fetch deadline passed.
 - No fetch failed with another error, such as unreadable text, another station or an answer above the size cap.
 - No answer of the run is news.
-- Nothing else the briefing was made with changed: departure time and window, also the window of the settings, aircraft and its data, cruise settings, also a briefing which records none, minima, stations and their category, also a removed pin, reference data with its state and end date, and rules version. Since it was evaluated, the departure window did not end and the use of a METAR did not change with the time left to departure or arrival.
+- Nothing else the briefing was made with changed: departure time and window, also the window of the settings, aircraft and its data, cruise settings, also a briefing which records none, minima, stations and their category, also a removed pin, reference data with its state and end date, and rules version. Since it was evaluated, the departure window did not end and the use of a METAR did not change with the time left to departure or arrival. A departure or quick check which is now within the refresh window is no change: the ratings of the shown briefing ended with its start, so keeping it never counts as a check.
 
 Each answer, cached or not, is compared per aerodrome and its role, station and report type with the input of the shown briefing. Of the two TAFs of a [replaced TAF](#replaced-taf), each answer is compared with the input which has its validity start, else the answer for the old one with the older input and the other with the newer input. It is no news in these cases:
 
@@ -70,9 +89,9 @@ Each answer, cached or not, is compared per aerodrome and its role, station and 
 - Its report differs and has an earlier issue time than a sound input.
 - It is empty, the input is sound and has a text, and the answer was fetched before it.
 
-An input is sound when its report was current, so neither stale nor `NIL` or `CNL`, and the briefing lists no missing input for its station and report type, as it does for a report from the future, with unconfirmed dates or next to a skipped one. Its report must also be read in full: without an unrecognized group and without a rated value reported with slashes, such as `/////KT`, `////`, `BKN///` or present weather `//`, and without fog which a change group or trend gives without a visibility. A METAR, the first group of a TAF and each `FM` group must give wind, visibility and sky, and a METAR also temperature and dew point. The TAFs of the station in the briefing must together cover the flight window of its aerodrome, from now while the window is running, also when the TAF of another station covers it.
+An input is sound when its report was current, so neither stale nor `NIL` or `CNL`, and not carried over, and the briefing lists no missing input for its station and report type, as it does for a report from the future, with unconfirmed dates or next to a skipped one. Its report must also be read in full: without an unrecognized group and without a rated value reported with slashes, such as `/////KT`, `////`, `BKN///` or present weather `//`, and without fog which a change group or trend gives without a visibility. A METAR, the first group of a TAF and each `FM` group must give wind, visibility and sky, and a METAR also temperature and dew point. The TAFs of the station in the briefing must together cover the flight window of its aerodrome, from now while the window is running, also when the TAF of another station covers it.
 
-Everything else is news. So is every answer which cannot be compared: where the briefing has no input or a `failed` one, or with a report which cannot be read, is skipped or shares its issue time with another one. An input holds no text of a `NIL` or `CNL` report, so such an answer is news unless its issue time is earlier than the one of a sound input. Only the stations which a briefing holds inputs for count, so none of an aerodrome which is not rated.
+Everything else is news. So is an answer with a report where the input is carried over, and every answer which cannot be compared: where the briefing has no input or a `failed` one, or with a report which cannot be read, is skipped or shares its issue time with another one. An input holds no text of a `NIL` or `CNL` report, so such an answer is news unless its issue time is earlier than the one of a sound input. Only the stations which a briefing holds inputs for count, so none of an aerodrome which is not rated.
 
 The rule is checked when the run ends. It does not apply to other runs, such as a first briefing or one after a change of the flight.
 
@@ -148,7 +167,7 @@ A new TAF is often issued before it starts. While the newest TAF of a station st
 - The old TAF rates up to the start of the new one, like the forecast before an `FM` group. No group of it which starts there or later rates, and no later part of a group which starts earlier. What cannot be read of it still counts. A new TAF which cannot be trusted, such as one from the future or without an issue time, replaces nothing: then the old one rates in full.
 - The new TAF rates from its start, so that the time shortly after the window is split between both.
 - Both cover the window together. A finding of the old one ends like one of the new one.
-- When the old TAF cannot be fetched or its answer cannot be read, the station and `taf` are `missing` in the missing inputs, `not_checked` says why, and no weather check rates `green`, except as in [Station Roles](#station-roles).
+- When the old TAF cannot be fetched and none is [carried over](#reports-of-a-failed-station), or its answer cannot be read, the station and `taf` are `missing` in the missing inputs, `not_checked` says why, and no weather check rates `green`, except as in [Station Roles](#station-roles).
 - When the service answers that no TAF is valid now, such as with no report, an ended one or `CNL`, the newest TAF alone leaves a part of the window uncovered. That gap is listed like any other below, and another TAF which covers the window can stand in.
 - In both cases the job progress shows the station as `partial`.
 
@@ -278,7 +297,7 @@ Destination and alternate are checked at their arrival time alone, not over the 
 
 `Finding.stale_at` is when the data behind a finding is overtaken. A weather check which rests on a current report ends at the earliest of these, whatever its color, unless it is `unknown` ([`adr/0027-a-rating-expires-when-its-data-is-overtaken.md`](adr/0027-a-rating-expires-when-its-data-is-overtaken.md)):
 
-- The next forecast is due: the first listed TAF issue after the newest TAF of the station, plus `taf_publication_delay_min` (50). It is the first whose time plus the delay is after the fetch, so an answer from the cache does not end later. A finding which rests on a TAF names it in `values.next_forecast_due_utc`. A station without listed issue times has no such end.
+- The next forecast is due: the first listed TAF issue after the newest TAF of the station, plus `taf_publication_delay_min` (50). It is the first whose time plus the delay is after the fetch, so an answer from the cache does not end later. An amendment, a correction or a TAF sent before the listed time counts as that issue only when it starts where the routine one would and, with `taf_validity_h`, ends no earlier. A finding which rests on a TAF names it in `values.next_forecast_due_utc`. A station without listed issue times has no such end.
 - The TAF ends (`valid_to`). With a [replaced TAF](#replaced-taf), findings of both take this end and the one before it from the new TAF.
 - A METAR which counts is too old: `min(issued_at + 90 min, scheduled_close_utc)` for scheduled stations, `issued_at + 90 min` for H24 stations (a METAR past this at evaluation time is `stale`). Within the departure refresh window a METAR which rates a departure or quick-check aerodrome counts here, also a clear one.
 - The departure refresh window starts (`etd_utc` minus the window), when the briefing was evaluated at or before that. This applies to every aerodrome. `stale_at` is then exactly that time. A finding which rests on a report names it in `values.departure_refresh_utc`, so that a client can recognize the cause.
@@ -289,7 +308,7 @@ A finding which rests on no report has none of the report ends. Notes and `dayli
 For a client which shows when a briefing runs out, the API computes two values on every read:
 
 - `earliest_stale_at` of a flight is the earliest `stale_at` of the weather checks of its latest snapshot. `daylight` and `unknown` checks are left out, and it is null when no check has such a deadline.
-- `checked_in_time` of a flight and of its snapshot is true when the briefing was evaluated at or after `etd_utc` minus the refresh window, with the departure time as it is at the read.
+- `checked_in_time` of a flight and of its snapshot is true when the briefing was evaluated at or after `etd_utc` minus the refresh window, with the departure time as it is at the read, and no report carried over by it was fetched before that.
 
 If any UTC day of a checked window falls outside `[valid_from, valid_to]` of the active reference seed, or if the seed is missing or disabled, `not_checked` records the gap. Seed-dependent checks (`crosswind`, `tailwind`, `daylight` and a `ceiling` from another station) then cap at `purple` `incomplete` at best, while `red`, `amber` and non-seed weather checks remain unaffected.
 

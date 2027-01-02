@@ -34,6 +34,13 @@ func endRatings(findings []Finding, wctx *aerodromeWeatherContext, in EvalInput)
 			continue
 		}
 		var nextDue time.Time
+		// a report carried from before the refresh window does not count as checked within it
+		if slices.ContainsFunc(inputs, func(input SnapshotInput) bool {
+			return input.CarriedOver && input.FetchedAt.Before(phaseStart)
+		}) {
+			f.StaleAt = minTimePtr(f.StaleAt, &phaseStart)
+			nameTime(f, valKeyDepartureRefresh, phaseStart)
+		}
 		for _, input := range inputs {
 			if input.Source == sourceTaf {
 				nextDue = endWithForecast(f, forecasts[*input.StationICAO], nextDue)
@@ -95,7 +102,11 @@ func forecastEnds(wctx *aerodromeWeatherContext, in EvalInput) map[string]foreca
 			fetchedAt = in.NowUTC
 		}
 		end := forecastEnd{validTo: taf.ValidToUTC.UTC()}
-		if due, ok := sr.Selected.Station.NextTafDue(datedTaf(taf, in.NowUTC), fetchedAt, wctx.tafDelay); ok {
+		if due, ok := sr.Selected.Station.NextTafDue(
+			datedTaf(taf, judgedAt(sr.TafCarried, fetchedAt, in.NowUTC)),
+			fetchedAt,
+			wctx.tafDelay,
+		); ok {
 			end.nextDue = due.UTC()
 		}
 		out[sr.Selected.Station.ICAO] = end

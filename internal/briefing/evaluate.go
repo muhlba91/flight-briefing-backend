@@ -84,6 +84,7 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 	if pastWindow {
 		capPastDepartureWindowFindings(allFindings)
 	}
+	allInputs = holdEarlier(in, allFindings, allInputs)
 
 	SortFindings(allFindings)
 	overall, aerodromes, deciding, err := rateFlight(in.Aerodromes, allFindings, pastWindow)
@@ -95,7 +96,7 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 	result := EvalResult{
 		Overall:       overall,
 		AutoDirection: overall,
-		InputsStatus:  buildInputsStatus(allFindings, missingItems, notChecked),
+		InputsStatus:  buildInputsStatus(allFindings, missingItems, notChecked, allInputs),
 		OldestInputAt: computeOldestInputAt(allInputs),
 		Computed:      buildComputedMetadata(in),
 		Inputs:        allInputs,
@@ -606,7 +607,18 @@ func buildInputsStatus(
 	findings []Finding,
 	missingItems []InputsStatusMissingItem,
 	notChecked []NotCheckedItem,
+	inputs []SnapshotInput,
 ) InputsStatus {
+	var carried []string
+	for _, input := range inputs {
+		if input.CarriedOver {
+			part := fmt.Sprintf("%s %s not fetched, earlier report used", *input.StationICAO,
+				strings.ToUpper(input.Source))
+			if !slices.Contains(carried, part) {
+				carried = append(carried, part)
+			}
+		}
+	}
 	laterPhaseCount := 0
 	for _, item := range notChecked {
 		if item.Reason == ReasonLaterPhase {
@@ -635,11 +647,11 @@ func buildInputsStatus(
 		DegradedChecks:  degraded,
 		MissingInputs:   missing,
 		LaterPhaseCount: laterPhaseCount,
-		Summary:         formatInputsStatusSummary(missing, laterPhaseCount),
+		Summary:         formatInputsStatusSummary(missing, carried, laterPhaseCount),
 	}
 }
 
-func formatInputsStatusSummary(missing []InputsStatusMissingItem, laterCount int) string {
+func formatInputsStatusSummary(missing []InputsStatusMissingItem, carried []string, laterCount int) string {
 	parts := make([]string, 0, len(missing)+1)
 	for _, m := range missing {
 		part := fmt.Sprintf("%s %s %s", m.Subject, strings.ToUpper(m.Source), strings.ReplaceAll(m.Status, "_", " "))
@@ -654,6 +666,7 @@ func formatInputsStatusSummary(missing []InputsStatusMissingItem, laterCount int
 			parts = append(parts, part)
 		}
 	}
+	parts = append(parts, carried...)
 	if len(parts) == 0 {
 		parts = append(parts, "All active weather inputs current")
 	}
