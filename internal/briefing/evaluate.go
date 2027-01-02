@@ -201,17 +201,19 @@ func unratedAerodromeGap(ad AerodromeEvalInput) (NotCheckedItem, InputsStatusMis
 		return aerodromeItem(ad, fmt.Sprintf(
 			"%s aerodrome (%s): outside verified reference data", label, ad.Aerodrome.ICAO,
 		), ReasonMissing), InputsStatusMissingItem{
-			Subject: ad.Aerodrome.ICAO,
-			Source:  sourceReference,
-			Status:  InputStatusMissing,
+			Subject:     ad.Aerodrome.ICAO,
+			Source:      sourceReference,
+			SubjectRole: &ad.Role,
+			Status:      InputStatusMissing,
 		}
 	}
 	return aerodromeItem(ad, fmt.Sprintf(
 		"%s aerodrome (%s): no arrival time, the aircraft has no usable cruise speed", label, ad.Aerodrome.ICAO,
 	), ReasonNotProvided), InputsStatusMissingItem{
-		Subject: ad.Aerodrome.ICAO,
-		Source:  sourceAircraft,
-		Status:  InputStatusNotProvided,
+		Subject:     ad.Aerodrome.ICAO,
+		Source:      sourceAircraft,
+		SubjectRole: &ad.Role,
+		Status:      InputStatusNotProvided,
 	}
 }
 
@@ -309,6 +311,9 @@ func evaluateAerodrome(
 	}
 	for i := range notChecked {
 		notChecked[i].Subject, notChecked[i].SubjectRole = &ad.Aerodrome.ICAO, &ad.Role
+	}
+	for i := range wctx.missingItems {
+		wctx.missingItems[i].SubjectRole = &ad.Role
 	}
 	return wctx.inputs, findings, notChecked, wctx.missingItems, nil
 }
@@ -644,7 +649,10 @@ func formatInputsStatusSummary(missing []InputsStatusMissingItem, laterCount int
 		if m.Substitute != nil && *m.Substitute != "" {
 			part += fmt.Sprintf(" (using %s)", *m.Substitute)
 		}
-		parts = append(parts, part)
+		// two aerodromes which share a station have an item each and name it once
+		if !slices.Contains(parts, part) {
+			parts = append(parts, part)
+		}
 	}
 	if len(parts) == 0 {
 		parts = append(parts, "All active weather inputs current")

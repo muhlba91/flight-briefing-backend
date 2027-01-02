@@ -1449,8 +1449,11 @@ type BriefingSnapshotDetail struct {
 	// Aerodromes departure, destination and alternate of a route briefing; missing for a quick check. An alternate which is the destination is not rated again and is left out
 	Aerodromes    *[]SnapshotAerodrome `json:"aerodromes,omitempty"`
 	AutoDirection Direction            `json:"auto_direction"`
-	Computed      *map[string]any      `json:"computed"`
-	CreatedAt     time.Time            `json:"created_at"`
+
+	// CheckedInTime true when the snapshot was evaluated no earlier than the departure time of the flight minus the refresh window, computed when it is read from the current departure time
+	CheckedInTime bool            `json:"checked_in_time"`
+	Computed      *map[string]any `json:"computed"`
+	CreatedAt     time.Time       `json:"created_at"`
 
 	// Deciding the aerodrome which sets the overall rating of a route briefing; null for a quick check
 	Deciding      *DecidingAerodrome  `json:"deciding"`
@@ -1758,7 +1761,10 @@ type FlightSummary struct {
 
 	// ChangedProfiles Profiles, cruise settings and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`, `cruise_settings`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
-	CreatedAt       time.Time       `json:"created_at"`
+
+	// CheckedInTime true when the latest snapshot was evaluated no earlier than the departure time minus the refresh window, computed when it is read from the current departure time; false without a snapshot
+	CheckedInTime bool      `json:"checked_in_time"`
+	CreatedAt     time.Time `json:"created_at"`
 
 	// Departure departure of a route flight, null for a quick check
 	Departure *RouteEnd `json:"departure"`
@@ -1767,7 +1773,10 @@ type FlightSummary struct {
 	Destination *RouteEnd `json:"destination"`
 
 	// EarliestGreenStaleAt earliest `stale_at` of the `green` check findings in the latest snapshot
-	EarliestGreenStaleAt    *time.Time          `json:"earliest_green_stale_at"`
+	EarliestGreenStaleAt *time.Time `json:"earliest_green_stale_at"`
+
+	// EarliestStaleAt earliest `stale_at` of the weather checks of the latest snapshot which have a rating other than `unknown`, so not of the daylight check; null when no check has a weather deadline
+	EarliestStaleAt         *time.Time          `json:"earliest_stale_at"`
 	EtdAfterMin             *int                `json:"etd_after_min"`
 	EtdBeforeMin            *int                `json:"etd_before_min"`
 	EtdUtc                  time.Time           `json:"etd_utc"`
@@ -1872,7 +1881,10 @@ type InputsStatusMissingItem struct {
 	Source     string      `json:"source"`
 	Status     InputStatus `json:"status"`
 	Subject    string      `json:"subject"`
-	Substitute *string     `json:"substitute"`
+
+	// SubjectRole what the aerodrome of `subject` is to the flight; left out for a gap of the reference data and in older briefings
+	SubjectRole *SubjectRole `json:"subject_role,omitempty"`
+	Substitute  *string      `json:"substitute"`
 }
 
 // MarkFlightRequest defines model for MarkFlightRequest.

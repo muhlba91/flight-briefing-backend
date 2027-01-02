@@ -32,6 +32,8 @@ type InputsStatusMissingItem struct {
 	Subject string `json:"subject"`
 	// Source is the source kind (metar, taf, reference, or aircraft).
 	Source string `json:"source"`
+	// SubjectRole is what the aerodrome of Subject is to the flight, nil for a gap of the reference data.
+	SubjectRole *string `json:"subject_role,omitempty"`
 	// Status is missing, stale, not_yet_available, failed, or not_provided.
 	Status string `json:"status"`
 	// ExpectedAt is the expected availability timestamp in UTC when known.
@@ -438,6 +440,9 @@ type SnapshotDetail struct {
 	CreatedAt time.Time
 	// Trigger is create, refresh, edit or scheduled.
 	Trigger string
+	// CheckedInTime is true when the snapshot was evaluated within the refresh window before the current departure
+	// time, or later.
+	CheckedInTime bool
 	// Overall is the overall snapshot direction.
 	Overall Direction
 	// AutoDirection is the automated check direction.
@@ -544,6 +549,12 @@ type FlightSummary struct {
 	OldestInputAt *time.Time
 	// EarliestGreenStaleAt is the earliest staleness deadline among green check findings in the latest snapshot.
 	EarliestGreenStaleAt *time.Time
+	// EarliestStaleAt is the earliest staleness deadline among the weather checks of the latest snapshot, nil without
+	// one.
+	EarliestStaleAt *time.Time
+	// CheckedInTime is true when the latest snapshot was evaluated within the refresh window before the current
+	// departure time, or later.
+	CheckedInTime bool
 	// HasExceedsRed is true when any finding in the latest snapshot sets exceeds_red.
 	HasExceedsRed bool
 	// Job is the newest briefing job of the flight in any state, or nil.

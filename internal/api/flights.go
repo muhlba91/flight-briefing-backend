@@ -762,6 +762,8 @@ func mapAPIFlightSummary(s briefing.FlightSummary) FlightSummary {
 		AutoDirection:           mapAPIDirectionPtr(s.AutoDirection),
 		OldestInputAt:           s.OldestInputAt,
 		EarliestGreenStaleAt:    s.EarliestGreenStaleAt,
+		EarliestStaleAt:         s.EarliestStaleAt,
+		CheckedInTime:           s.CheckedInTime,
 		HasExceedsRed:           s.HasExceedsRed,
 		BriefingJob:             mapAPIBriefingJob(s.Job),
 		Refreshing:              s.Refreshing,
@@ -836,11 +838,12 @@ func mapAPISnapshotDetail(s briefing.SnapshotDetail) BriefingSnapshotDetail {
 	missing := make([]InputsStatusMissingItem, 0, len(s.InputsStatus.MissingInputs))
 	for _, m := range s.InputsStatus.MissingInputs {
 		missing = append(missing, InputsStatusMissingItem{
-			Subject:    m.Subject,
-			Source:     m.Source,
-			Status:     InputStatus(m.Status),
-			ExpectedAt: m.ExpectedAt,
-			Substitute: m.Substitute,
+			Subject:     m.Subject,
+			Source:      m.Source,
+			SubjectRole: mapAPISubjectRole(m.SubjectRole),
+			Status:      InputStatus(m.Status),
+			ExpectedAt:  m.ExpectedAt,
+			Substitute:  m.Substitute,
 		})
 	}
 
@@ -868,6 +871,7 @@ func mapAPISnapshotDetail(s briefing.SnapshotDetail) BriefingSnapshotDetail {
 
 	aerodromes, deciding := mapAPISnapshotAerodromes(s)
 	return BriefingSnapshotDetail{
+		CheckedInTime: s.CheckedInTime,
 		Aerodromes:    aerodromes,
 		Deciding:      deciding,
 		Id:            s.ID,

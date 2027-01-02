@@ -140,7 +140,7 @@ func (w *JobWorker) CreateQuickCheck(
 		if _, _, sequence, createErr = w.queueJob(txCtx, q, userID, flight.ID, TriggerCreate); createErr != nil {
 			return createErr
 		}
-		detail, createErr = loadFlightDetailInTx(txCtx, q, userID, flight)
+		detail, createErr = loadFlightDetailInTx(txCtx, q, userID, flight, s.refreshWindow)
 		return createErr
 	})
 	if err != nil {
@@ -194,7 +194,7 @@ func (w *JobWorker) RefreshFlight(ctx context.Context, userID, flightID uuid.UUI
 			flight = *refreshed
 		}
 		var err error
-		detail, err = loadFlightDetailInTx(txCtx, q, userID, flight)
+		detail, err = loadFlightDetailInTx(txCtx, q, userID, flight, w.service.refreshWindow)
 		if replaced && err == nil && detail.Route != nil {
 			warnReplaced(detail.Route, lostCruiseSettingMessage)
 		}

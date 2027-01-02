@@ -263,6 +263,7 @@ func mapListedFlightSummary(r sqlc.ListFlightsByUserRow, regLabel *string) Fligh
 		Overall:                 unmarshalDirection(r.LatestSnapshotOverall),
 		AutoDirection:           unmarshalDirection(r.LatestSnapshotAutoDirection),
 		EarliestGreenStaleAt:    r.EarliestGreenStaleAt,
+		EarliestStaleAt:         r.EarliestStaleAt,
 		HasExceedsRed:           r.HasExceedsRed,
 		Sequence:                r.Sequence,
 		VersionFloor:            int(r.VersionFloor),
@@ -1162,7 +1163,7 @@ func (s *Service) loadFlightDetailTx(ctx context.Context, userID, flightID uuid.
 			return fmt.Errorf("failed to get flight: %w", getErr)
 		}
 		var loadErr error
-		detail, loadErr = loadFlightDetailInTx(txCtx, tq, userID, flight)
+		detail, loadErr = loadFlightDetailInTx(txCtx, tq, userID, flight, s.refreshWindow)
 		return loadErr
 	})
 	if err != nil {
@@ -1176,6 +1177,7 @@ func loadFlightDetailInTx(
 	q *sqlc.Queries,
 	userID uuid.UUID,
 	flight sqlc.AppFlight,
+	refreshWindow time.Duration,
 ) (FlightDetail, error) {
 	var regLabel *string
 	if flight.RegistrationID != nil {
@@ -1196,6 +1198,7 @@ func loadFlightDetailInTx(
 		if loadErr != nil {
 			return FlightDetail{}, loadErr
 		}
+		loaded.CheckedInTime = checkedInTime(loaded.Computed, flight.EtdUtc, refreshWindow)
 		latestSnap = &loaded
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return FlightDetail{}, fmt.Errorf("failed to load latest snapshot: %w", err)
@@ -2002,8 +2005,9 @@ func mapFlightSummary(
 		summary.Overall = &ov
 		summary.AutoDirection = &ad
 		summary.OldestInputAt = latest.OldestInputAt
+		summary.CheckedInTime = latest.CheckedInTime
 
-		var earliestGreen *time.Time
+		var earliestGreen, earliestWeather *time.Time
 		hasExceedsRed := false
 		for _, f := range latest.Findings {
 			if f.ExceedsRed {
@@ -2012,11 +2016,30 @@ func mapFlightSummary(
 			if f.Kind == KindCheck && f.Rating != nil && *f.Rating == RatingGreen && f.StaleAt != nil {
 				earliestGreen = minTimePtr(earliestGreen, f.StaleAt)
 			}
+			if hasWeatherDeadline(f) {
+				earliestWeather = minTimePtr(earliestWeather, f.StaleAt)
+			}
 		}
 		summary.EarliestGreenStaleAt = earliestGreen
+		summary.EarliestStaleAt = earliestWeather
 		summary.HasExceedsRed = hasExceedsRed
 	}
 	return summary
+}
+
+// hasWeatherDeadline reports whether a finding is a weather check whose rating can run out: daylight is no weather
+// check, and an unknown one rates nothing. The flight list query filters the same way.
+func hasWeatherDeadline(f Finding) bool {
+	return f.Kind == KindCheck && f.Rating != nil && *f.Rating != RatingUnknown &&
+		f.CheckCode != nil && *f.CheckCode != rules.CheckDaylight
+}
+
+// checkedInTime reports whether a briefing with these computed values was evaluated within the refresh window before
+// the departure, or later. A briefing without an evaluation time was not.
+func checkedInTime(computed map[string]any, etd time.Time, refreshWindow time.Duration) bool {
+	text, _ := computed["evaluated_at"].(string)
+	evaluatedAt, err := time.Parse(time.RFC3339, text)
+	return err == nil && !evaluatedAt.Before(etd.Add(-refreshWindow))
 }
 
 func encodeInputPayload(stationICAO, rawPayload *string) ([]byte, error) {
