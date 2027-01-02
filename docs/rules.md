@@ -26,6 +26,19 @@ Single-check merging (across stations, METAR and TAF groups, and candidate runwa
 
 Across checks, `auto_direction` and `overall` use the same 7-tier order with `UNKNOWN` placed between `AMBER (exceeds_red=true)` and `RED`. Awareness notes and planned (`later_phase`) unchecked items are excluded from overall aggregation. Findings sort in display order: `red`, `amber` (`exceeds_red: true`), `purple` `judgement` (`exceeds_red: true`), `unknown`, `amber`, `purple` `judgement`, `purple` `incomplete`, `green`, then `note`. Of equal rating, thunderstorm and freezing precipitation come first.
 
+## Reasons
+
+The app shows the reason of the deciding check as its headline, so a reason names its cause, its station and its time.
+
+- The source of a rating from a TAF group names the group and its hours, such as `(LZZ1 TAF, TEMPO 10-12Z)` or `(LZZ1 TAF, PROB30 TEMPO 12-15Z)`. A rating from the base forecast or from a METAR names none.
+- A group which left a visibility or a ceiling unknown follows the sentence: `Visibility group missing or unreadable at LZZ5 (LZZ5 METAR): ////`.
+
+Where a `green` is capped, these causes replace the values of the check, which stay in `values`:
+
+- A hazard without a check: `Hail (GR) reported at LZZ1, not rated`, and for a TAF `Squalls (SQ) forecast at LZZ1 (LZZ1 TAF, TEMPO 10-12Z), not rated`.
+- An unrecognized group: `Unrecognized group at LZZ1 (LZZ1 METAR): FOOBAR`.
+- A TAF for the window which is not out yet: `No TAF covers your window yet. Expected around 1115Z: refresh then.`, with `since` once that time has passed and `on 27 Dec` on another UTC date than the evaluation. An `unknown` check without any forecast says the same. Without a known time the wording stays as before.
+
 ## Stale in the App
 
 The app shows a stored `green` as `purple` `stale` in these cases:
@@ -223,7 +236,7 @@ While the own METAR or TAF is complete for a check, the METAR or TAF of another 
 - The own METAR is complete for a check when it counts, has no unrecognized group, its answer holds no line which is unreadable, from the future or of the same issue time, and it and its trends give the value: a readable sky for the ceiling, a visibility, present weather for thunderstorm and freezing precipitation, both temperatures for the dewpoint spread, and a direction or `VRB` with a speed for the wind checks.
 - The own TAF is complete for a check when its answer holds no TAF which is unreadable, from the future, without an issue time or of the same issue time, its own TAFs together cover the window, none has an unrecognized or corrupt group or one outside its validity, and every prevailing segment, `BECMG` change and change group over the window gives the value: a readable sky for the ceiling, a visibility, present weather for thunderstorm and freezing precipitation, and a direction or `VRB` with a speed for the wind checks. A change group has to give only what it changes. Shortly after the window the own TAF has to cover and give the value there too.
 - Each other station gives at most one note for its METAR and one for its TAFs, with the `note_id` `other_station_report` or `other_station_forecast`, while the own report of that kind is complete for any check.
-- A finding which a station pinned for its TAF decides, by METAR or TAF, holds `via_station`, `distance_nm` and `elev_diff_ft` in its `values`.
+- A check which a station other than the aerodrome decides, by METAR or TAF, holds `via_station`, `distance_nm` and `elev_diff_ft` in its `values`. Notes do not.
 
 ### Notes on Other Stations
 

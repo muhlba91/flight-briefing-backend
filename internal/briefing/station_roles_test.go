@@ -289,7 +289,7 @@ func TestEvaluate_AnUnreadableGroupOfATafStationBarsAnIncompleteOwnCheck(t *test
 
 	visibility := findCheck(t, res.Findings, "LZA1", rules.CheckVisibility)
 	assert.Equal(t, briefing.RatingPurple, *visibility.Rating)
-	assert.Contains(t, visibility.Reason, "unrecognized group in weather report")
+	assert.Regexp(t, `^Unrecognized group at LZT[0-9] \(LZT[0-9] METAR\): ABCDEF$`, visibility.Reason)
 	assert.Empty(t, greenWeatherChecks(res))
 }
 

@@ -86,6 +86,8 @@ func processOwnTaf(
 // also reports whether that is because a part of the report cannot be read or trusted.
 func capsApart(wctx *aerodromeWeatherContext, process func()) (string, bool) {
 	unknown, failed, replaced := wctx.hasUnknownTokens, wctx.failedCapReason, wctx.replacedCapReason
+	groups := wctx.unknownGroups
+	wctx.unknownGroups = nil
 	wctx.hasUnknownTokens, wctx.failedCapReason, wctx.replacedCapReason = false, "", ""
 	process()
 	reason := wctx.failedCapReason
@@ -93,6 +95,8 @@ func capsApart(wctx *aerodromeWeatherContext, process func()) (string, bool) {
 		reason = capReasonUnknownGroup
 	}
 	unread := reason != ""
+	wctx.otherUnknownGroups = append(wctx.otherUnknownGroups, wctx.unknownGroups...)
+	wctx.unknownGroups = groups
 	reason = cmp.Or(reason, wctx.replacedCapReason)
 	wctx.hasUnknownTokens, wctx.failedCapReason, wctx.replacedCapReason = unknown, failed, replaced
 	return reason, unread

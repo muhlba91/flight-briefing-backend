@@ -160,17 +160,22 @@ func earliest(a, b time.Time) time.Time {
 	return a
 }
 
-// tafHazards are the hazards without a check of the conditions of a TAF over the window.
-func tafHazards(eval weather.TafEvalResult) []string {
-	var hazards []string
+// tafHazards are the hazards without a check of the conditions of a TAF over the window, by forecast period.
+func tafHazards(eval weather.TafEvalResult) []hazardGroups {
+	var hazards []hazardGroups
+	add := func(period string, groups []string) {
+		if len(groups) > 0 {
+			hazards = append(hazards, hazardGroups{period: period, groups: groups})
+		}
+	}
 	for _, seg := range eval.PrevailingSegments {
 		if seg.Before != nil {
-			hazards = append(hazards, seg.Before.UnratedHazards()...)
+			add(seg.Period(), seg.Before.UnratedHazards())
 		}
-		hazards = append(hazards, seg.Elements.UnratedHazards()...)
+		add(seg.Period(), seg.Elements.UnratedHazards())
 	}
 	for _, group := range eval.OverlappingChangeGroups {
-		hazards = append(hazards, group.Elements.UnratedHazards()...)
+		add(group.Period(), group.Elements.UnratedHazards())
 	}
 	return hazards
 }

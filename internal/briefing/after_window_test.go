@@ -193,16 +193,17 @@ func TestEvaluate_TheWindAfterTheWindowKeepsTheRunwaysOfTheWindow(t *testing.T) 
 	for name, tc := range map[string]struct {
 		window, after []briefing.StationReportInput
 		source        string
+		via           string
 	}{
 		"the same report": {
 			[]briefing.StationReportInput{tafReport(now, own)},
 			[]briefing.StationReportInput{tafReport(now, own+later)},
-			"LZA1 TAF",
+			"LZA1 TAF, FM 1050Z", "",
 		},
 		"the report of another station": {
 			[]briefing.StationReportInput{tafReport(now, short), referenceTafReport(now, reference)},
 			[]briefing.StationReportInput{tafReport(now, short), referenceTafReport(now, reference+later)},
-			"LZA9 TAF",
+			"LZA9 TAF, FM 1050Z", "LZA9",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -219,7 +220,14 @@ func TestEvaluate_TheWindAfterTheWindowKeepsTheRunwaysOfTheWindow(t *testing.T) 
 
 			assert.Equal(t, briefing.RatingAmber, *after.Rating)
 			assert.Contains(t, after.Reason, "(after the window) ("+tc.source+")")
-			// the chosen runway, its components and every runway end stay those of the window
+			// the chosen runway, its components and every runway end stay those of the window, and the row names the
+			// station which decides after it
+			if tc.via != "" {
+				assert.Equal(t, tc.via, after.Values["via_station"])
+				for _, key := range []string{"via_station", "distance_nm", "elev_diff_ft"} {
+					delete(after.Values, key)
+				}
+			}
 			assert.Equal(t, window.Values, after.Values)
 		})
 	}
