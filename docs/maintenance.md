@@ -120,7 +120,7 @@ The attribution is not part of the content hash. Loading the cited edition again
 | `name`, `country` | yes | Non-empty station name and 2-letter uppercase ISO country code (`^[A-Z]{2}$`) |
 | `lat`, `lon`, `elevation_ft` | yes | Finite coordinates and station elevation |
 | `reports[]` | yes | Non-empty deduplicated subset of `metar`, `taf` and `speci` |
-| `hours` | no | Typed object with `metar` and/or `taf` sections (unknown keys rejected); `winter_utc` and `summer_utc` accept `H24`, `PPR` or `<start>-<end>` using `HH:MM`, `BCMT`, `SR`, `SS` or `ECET`; `interval_min` in 1 to 1440; `winter_periods_utc` entries as 4-digit strings; `taf.issue_utc` and `taf.issue_summer_utc` list the routine TAF issue times, unique and ascending: `"HHMM"` for every day, or `{at: "HHMM", days: mon_fri}` for Monday to Friday by the UTC date of the issue, see [`rules.md`](rules.md#days-without-a-forecast) |
+| `hours` | no | Typed object with `metar` and/or `taf` sections (unknown keys rejected); `winter_utc` and `summer_utc` accept `H24`, `PPR` or `<start>-<end>` using `HH:MM`, `BCMT`, `SR`, `SS` or `ECET`; `interval_min` in 1 to 1440; `winter_periods_utc` entries as 4-digit strings; `taf.issue_utc` and `taf.issue_summer_utc` list the routine TAF issue times, unique and ascending: `"HHMM"` for every day, or `{at: "HHMM", days: mon_fri, public_holidays: false}` with either or both further keys. `days: mon_fri` means Monday to Friday. `public_holidays: false` means not on public holidays and needs a `country` with a calendar, see [`rules.md`](rules.md#days-without-a-forecast) |
 | `taf_validity_h` | no | Positive standard TAF validity length in hours |
 
 #### `station_pins[]`
@@ -152,6 +152,7 @@ Every briefing snapshot pins the active reference seed in `app.snapshot_referenc
 - **In-place `edition_valid_to` updates and concurrency:** extending or shortening `edition_valid_to` on a cited edition is permitted in place because the canonical content hash excludes `edition_valid_to`. `seed` runs under an exclusive PostgreSQL transaction advisory lock (`pg_advisory_xact_lock`), while briefing snapshot persistence acquires `pg_advisory_xact_lock_shared` and verifies `enabled`, `status`, `current_version_id`, `hash` and `valid_to` before inserting `app.snapshot_reference`. A briefing job observing edition, hash or `valid_to` drift writes no snapshot and is queued again with the current seed state. When no attempt is left, it fails with `inputs_changed`.
 - **Fixing a cited edition (`-r2`):** to publish a data correction for an edition already cited by snapshots, bump `airac_edition` to a new identifier such as `<edition>-r2` and re-run `flight-briefing-backend seed --file <path>`. The revision is the number after a final `-r`, 1 without one.
 - **Rolling back (`--allow-older`):** by default, loading refuses a seed with an earlier `edition_valid_from` than the current edition and, with the same date, a lower revision of the same name or another edition which was loaded before. Pass `--allow-older` (or `SEED_ALLOW_OLDER=true`) only for an intentional rollback. To roll forward again to an edition with the same date, pass `--allow-older` again, as that edition was loaded before.
+- **Before rolling back the binary:** a binary which does not know `days` or `public_holidays` drops such issue times of a loaded seed, so ratings end later. Before the rollback, load an edition without `days` and `public_holidays`, with `--allow-older` when it is older than the current one.
 
 ### Checking a Seed File
 
@@ -170,6 +171,14 @@ DB_OWNER_URL=<url> flight-briefing-backend seed --check --file <path>
   - Never commit real national AIP data into the public repository.
   - Follow [Seed Immutability and Rollback](#seed-immutability-and-rollback) before editing a cited edition or rolling back to an older edition.
 - **What catches a mistake:** `flight-briefing-backend seed --file <path>` validates the YAML before writing anything inside an exclusive transaction advisory lock. It rejects a `status` other than `verified`, `!!binary` values, NUL characters in texts, integers outside the 32-bit range, an edition or runway designator longer than 64 bytes, unknown keys at every level (including `hours`), YAML aliases, files over 4 MiB, invalid country codes, missing `own_metar` or `own_taf` flags, malformed or out-of-band VHF frequencies, unclean ATS callsigns, invalid or empty `reports`, malformed `hours` schedules or intervals, non-finite or out-of-range coordinates, invalid runway designators, headings outside the 7-degree designator or 0.15-degree reciprocal tolerances, inconsistent declared distances, duplicate aerodromes, stations, runways or pins, missing cross-references, cited edition content mutations and unintended rollbacks.
+
+## Public Holidays
+
+The public holidays come from [`github.com/rickar/cal/v2`](https://github.com/rickar/cal), for the countries in `internal/weather/holidays.go`.
+
+- **Who updates it and when:** Renovate merges patch and minor updates of the library, which carry changes of holiday law, by itself. A maintainer reads the release notes afterwards for the listed countries.
+- **What to watch out for:** a holiday which the library lists but which became a working day drops a forecast which is issued. The library's list counts as given, without corrections of our own. A missing holiday only expects a forecast which does not come, such as Hungary's 24 December, which v2.1.38 lacks.
+- **What catches a mistake:** the seed check refuses `public_holidays: false` for a country without a calendar, and the holiday tests in `internal/weather` pin the 2027 holidays of each country. Only the maintainer catches a change of law which the library lacks.
 
 ## Synthetic Development Fixture (`deploy/dev/seed-fixture.yaml`)
 

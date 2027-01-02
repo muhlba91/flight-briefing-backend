@@ -1,6 +1,7 @@
-# the build needs the Go sources only
+# the build needs the Go sources and the notices only
 *
 !go.mod
 !go.sum
 !cmd
 !internal
+!THIRD_PARTY_NOTICES.md

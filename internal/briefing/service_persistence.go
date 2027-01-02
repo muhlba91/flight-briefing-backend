@@ -429,7 +429,7 @@ func (s *Service) loadAerodromeInput(
 		OwnMetar:    adRow.OwnMetar,
 		OwnTaf:      adRow.OwnTaf,
 	}
-	seedStations := mapSeedStations(bundle.stations)
+	seedStations := mapSeedStations(ctx, s.logger, bundle.stations)
 	validPins, missingPins := partitionStationPins(adRef.ICAO, mapStationPins(pinRows), seedStations)
 	return loadedAerodrome{
 		ref:     adRef,
@@ -603,7 +603,7 @@ func (s *Service) fetchAndParseStations(
 			reqs = append(reqs, weather.FetchRequest{
 				StationICAO: sel.Station.ICAO, Kind: weather.FetchKindTaf,
 				TafHours: sel.Station.Hours.Taf, TafValidityH: sel.Station.TafValidityH,
-				TafDelay: s.rules.TafPublicationDelay(),
+				TafDelay: s.rules.TafPublicationDelay(), Country: sel.Station.Country,
 			})
 			targets = append(targets, reqTarget{stationIdx: i, kind: sourceTaf})
 		}
@@ -1925,16 +1925,21 @@ func mapSeedRunways(rows []sqlc.ReferenceRunway) []crosswind.Runway {
 	return out
 }
 
-func mapSeedStations(rows []sqlc.ReferenceStation) []weather.Station {
+func mapSeedStations(ctx context.Context, logger *slog.Logger, rows []sqlc.ReferenceStation) []weather.Station {
 	out := make([]weather.Station, 0, len(rows))
 	for _, r := range rows {
 		var hours weather.StationHours
 		if len(r.Hours) > 0 {
-			_ = json.Unmarshal(r.Hours, &hours)
+			// what could be read stays
+			if err := json.Unmarshal(r.Hours, &hours); err != nil {
+				logger.ErrorContext(ctx, "failed to read station hours",
+					slog.String(logging.KeyStation, r.Icao), slog.Any(logging.KeyError, err))
+			}
 		}
 		out = append(out, weather.Station{
 			ICAO:         r.Icao,
 			Name:         r.Name,
+			Country:      r.Country,
 			Lat:          r.Lat,
 			Lon:          r.Lon,
 			ElevationFt:  int(r.ElevationFt),

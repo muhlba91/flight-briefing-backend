@@ -31,6 +31,7 @@ LABEL org.opencontainers.image.revision="${GITSHA}"
 
 USER 20000:20000
 COPY --from=builder --chmod=555 /out/flight-briefing-backend /opt/flight-briefing-backend
+COPY --chmod=444 THIRD_PARTY_NOTICES.md /opt/THIRD_PARTY_NOTICES.md
 
 EXPOSE 8080/tcp 9090/tcp
 

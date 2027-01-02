@@ -7,6 +7,7 @@ The backend combines live weather reports fetched on demand from the NOAA Aviati
 | NOAA Aviation Weather Center | METAR and TAF | <https://aviationweather.gov/> | [disclaimer](https://www.weather.gov/disclaimer), [API rules](https://aviationweather.gov/data/api/) | imply no endorsement or affiliation; stay below the request limit |
 | Reference file of the operator, for Austria compiled from the eAIP | aerodromes, runways, stations | <https://eaip.austrocontrol.at/> | on the same page | commercial use needs the prior written consent of Austro Control; name the origin with `attribution` |
 | SERA, Regulation (EU) No 923/2012, and AIP Austria ENR 1.2 | legal limits | <https://eur-lex.europa.eu/eli/reg_impl/2012/923/oj>, <https://eaip.austrocontrol.at/> | on the same pages | cite the edition checked in `limits.yaml` |
+| `github.com/rickar/cal/v2`, compiled into the server | public holidays, on which some stations issue no TAF | <https://github.com/rickar/cal> | [BSD-3-Clause](../THIRD_PARTY_NOTICES.md) | keep the notice with source and image |
 | SkyDemon route files | route import, exported and uploaded by the user; nothing is fetched | <https://www.skydemon.aero/> | [subscription terms](https://www.skydemon.aero/Store/subscriptionterms_1.htm) | use the output only for flight planning or navigation; other uses need written consent |
 
 Whether the stricter imprint of `austrocontrol.at` also covers the eAIP is unverified.

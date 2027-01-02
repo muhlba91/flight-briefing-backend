@@ -496,6 +496,8 @@ type Station struct {
 	ICAO string
 	// Name is the station display name.
 	Name string
+	// Country is the ISO 3166-1 alpha-2 code, whose public holidays apply to the issue times.
+	Country string
 	// Lat is the WGS-84 latitude in decimal degrees.
 	Lat float64
 	// Lon is the WGS-84 longitude in decimal degrees.
@@ -589,6 +591,8 @@ type FetchRequest struct {
 	TafHours *TafHours
 	// TafValidityH is the nominal TAF validity length of the station in hours, if any.
 	TafValidityH *int
+	// Country is the country of the station, whose public holidays apply to TafHours.
+	Country string
 	// TafDelay is how long after its issue time a TAF is due.
 	TafDelay time.Duration
 }
