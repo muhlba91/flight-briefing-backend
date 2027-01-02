@@ -412,7 +412,7 @@ func TestEvaluate_UncoveredTaf(t *testing.T) {
 			rep := ownReport(t, now, "", taf)
 			validity := 3
 			rep.Selected.Station.TafValidityH = &validity
-			rep.Selected.Station.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0915", "1115", "1215"}}
+			rep.Selected.Station.Hours.Taf = &weather.TafHours{IssueUTC: dailyIssues("0915", "1115", "1215")}
 			res := evaluateRole(t, briefing.RoleQuickCheck, now, etd, rep)
 			want := item
 			if taf == ended {

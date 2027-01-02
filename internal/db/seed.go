@@ -210,14 +210,14 @@ type seedMetarHours struct {
 }
 
 type seedTAFHours struct {
-	WinterUTC        *string         `json:"winter_utc,omitempty"         yaml:"winter_utc"`
-	SummerUTC        *string         `json:"summer_utc,omitempty"         yaml:"summer_utc"`
-	WinterPeriodsUTC []string        `json:"winter_periods_utc,omitempty" yaml:"winter_periods_utc"`
-	IssueUTC         []string        `json:"issue_utc,omitempty"          yaml:"issue_utc"`
-	IssueSummerUTC   []string        `json:"issue_summer_utc,omitempty"   yaml:"issue_summer_utc"`
-	ValidityNote     *string         `json:"validity_note,omitempty"      yaml:"validity_note"`
-	Note             *string         `json:"note,omitempty"               yaml:"note"`
-	explicitNullKeys map[string]bool `json:"-"                            yaml:"-"`
+	WinterUTC        *string            `json:"winter_utc,omitempty"         yaml:"winter_utc"`
+	SummerUTC        *string            `json:"summer_utc,omitempty"         yaml:"summer_utc"`
+	WinterPeriodsUTC []string           `json:"winter_periods_utc,omitempty" yaml:"winter_periods_utc"`
+	IssueUTC         []weather.TafIssue `json:"issue_utc,omitempty"          yaml:"issue_utc"`
+	IssueSummerUTC   []weather.TafIssue `json:"issue_summer_utc,omitempty"   yaml:"issue_summer_utc"`
+	ValidityNote     *string            `json:"validity_note,omitempty"      yaml:"validity_note"`
+	Note             *string            `json:"note,omitempty"               yaml:"note"`
+	explicitNullKeys map[string]bool    `json:"-"                            yaml:"-"`
 }
 
 type seedStationHours struct {
@@ -1285,10 +1285,10 @@ func validateTAFHours(icao string, t *seedTAFHours) error {
 				ErrInvalidSeedData, p, icao)
 		}
 	}
-	for key, issues := range map[string][]string{"issue_utc": t.IssueUTC, "issue_summer_utc": t.IssueSummerUTC} {
+	for key, issues := range map[string][]weather.TafIssue{"issue_utc": t.IssueUTC, "issue_summer_utc": t.IssueSummerUTC} {
 		if !areIssueTimes(issues) {
-			return fmt.Errorf("%w: hours.taf.%s on station %q needs unique, ascending HHMM times",
-				ErrInvalidSeedData, key, icao)
+			return fmt.Errorf("%w: hours.taf.%s on station %q needs unique, ascending HHMM times, with days %q or none",
+				ErrInvalidSeedData, key, icao, weather.TafDaysMonFri)
 		}
 	}
 	if t.ValidityNote != nil && strings.TrimSpace(*t.ValidityNote) == "" {
@@ -1368,13 +1368,17 @@ func allASCIIDigits(s string) bool {
 	return true
 }
 
-// areIssueTimes reports whether every entry is a clock time of the form HHMM, each later than the one before.
-func areIssueTimes(issues []string) bool {
+// areIssueTimes reports whether every entry has a clock time of the form HHMM, each later than the one before, and
+// known days.
+func areIssueTimes(issues []weather.TafIssue) bool {
 	for i, issue := range issues {
-		if _, err := time.Parse(weather.TafIssueLayout, issue); err != nil || !isFourDigits(issue) {
+		if _, err := time.Parse(weather.TafIssueLayout, issue.At); err != nil || !isFourDigits(issue.At) {
 			return false
 		}
-		if i > 0 && issue <= issues[i-1] {
+		if issue.Days != "" && issue.Days != weather.TafDaysMonFri {
+			return false
+		}
+		if i > 0 && issue.At <= issues[i-1].At {
 			return false
 		}
 	}

@@ -64,6 +64,6 @@ grep -q '"status":"missing"' <<< "$status_before"
   "$image" seed --file /seed-fixture.yaml
 
 status_after="$(curl --fail --silent --max-time 5 "http://127.0.0.1:${internal_port}/status")"
-grep -q '"edition":"261225-dev-r2"' <<< "$status_after"
+grep -q '"edition":"261225-dev-r3"' <<< "$status_after"
 metrics_body="$(curl --fail --silent --max-time 5 "http://127.0.0.1:${internal_port}/metrics")"
 grep -q 'http_requests_total' <<< "$metrics_body"

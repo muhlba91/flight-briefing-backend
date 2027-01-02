@@ -159,7 +159,7 @@ func TestLoadSeedBytes_Validation(t *testing.T) {
 source: seed
 origin: seed
 status: verified
-airac_edition: "261225-dev-r2"
+airac_edition: "261225-dev-r3"
 edition_valid_from: "2026-12-25"
 edition_valid_to: "2999-12-31"
 aerodromes:
@@ -178,7 +178,7 @@ aerodromes:
 	})
 
 	const (
-		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r2\"\n" +
+		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r3\"\n" +
 			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2999-12-31\"\n"
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
@@ -216,7 +216,7 @@ source: seed
 origin: seed
 status: verified
 verified_by_owner: "2026-12-19"
-airac_edition: "261225-dev-r2"
+airac_edition: "261225-dev-r3"
 edition_valid_from: "2026-12-25"
 edition_valid_to: "2999-12-31"
 edition_note: Synthetic provenance note
@@ -238,7 +238,7 @@ aerodromes:
     mag_var_annual_change_deg: 0.1
     ad2_effective_date: "24 DEC 2026"
     ad2_amdt: "AMDT 1"
-    airac_edition: "261225-dev-r2"
+    airac_edition: "261225-dev-r3"
     ad2_pages: 2
     own_metar: true
     own_taf: false
@@ -287,7 +287,7 @@ station_pins:
 	}{
 		{
 			name: "wrong source",
-			doc: "source: ingest\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r2\"\n" +
+			doc: "source: ingest\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r3\"\n" +
 				"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2999-12-31\"\n" +
 				validAD + validRunway + validStation + validPin,
 		},
@@ -299,7 +299,7 @@ station_pins:
 		},
 		{
 			name: "valid_from after valid_to",
-			doc: "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r2\"\n" +
+			doc: "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r3\"\n" +
 				"edition_valid_from: \"3000-02-01\"\nedition_valid_to: \"2999-12-31\"\n" +
 				validAD + validRunway + validStation + validPin,
 		},
@@ -712,7 +712,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	summary, err := db.LoadSeedFile(ctx, ownerURL, seedFixturePath(), db.SeedOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, db.SeedSummary{
-		Edition:     "261225-dev-r2",
+		Edition:     "261225-dev-r3",
 		ValidFrom:   "2026-12-25",
 		ValidTo:     "2999-12-31",
 		Aerodromes:  3,
@@ -750,7 +750,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 	assert.True(t, manifest.Enabled)
 	assert.Equal(t, "ok", manifest.Status)
 	require.NotNil(t, manifest.Edition)
-	assert.Equal(t, "261225-dev-r2", *manifest.Edition)
+	assert.Equal(t, "261225-dev-r3", *manifest.Edition)
 	require.NotNil(t, manifest.ValidFrom)
 	require.NotNil(t, manifest.ValidTo)
 	assert.Equal(t, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC), manifest.ValidFrom.UTC())
@@ -785,7 +785,7 @@ func TestMigrationsAndSeed_Idempotent(t *testing.T) {
 
 	// loading a newer edition switches source_manifest.current_version_id while preserving the previous version
 	nextEditionYAML := strings.NewReplacer(
-		`airac_edition: "261225-dev-r2"`, `airac_edition: "270121-dev"`,
+		`airac_edition: "261225-dev-r3"`, `airac_edition: "270121-dev"`,
 		`edition_valid_from: "2026-12-25"`, `edition_valid_from: "2027-01-21"`,
 		`edition_valid_to: "2999-12-31"`, `edition_valid_to: "2027-02-17"`,
 	).Replace(string(fixtureBytes))
@@ -994,7 +994,7 @@ func TestStationPins_DefaultsAreReadLive(t *testing.T) {
 
 	// a new edition with another default reaches both users
 	changed := replaceSeed(t, string(fixtureBytes),
-		`airac_edition: "261225-dev-r2"`, `airac_edition: "261225-dev-r3"`,
+		`airac_edition: "261225-dev-r3"`, `airac_edition: "261225-dev-r4"`,
 		"aerodrome_icao: LZZ3\n    station_icao: LZZ9", "aerodrome_icao: LZZ3\n    station_icao: LZZ8",
 	)
 	_, err = db.LoadSeedBytes(ctx, ownerPool, []byte(changed), db.SeedOptions{})
@@ -1059,7 +1059,7 @@ func TestLoadSeed_RefusesOlderEditionUnlessAllowed(t *testing.T) {
 	fixtureBytes, err := os.ReadFile(seedFixturePath())
 	require.NoError(t, err)
 	newerYAML := strings.NewReplacer(
-		`airac_edition: "261225-dev-r2"`, `airac_edition: "270121-dev"`,
+		`airac_edition: "261225-dev-r3"`, `airac_edition: "270121-dev"`,
 		`edition_valid_from: "2026-12-25"`, `edition_valid_from: "2027-01-21"`,
 		`edition_valid_to: "2999-12-31"`, `edition_valid_to: "2027-02-17"`,
 	).Replace(string(fixtureBytes))
@@ -1070,7 +1070,7 @@ func TestLoadSeed_RefusesOlderEditionUnlessAllowed(t *testing.T) {
 	// loading older edition without AllowOlder fails and preserves the active edition
 	_, err = db.LoadSeedBytes(ctx, ownerPool, fixtureBytes, db.SeedOptions{AllowOlder: false})
 	require.ErrorIs(t, err, db.ErrOlderSeedEdition)
-	assert.Contains(t, err.Error(), "261225-dev-r2")
+	assert.Contains(t, err.Error(), "261225-dev-r3")
 	assert.Contains(t, err.Error(), "270121-dev")
 	assert.Contains(t, err.Error(), "2026-12-25")
 	assert.Contains(t, err.Error(), "2027-01-21")
@@ -1084,12 +1084,12 @@ func TestLoadSeed_RefusesOlderEditionUnlessAllowed(t *testing.T) {
 	// loading older edition with AllowOlder succeeds and switches the active edition
 	rollbackSummary, err := db.LoadSeedBytes(ctx, ownerPool, fixtureBytes, db.SeedOptions{AllowOlder: true})
 	require.NoError(t, err)
-	assert.Equal(t, "261225-dev-r2", rollbackSummary.Edition)
+	assert.Equal(t, "261225-dev-r3", rollbackSummary.Edition)
 
 	manifestAfter, err := queries.GetSourceManifestWithVersion(ctx, "seed")
 	require.NoError(t, err)
 	require.NotNil(t, manifestAfter.Edition)
-	assert.Equal(t, "261225-dev-r2", *manifestAfter.Edition)
+	assert.Equal(t, "261225-dev-r3", *manifestAfter.Edition)
 }
 
 func TestLoadSeed_RefusesReplacedEditionUnlessAllowed(t *testing.T) {
@@ -1097,7 +1097,7 @@ func TestLoadSeed_RefusesReplacedEditionUnlessAllowed(t *testing.T) {
 	ownerPool, _, fixture := setupSeedCheckTest(ctx, t)
 
 	edition := func(name string) []byte {
-		return []byte(replaceSeed(t, fixture, `airac_edition: "261225-dev-r2"`, `airac_edition: "`+name+`"`))
+		return []byte(replaceSeed(t, fixture, `airac_edition: "261225-dev-r3"`, `airac_edition: "`+name+`"`))
 	}
 	steps := []struct {
 		edition string
@@ -1701,7 +1701,7 @@ func TestFindingNoteRatingAndFlightQueries(t *testing.T) {
 	_, err = queries.CreateSnapshotReference(ctx, sqlc.CreateSnapshotReferenceParams{
 		ID: uuid.Must(uuid.NewV7()), SnapshotID: snap1.ID,
 		Kind: "reference", RefID: seedVersion.CurrentVersionID,
-		Label: "seed 261225-dev-r2", Hash: *seedVersion.Hash,
+		Label: "seed 261225-dev-r3", Hash: *seedVersion.Hash,
 	})
 	require.NoError(t, err)
 
@@ -1883,7 +1883,7 @@ func TestReferenceVersionPinnedQueriesAndFlightListSummary(t *testing.T) {
 	require.NotNil(t, seedState.CurrentVersionID)
 	assert.Equal(t, versionID, *seedState.CurrentVersionID)
 	require.NotNil(t, seedState.Edition)
-	assert.Equal(t, "261225-dev-r2", *seedState.Edition)
+	assert.Equal(t, "261225-dev-r3", *seedState.Edition)
 	require.NotNil(t, seedState.Hash)
 	assert.Equal(t, *seedVersion.Hash, *seedState.Hash)
 	require.NotNil(t, seedState.ValidFrom)

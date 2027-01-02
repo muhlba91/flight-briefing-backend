@@ -22,7 +22,7 @@ const (
 func expiryReport(t *testing.T, fetched time.Time, metar, taf string) briefing.StationReportInput {
 	t.Helper()
 	st := validityStation("LZA1")
-	st.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0515", "0815", "1115", "1415", "1715"}}
+	st.Hours.Taf = &weather.TafHours{IssueUTC: dailyIssues("0515", "0815", "1115", "1415", "1715")}
 	return makeStationReport(t, st, weather.StationCategoryOwn, 0, 0, 0, fetched, metar, taf)
 }
 
@@ -222,4 +222,13 @@ func TestEvaluate_TafFromTheFutureIsNoIssue(t *testing.T) {
 		}
 		assert.Equal(t, []time.Time{atClock(8, 15)}, expected)
 	})
+}
+
+// dailyIssues are issue times which apply on every day.
+func dailyIssues(times ...string) []weather.TafIssue {
+	var out []weather.TafIssue
+	for _, at := range times {
+		out = append(out, weather.TafIssue{At: at})
+	}
+	return out
 }

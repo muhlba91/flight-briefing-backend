@@ -305,7 +305,7 @@ func (f *handoverFetcher) FetchBatch(
 func TestFetchAndParseStations_AsksForTheReplacedTaf(t *testing.T) {
 	t.Parallel()
 
-	hours := &weather.TafHours{IssueUTC: []string{"0815"}}
+	hours := &weather.TafHours{IssueUTC: dailyIssues("0815")}
 	station := weather.SelectedStation{Station: weather.Station{
 		ICAO: "LZA1", Reports: []string{"taf"}, Hours: weather.StationHours{Taf: hours},
 	}}
@@ -609,7 +609,7 @@ func TestEvaluate_NotYetValidTafCountsAsCovered(t *testing.T) {
 	validity := 9
 	st := validityStation("LZA1")
 	st.TafValidityH = &validity
-	st.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0515", "0815", "1115", "1415"}}
+	st.Hours.Taf = &weather.TafHours{IssueUTC: dailyIssues("0515", "0815", "1115", "1415")}
 	rep := replacedBy(
 		t,
 		makeStationReport(t, st, weather.StationCategoryOwn, 0, 0, 0, now, "", newClear),

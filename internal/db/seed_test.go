@@ -21,8 +21,8 @@ import (
 func TestCanonicalSeedHash_MatchesPinnedFixtureDigest(t *testing.T) {
 	t.Parallel()
 
-	// Pinned to the canonical SHA-256 digest of edition 261225-dev-r2 of deploy/dev/seed-fixture.yaml.
-	const pinnedFixtureSHA256 = "33b2f29962e2c8e79e71ee0ddc9228b11e6bb350a2a37c4d064f97fc555cfa47"
+	// Pinned to the canonical SHA-256 digest of edition 261225-dev-r3 of deploy/dev/seed-fixture.yaml.
+	const pinnedFixtureSHA256 = "e0e6b8be071ca62521b49c958122eb2c66f710280a28799521f135ae8c6bbab8"
 
 	fixtureBytes, err := os.ReadFile(seedFixturePath())
 	require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestLoadSeedBytes_HardenedValidation(t *testing.T) {
 	t.Parallel()
 
 	const (
-		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r2\"\n" +
+		validHeader = "source: seed\norigin: seed\nstatus: verified\nairac_edition: \"261225-dev-r3\"\n" +
 			"edition_valid_from: \"2026-12-25\"\nedition_valid_to: \"2999-12-31\"\n"
 		validAD = "aerodromes:\n" +
 			"  - {icao: LZZ1, name: Alpha, country: ZZ, ad_category: SRY, " +
@@ -679,8 +679,8 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 	mutatedYAML := strings.Replace(fixtureYAML, "name: Alpha Airfield", "name: Alpha Modified", 1)
 	_, err = db.LoadSeedBytes(ctx, ownerPool, []byte(mutatedYAML), db.SeedOptions{})
 	require.ErrorIs(t, err, db.ErrSeedEditionImmutable)
-	assert.Contains(t, err.Error(), "261225-dev-r2")
-	assert.Contains(t, err.Error(), "261225-dev-r2-r2")
+	assert.Contains(t, err.Error(), "261225-dev-r3")
+	assert.Contains(t, err.Error(), "261225-dev-r3-r2")
 
 	// verify database was not mutated
 	adAfterRefusal, err := queries.GetCurrentSeedAerodromeByICAO(ctx, "LZZ1")
@@ -732,14 +732,14 @@ func TestLoadSeed_EditionImmutability(t *testing.T) {
 	assert.Equal(t, initialAerodromeIDs, querySeedAerodromeIDs(ctx, t, ownerPool, initialVersionID))
 	assert.Equal(t, initialRunwayIDs, querySeedRunwayIDs(ctx, t, ownerPool, initialVersionID))
 
-	// 3. loading a new edition (261225-dev-r3) with changed content succeeds while preserving old version
+	// 3. loading a new edition (261225-dev-r4) with changed content succeeds while preserving old version
 	newEditionYAML := strings.NewReplacer(
-		`airac_edition: "261225-dev-r2"`, `airac_edition: "261225-dev-r3"`,
+		`airac_edition: "261225-dev-r3"`, `airac_edition: "261225-dev-r4"`,
 		"name: Alpha Airfield", "name: Alpha Revised",
 	).Replace(fixtureYAML)
 	newSummary, err := db.LoadSeedBytes(ctx, ownerPool, []byte(newEditionYAML), db.SeedOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, "261225-dev-r3", newSummary.Edition)
+	assert.Equal(t, "261225-dev-r4", newSummary.Edition)
 
 	afterNewEdition, err := queries.GetCurrentSeedVersion(ctx)
 	require.NoError(t, err)
@@ -812,7 +812,7 @@ func citeCurrentSeed(ctx context.Context, t *testing.T, appPool *pgxpool.Pool) {
 		SnapshotID: snapID,
 		Kind:       "reference",
 		RefID:      version.CurrentVersionID,
-		Label:      "seed 261225-dev-r2",
+		Label:      "seed 261225-dev-r3",
 		Hash:       *version.Hash,
 	})
 	require.NoError(t, err)
@@ -901,6 +901,39 @@ station_pins:
 			t.Parallel()
 
 			_, err := db.LoadSeedBytes(context.Background(), nil, []byte(line+body), db.SeedOptions{})
+			require.ErrorIs(t, err, db.ErrInvalidSeedData)
+		})
+	}
+}
+
+func TestCanonicalSeedHash_TafIssueDays(t *testing.T) {
+	t.Parallel()
+
+	hash := func(entry string) string {
+		got, err := db.CanonicalSeedHash([]byte(tafHoursSeed("{winter_utc: H24, issue_utc: [" + entry +
+			"], issue_summer_utc: [\"0715\"]}")))
+		require.NoError(t, err)
+		return got
+	}
+	// the hash of this seed before an issue time could carry days
+	const plain = "eed6236cb36cfb59f119896267e7b426be45ae7a5c7b11d7648a7ec099dbbf3a"
+
+	assert.Equal(t, plain, hash(`"0815"`))
+	assert.Equal(t, plain, hash(`{at: "0815"}`), "an object without further keys")
+	assert.NotEqual(t, plain, hash(`{at: "0815", days: mon_fri}`))
+}
+
+func TestLoadSeedBytes_TafIssueDays(t *testing.T) {
+	t.Parallel()
+
+	for name, list := range map[string]string{
+		"unknown days": `[{at: "0815", days: sat}]`, "unknown key": `[{at: "0815", day: mon_fri}]`,
+		"no time":             `[{days: mon_fri}]`,
+		"the same time twice": `["0815", {at: "0815", days: mon_fri}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := db.CanonicalSeedHash([]byte(tafHoursSeed("{issue_utc: " + list + "}")))
 			require.ErrorIs(t, err, db.ErrInvalidSeedData)
 		})
 	}

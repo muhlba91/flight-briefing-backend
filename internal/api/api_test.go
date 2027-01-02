@@ -295,7 +295,7 @@ func TestAPI_EndToEnd(t *testing.T) {
 	assert.Equal(t, "csrf-token-a", meOK.CsrfToken)
 	assert.False(t, meOK.HasUnverifiedAircraft)
 	require.NotNil(t, meOK.DefaultSeedEdition)
-	assert.Equal(t, "261225-dev-r2", *meOK.DefaultSeedEdition)
+	assert.Equal(t, "261225-dev-r3", *meOK.DefaultSeedEdition)
 	assert.Equal(t, api.DefaultSeedStatusOk, meOK.DefaultSeedStatus)
 
 	pinsResp, err := h.ListStationPins(ctxA, api.ListStationPinsRequestObject{})
@@ -309,7 +309,7 @@ func TestAPI_EndToEnd(t *testing.T) {
 	adListOK, ok := adListResp.(api.ListAerodromes200JSONResponse)
 	require.True(t, ok)
 	assert.Len(t, adListOK.Items, 3)
-	assert.Equal(t, "261225-dev-r2", adListOK.Reference.Edition)
+	assert.Equal(t, "261225-dev-r3", adListOK.Reference.Edition)
 	assert.Equal(t, api.DefaultSeedStatusOk, adListOK.Reference.DefaultSeedStatus)
 
 	lzz1Resp, err := h.GetAerodrome(ctxA, api.GetAerodromeRequestObject{Icao: "lzz1"})
@@ -1013,7 +1013,7 @@ weight_and_balance:
 	require.True(t, ok)
 	assert.Equal(t, "seed", sysOK.Seed.Source)
 	require.NotNil(t, sysOK.Seed.Edition)
-	assert.Equal(t, "261225-dev-r2", *sysOK.Seed.Edition)
+	assert.Equal(t, "261225-dev-r3", *sysOK.Seed.Edition)
 }
 
 func TestAPI_PerRevisionAircraftIdentityAndDiffs(t *testing.T) {

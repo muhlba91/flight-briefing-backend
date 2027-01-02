@@ -154,7 +154,10 @@ func TestExpectedTaf(t *testing.T) {
 			t.Parallel()
 			st := validityStation("LZA1")
 			st.TafValidityH = &tc.validity
-			st.Hours.Taf = &weather.TafHours{IssueUTC: tc.issues, IssueSummerUTC: tc.summer}
+			st.Hours.Taf = &weather.TafHours{
+				IssueUTC:       dailyIssues(tc.issues...),
+				IssueSummerUTC: dailyIssues(tc.summer...),
+			}
 
 			ahead, issue := briefing.ExpectedTafForTest(st, tc.newest, tc.from, tc.to, tc.now)
 
@@ -193,7 +196,7 @@ func TestEvaluate_TafExpectedAtIssue(t *testing.T) {
 			rep := ownReport(t, at, "", tc.raw)
 			validity := 9
 			rep.Selected.Station.TafValidityH = &validity
-			rep.Selected.Station.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0815", "1115"}}
+			rep.Selected.Station.Hours.Taf = &weather.TafHours{IssueUTC: dailyIssues("0815", "1115")}
 
 			res := evaluateRole(t, briefing.RoleQuickCheck, at, utcTime(2026, time.December, 26, 14, 0), rep)
 

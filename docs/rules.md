@@ -317,6 +317,10 @@ A forecast is overdue when the last listed issue which is due, its time plus the
 - A [carried](#reports-of-a-failed-station) TAF counts as of its fetch.
 - A station without listed issue times has no note.
 
+### Days Without a Forecast
+
+A listed issue time applies every day, or with `days: mon_fri` from Monday to Friday, by the UTC date of the issue. On a day on which it does not apply, that forecast is neither expected nor overdue nor the next one due: the end of a rating moves to the next issue which applies, at the latest to the end of the TAF. Ratings do not change. A TAF gap is `not_yet_available` only when the next issue which applies serves the window, else it is `missing`. Issues are searched over 14 days.
+
 For a client which shows when a briefing runs out, the API computes two values on every read:
 
 - `earliest_stale_at` of a flight is the earliest `stale_at` of the weather checks of its latest snapshot. `daylight` and `unknown` checks are left out, and it is null when no check has such a deadline.

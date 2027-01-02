@@ -114,6 +114,8 @@ const (
 
 	// TafIssueLayout is the form of a listed TAF issue time, HHMM in UTC.
 	TafIssueLayout = "1504"
+	// TafDaysMonFri limits a listed TAF issue time to Monday to Friday.
+	TafDaysMonFri = "mon_fri"
 	// MaxIssueLead is how far after the current time the issue time of a report may be, to allow for clock differences.
 	MaxIssueLead = 10 * time.Minute
 	// MaxTafValidityLead is how far after its issue time, or after the current time, the validity of a TAF may start.
@@ -235,8 +237,8 @@ const (
 	metarTrendValidityH     = 2
 	outOfValidityFMSpan     = 24 * time.Hour
 	day                     = 24 * time.Hour
-	// tafIssueHorizon is how far ahead the next listed issue is looked for.
-	tafIssueHorizon = 2 * day
+	// tafIssueHorizon is how far the next and the last listed issue are looked for, over days without one.
+	tafIssueHorizon = 14 * day
 	// tafEarlyIssue is how long before its listed time a TAF may be sent to count as that issue.
 	tafEarlyIssue   = 30 * time.Minute
 	metricLabelKind = "kind"
