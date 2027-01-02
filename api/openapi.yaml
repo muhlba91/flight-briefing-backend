@@ -3700,6 +3700,8 @@ components:
             `station_icao` and `distance_nm`.
             The note with `note_id` `overdue_forecast` says that the forecast after a rated one has not arrived when it
             was due; for a station other than the aerodrome it has `station_icao` and `distance_nm`.
+            The note with `note_id` `off_day_forecast` names the next expected forecast of a station which does not issue
+            before it; for a station other than the aerodrome it has `station_icao` and `distance_nm`.
             The note with `note_id` `after_window_hazard` names the hazards without a rating which are forecast shortly
             after the departure window, with `station_icao` and `issued_at_utc` (date-time) of the first report named, and
             `distance_nm` when its station is not the one of the aerodrome.

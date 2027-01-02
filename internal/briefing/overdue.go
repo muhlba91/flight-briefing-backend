@@ -29,18 +29,19 @@ func noteOverdueForecasts(findings []Finding, wctx *aerodromeWeatherContext, in 
 		if len(inputIDs) == 0 {
 			continue
 		}
+		on := dateSuffix(issue, in.NowUTC)
 		noteID := NoteIDOverdueForecast
 		note := Finding{
 			ID:       mustUUIDv7(),
 			Kind:     KindNote,
 			NoteID:   &noteID,
 			Subject:  icao,
-			Reason:   fmt.Sprintf("The %sZ forecast is overdue.", issue.Format("1504")),
+			Reason:   fmt.Sprintf("The %sZ forecast%s is overdue.", issue.Format("1504"), on),
 			InputIDs: inputIDs,
 		}
 		if st.Station.ICAO != icao {
-			note.Reason = fmt.Sprintf("The %sZ forecast of %s (%.0f NM) is overdue.",
-				issue.Format("1504"), st.Station.ICAO, st.DistanceNM)
+			note.Reason = fmt.Sprintf("The %sZ forecast of %s (%.0f NM)%s is overdue.",
+				issue.Format("1504"), st.Station.ICAO, st.DistanceNM, on)
 			note.Values = map[string]any{valKeyStationICAO: st.Station.ICAO, valKeyDistanceNM: st.DistanceNM}
 		}
 		notes = append(notes, note)

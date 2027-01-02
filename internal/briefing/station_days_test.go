@@ -91,6 +91,93 @@ func TestEvaluate_AForecastGapOnADayWithoutIssue(t *testing.T) {
 	assert.Nil(t, item.ExpectedAt)
 }
 
+// offDayNotes are the reasons of the notes that no forecast is expected.
+func offDayNotes(findings []briefing.Finding) []string {
+	var out []string
+	for _, f := range findings {
+		if f.Kind == briefing.KindNote && *f.NoteID == briefing.NoteIDOffDayForecast {
+			out = append(out, f.Reason)
+		}
+	}
+	return out
+}
+
+func TestEvaluate_NotesTheNextExpectedForecast(t *testing.T) {
+	t.Parallel()
+
+	const friday = "TAF LZA1 251115Z 2512/2618 31006KT 9999 FEW040"
+	const monday = "No forecast expected until 0515Z on 28 Dec."
+	for name, tc := range map[string]struct {
+		at   time.Time
+		taf  string
+		want []string
+	}{
+		"before an issue of a day with one": {utcTime(2026, time.December, 25, 5, 0), "", nil},
+		"Friday after the last issue": {
+			utcTime(2026, time.December, 25, 13, 0), friday, []string{monday},
+		},
+		"Saturday with the forecast of Friday": {atClock(9, 0), friday, []string{monday}},
+		"Saturday without a forecast":          {atClock(9, 0), "", []string{monday}},
+		"Sunday after the last time": {
+			utcTime(2026, time.December, 27, 13, 0), "", nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			report := weekdayReport(t, tc.at, 30, tc.taf)
+			report.TafFetched = true
+			run := expiryRun{now: tc.at, etd: tc.at.Add(30 * time.Minute)}
+
+			findings := run.findings(t, report)
+
+			assert.Equal(t, tc.want, offDayNotes(findings))
+			assert.Empty(t, overdueNotes(findings))
+		})
+	}
+}
+
+func TestEvaluate_TheNextForecastOfAnotherStation(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(4, 0)
+	st := validityStation("LZC5")
+	require.NoError(t, json.Unmarshal(
+		[]byte(`{"taf": {"issue_utc": [{"at": "0515", "days": "mon_fri"}, "0815"]}}`), &st.Hours))
+	report := makeStationReport(t, st, weather.StationCategoryReference, 14, 90, 0, now, "",
+		"TAF LZC5 252315Z 2600/2609 31006KT 9999 FEW040")
+
+	findings := expiryRun{now: now, etd: now.Add(30 * time.Minute)}.findings(t, report)
+
+	assert.Equal(t, []string{"No forecast expected from LZC5 (14 NM) until 0815Z."}, offDayNotes(findings))
+	for _, f := range findings {
+		if f.Kind == briefing.KindNote && *f.NoteID == briefing.NoteIDOffDayForecast {
+			assert.Equal(t, "LZA1", f.Subject)
+			assert.Equal(t, "LZC5", f.Values["station_icao"])
+			assert.InDelta(t, 14.0, f.Values["distance_nm"], 0)
+			assert.NotEmpty(t, f.InputIDs)
+		}
+	}
+}
+
+// the forecast of Monday covers the window, so that the gap names it.
+func TestEvaluate_AForecastGapNamesTheNextOne(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 0)
+	report := weekdayReport(t, now, 30, "")
+	report.TafFetched = true
+	etd := utcTime(2026, time.December, 28, 9, 0)
+
+	res, err := evaluateChecked(t, quickCheckAt(t, now, etd, report))
+
+	require.NoError(t, err)
+	item := ownTafItem(t, res)
+	assert.Equal(t, briefing.InputStatusNotYetAvailable, item.Status)
+	require.NotNil(t, item.ExpectedAt)
+	assert.Equal(t, utcTime(2026, time.December, 28, 5, 15), item.ExpectedAt.UTC())
+	assert.Equal(t, []string{"No forecast expected until 0515Z on 28 Dec."}, offDayNotes(res.Findings))
+}
+
 func TestMapSeedStations_TakesTheCountry(t *testing.T) {
 	t.Parallel()
 
@@ -129,6 +216,64 @@ func TestEvaluate_NoNextForecastOfAStationWhichNoCheckNeeds(t *testing.T) {
 	findings := expiryRun{now: now, etd: now.Add(30 * time.Minute)}.findings(t, own, other)
 
 	assert.Empty(t, offDayNotes(findings))
+}
+
+// the summary names the failed request, and the note would suggest that nothing is to retry.
+func TestEvaluate_NoNextForecastOfAFailedRequest(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 0)
+	for name, tc := range map[string]struct {
+		taf     string
+		failed  error
+		carried bool
+	}{
+		"without a report":        {failed: weather.ErrUpstreamStatus},
+		"an unusable answer":      {failed: weather.ErrStationMismatch},
+		"with the carried report": {taf: "TAF LZA1 251115Z 2512/2618 31006KT 9999 FEW040", carried: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			report := weekdayReport(t, now, 30, tc.taf)
+			report.TafFetched, report.TafFetchErr, report.TafCarried = true, tc.failed, tc.carried
+
+			findings := expiryRun{now: now, etd: now.Add(30 * time.Minute)}.findings(t, report)
+
+			assert.Empty(t, offDayNotes(findings))
+		})
+	}
+}
+
+// the summary calls the TAF failed, and the note would suggest that nothing is to retry.
+func TestEvaluate_NoNextForecastWithAnUnusableAnswer(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 0)
+	// not valid yet, so that the one before it is asked for
+	const newer = "TAF LZA1 260855Z 2612/2618 31006KT 9999 FEW040"
+	_, garbled := weather.SelectLatestTaf("TAF LZA1 ?????? GARBLED", now)
+	require.Error(t, garbled)
+	for name, tc := range map[string]struct {
+		taf      string
+		parseErr error
+		replaced *briefing.TafReport
+	}{
+		"a garbled body":             {parseErr: garbled},
+		"issued in the future":       {taf: "TAF LZA1 261100Z 2612/2618 31006KT 9999 FEW040"},
+		"dates which cannot be":      {taf: "TAF LZA1 2609/2618 31006KT 9999 FEW040"},
+		"the one before not fetched": {taf: newer, replaced: &briefing.TafReport{FetchErr: weather.ErrUpstreamStatus}},
+		"the one before unreadable":  {taf: newer, replaced: &briefing.TafReport{ParseErr: garbled}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			report := weekdayReport(t, now, 30, tc.taf)
+			report.TafFetched, report.TafParseErr, report.Replaced = true, tc.parseErr, tc.replaced
+
+			findings := expiryRun{now: now, etd: now.Add(30 * time.Minute)}.findings(t, report)
+
+			assert.Empty(t, offDayNotes(findings))
+		})
+	}
 }
 
 type requestRecorder struct {

@@ -310,7 +310,7 @@ Destination and alternate are checked at their arrival time alone, not over the 
 
 A finding which rests on no report has none of the report ends. Notes and `daylight` are not affected.
 
-A forecast is overdue when the last listed issue which is due, its time plus the same delay, has not arrived. A note `overdue_forecast` per station and aerodrome says so when a rated check rests on a TAF of the station: `The 1115Z forecast is overdue.`, for a station other than the aerodrome with its name and distance. Ratings and ends stay.
+A forecast is overdue when the last listed issue which is due, its time plus the same delay, has not arrived. A note `overdue_forecast` per station and aerodrome says so when a rated check rests on a TAF of the station: `The 1115Z forecast is overdue.`, for a station other than the aerodrome with its name and distance. An issue of another UTC date than the evaluation carries it: `The 1115Z forecast on 25 Dec is overdue.` Ratings and ends stay.
 
 - It has arrived when the newest TAF is issued at most 30 minutes before that issue or later, however late.
 - An amendment, a correction and a TAF sent before the listed time must also start no earlier than the routine one, which is at the next full hour, and end no earlier than it would. Without `taf_validity_h` they start exactly where it would.
@@ -322,6 +322,8 @@ A forecast is overdue when the last listed issue which is due, its time plus the
 A listed issue time applies every day, or with `days: mon_fri` from Monday to Friday. With `public_holidays: false` it does not apply on a public holiday of the `country` of its station. Both count by the UTC date of the issue, and a holiday by its own day, not by an observed one. Holidays are the national ones of [`github.com/rickar/cal/v2`](https://github.com/rickar/cal) for AT, CH, CZ, DE, HU, IT, SI and SK ([`adr/0029-public-holidays-come-from-a-go-library.md`](adr/0029-public-holidays-come-from-a-go-library.md)).
 
 On a day on which it does not apply, that forecast is neither expected nor overdue nor the next one due: the end of a rating moves to the next issue which applies, at the latest to the end of the TAF. Ratings do not change. A TAF gap is `not_yet_available` only when the next issue which applies serves the window, else it is `missing`. Issues are searched over 14 days.
+
+A note `off_day_forecast` per station and aerodrome names the next expected forecast when a time listed before it does not apply on its day, and a rated check rests on a TAF of the station or its TAF is a gap: `No forecast expected until 0815Z.`, with `on 27 Dec` on another UTC date than the evaluation, for a station other than the aerodrome `No forecast expected from LZC7 (22 NM) until 0815Z.`
 
 For a client which shows when a briefing runs out, the API computes two values on every read:
 

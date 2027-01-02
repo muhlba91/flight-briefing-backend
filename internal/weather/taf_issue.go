@@ -153,6 +153,36 @@ func (s Station) NextTafIssue(
 	return time.Time{}, false
 }
 
+// NextTafIssueAfterOffDays returns the next issue of a station when a time listed before it does not apply on its
+// day. It is false when the next listed time applies, and without listed issue times.
+// newest: The newest TAF of the station.
+// at: The time at which it counts.
+// delay: How long after its issue time a forecast is due.
+func (s Station) NextTafIssueAfterOffDays(newest *Taf, at time.Time, delay time.Duration) (time.Time, bool) {
+	after := at.Add(-delay)
+	until := after.Add(tafIssueHorizon)
+	anyIssue := func(time.Time) bool { return true }
+	next, ok := s.NextTafIssue(after, until, newest, delay, anyIssue)
+	listed, isListed := s.onEveryDay().NextTafIssue(after, until, newest, delay, anyIssue)
+	return next, ok && isListed && listed.Before(next)
+}
+
+// onEveryDay is the station with issue times which all apply on every day.
+func (s Station) onEveryDay() Station {
+	if s.Hours.Taf == nil {
+		return s
+	}
+	every := func(issues []TafIssue) []TafIssue {
+		var out []TafIssue
+		for _, issue := range issues {
+			out = append(out, TafIssue{At: issue.At})
+		}
+		return out
+	}
+	s.Hours.Taf = &TafHours{IssueUTC: every(s.Hours.Taf.IssueUTC), IssueSummerUTC: every(s.Hours.Taf.IssueSummerUTC)}
+	return s
+}
+
 // tafIssuesOn are the issues of a UTC date in order, each by the season at its own time, without those which do not
 // apply on that day.
 func (s Station) tafIssuesOn(date time.Time) []time.Time {
