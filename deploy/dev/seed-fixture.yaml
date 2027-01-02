@@ -5,7 +5,7 @@
 source: seed
 origin: seed
 status: verified
-airac_edition: "261225-dev-r2"
+airac_edition: "261225-dev-r3"
 edition_valid_from: "2026-12-25"
 edition_valid_to: "2999-12-31"
 
@@ -265,7 +265,8 @@ stations:
         interval_min: 30
       taf:
         issue_utc:
-          - "0815"
+          - at: "0815"
+            days: mon_fri
           - "1115"
     taf_validity_h: 9
 

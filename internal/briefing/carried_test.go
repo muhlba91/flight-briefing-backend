@@ -461,7 +461,7 @@ func TestCarryOver_JudgesACarriedTafAtItsFetch(t *testing.T) {
 
 	run := func(shown briefing.SnapshotDetail, now time.Time, tafErr error) briefing.SnapshotDetail {
 		station := validityStation(ownICAO)
-		station.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0900", "1200"}}
+		station.Hours.Taf = &weather.TafHours{IssueUTC: dailyIssues("0900", "1200")}
 		rep := briefing.StationReportInput{Selected: weather.SelectedStation{
 			Station: station, Category: weather.StationCategoryOwn,
 		}}

@@ -121,7 +121,7 @@ func TestEvaluate_OverdueForecastOfAnotherStation(t *testing.T) {
 
 	now := atClock(12, 10)
 	st := validityStation("LZC5")
-	st.Hours.Taf = &weather.TafHours{IssueUTC: []string{"0815", "1115"}}
+	st.Hours.Taf = &weather.TafHours{IssueUTC: dailyIssues("0815", "1115")}
 	report := makeStationReport(t, st, weather.StationCategoryReference, 14, 90, 0, now, "",
 		"TAF LZC5 260815Z 2609/2618 31006KT 9999 FEW040")
 

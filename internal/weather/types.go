@@ -474,12 +474,12 @@ type MetarHours struct {
 	IntervalMin int `json:"interval_min" yaml:"interval_min"`
 }
 
-// TafHours lists the times a station issues its routine TAFs, as HHMM in UTC.
+// TafHours lists the times a station issues its routine TAFs.
 type TafHours struct {
 	// IssueUTC are the issue times of the whole year, or of winter when there are summer times.
-	IssueUTC []string `json:"issue_utc,omitempty" yaml:"issue_utc,omitempty"`
+	IssueUTC []TafIssue `json:"issue_utc,omitempty" yaml:"issue_utc,omitempty"`
 	// IssueSummerUTC are the optional CEST issue times.
-	IssueSummerUTC []string `json:"issue_summer_utc,omitempty" yaml:"issue_summer_utc,omitempty"`
+	IssueSummerUTC []TafIssue `json:"issue_summer_utc,omitempty" yaml:"issue_summer_utc,omitempty"`
 }
 
 // StationHours wraps reporting schedules for a station.

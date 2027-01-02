@@ -364,7 +364,7 @@ func TestFlights_EndToEnd(t *testing.T) {
 			foundSeedRef = true
 			assert.NotNil(t, ref.RefId)
 			require.NotNil(t, ref.Label)
-			assert.Equal(t, "261225-dev-r2", *ref.Label)
+			assert.Equal(t, "261225-dev-r3", *ref.Label)
 			require.NotNil(t, ref.Hash)
 			assert.NotEmpty(t, *ref.Hash)
 		}
@@ -666,7 +666,7 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 	assertRejectedRun(sessCtx, t, h, created.Id, &snap1ID)
 
 	// 7. concurrent new seed edition writes no snapshot on create and refresh
-	newEdSeed := strings.Replace(shortenedAgain, `airac_edition: "261225-dev-r2"`, `airac_edition: "261225-dev-r3"`, 1)
+	newEdSeed := strings.Replace(shortenedAgain, `airac_edition: "261225-dev-r3"`, `airac_edition: "261225-dev-r4"`, 1)
 	fetcher.setOnFetch(func() {
 		_, seedErr := db.LoadSeedBytes(ctx, ownerPool, []byte(newEdSeed), db.SeedOptions{})
 		require.NoError(t, seedErr)
@@ -674,7 +674,7 @@ func TestFlights_ValidationAndConcurrencyConflicts(t *testing.T) {
 	newEdCreate := queueCreate(sessCtx, t, h, api.CreateFlightRequest{TargetAerodrome: "LZZ1", EtdUtc: etd})
 	assertRejectedRun(sessCtx, t, h, newEdCreate.Id, nil)
 
-	newEdSeed3 := strings.Replace(newEdSeed, `airac_edition: "261225-dev-r3"`, `airac_edition: "261225-dev-r4"`, 1)
+	newEdSeed3 := strings.Replace(newEdSeed, `airac_edition: "261225-dev-r4"`, `airac_edition: "261225-dev-r5"`, 1)
 	fetcher.setOnFetch(func() {
 		_, seedErr := db.LoadSeedBytes(ctx, ownerPool, []byte(newEdSeed3), db.SeedOptions{})
 		require.NoError(t, seedErr)

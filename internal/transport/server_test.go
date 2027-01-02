@@ -488,7 +488,7 @@ func TestNew_InternalStatus(t *testing.T) {
 	t.Run("custom status callback ok", func(t *testing.T) {
 		t.Parallel()
 
-		edition := "261225-dev-r2"
+		edition := "261225-dev-r3"
 		servers := transport.New(
 			logging.New(io.Discard),
 			api.Handler{},
@@ -511,7 +511,7 @@ func TestNew_InternalStatus(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 		assert.Equal(t, api.SourceHealthStatusOk, body.Seed.Status)
 		require.NotNil(t, body.Seed.Edition)
-		assert.Equal(t, "261225-dev-r2", *body.Seed.Edition)
+		assert.Equal(t, "261225-dev-r3", *body.Seed.Edition)
 	})
 
 	t.Run("status callback error returns 503 without leaking details", func(t *testing.T) {

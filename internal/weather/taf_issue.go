@@ -94,13 +94,17 @@ func (s Station) NextTafIssue(
 	return time.Time{}, false
 }
 
-// tafIssuesOn are the listed issues of a UTC date in order, each by the season at its own time.
+// tafIssuesOn are the issues of a UTC date in order, each by the season at its own time, without those which do not
+// apply on that day.
 func (s Station) tafIssuesOn(date time.Time) []time.Time {
 	hours := s.Hours.Taf
 	if hours == nil {
 		return nil
 	}
-	listed := slices.Concat(hours.IssueUTC, hours.IssueSummerUTC)
+	var listed []string
+	for _, entry := range slices.Concat(hours.IssueUTC, hours.IssueSummerUTC) {
+		listed = append(listed, entry.At)
+	}
 	slices.Sort(listed)
 	var out []time.Time
 	for _, hhmm := range slices.Compact(listed) {
@@ -109,15 +113,23 @@ func (s Station) tafIssuesOn(date time.Time) []time.Time {
 			continue
 		}
 		issue := date.Add(time.Duration(clock.Hour())*time.Hour + time.Duration(clock.Minute())*time.Minute)
-		if slices.Contains(s.tafIssueTimes(issue), hhmm) {
+		season := s.tafIssueTimes(issue)
+		at := slices.IndexFunc(season, func(entry TafIssue) bool { return entry.At == hhmm })
+		if at >= 0 && isIssueDay(season[at], issue) {
 			out = append(out, issue)
 		}
 	}
 	return out
 }
 
+// isIssueDay reports whether a listed issue time applies on the day of an issue.
+func isIssueDay(entry TafIssue, issue time.Time) bool {
+	weekday := issue.UTC().Weekday()
+	return entry.Days != TafDaysMonFri || weekday != time.Saturday && weekday != time.Sunday
+}
+
 // tafIssueTimes are the issue times of the season of a time, the ones of the whole year without summer times.
-func (s Station) tafIssueTimes(at time.Time) []string {
+func (s Station) tafIssueTimes(at time.Time) []TafIssue {
 	hours := s.Hours.Taf
 	if hours == nil {
 		return nil

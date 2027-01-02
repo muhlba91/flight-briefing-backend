@@ -248,7 +248,7 @@ func TestRun_SeedCheckWritesTheReportToStdout(t *testing.T) {
 	}, &stdout, &stderr)
 
 	require.NoError(t, err)
-	assert.Contains(t, stdout.String(), "no seed is loaded\nedition: 261225-dev-r2\n")
+	assert.Contains(t, stdout.String(), "no seed is loaded\nedition: 261225-dev-r3\n")
 	assert.NotContains(t, stdout.String(), "{")
 	assert.Contains(t, stderr.String(), `"msg":"checking reference seed"`)
 }

@@ -20,7 +20,7 @@ func TestAWCClient_TafCacheEndsWhenTheNextOneIsDue(t *testing.T) {
 	client := replacedClient(upstream, clock)
 	request := weather.FetchRequest{
 		StationICAO: "LZA1", Kind: weather.FetchKindTaf, TafDelay: 20 * time.Minute,
-		TafHours: &weather.TafHours{IssueUTC: []string{"1215", "1250"}},
+		TafHours: &weather.TafHours{IssueUTC: dailyIssues("1215", "1250")},
 	}
 	fetch := func() {
 		_, errs := client.FetchBatch(context.Background(), []weather.FetchRequest{request})
@@ -40,7 +40,7 @@ func TestAWCClient_TafCacheEndsWhenTheNextOneIsDue(t *testing.T) {
 // issueStation lists its TAF issue times for the whole year, and others for the summer.
 func issueStation(winter, summer []string) weather.Station {
 	return weather.Station{ICAO: "LZA1", Hours: weather.StationHours{
-		Taf: &weather.TafHours{IssueUTC: winter, IssueSummerUTC: summer},
+		Taf: &weather.TafHours{IssueUTC: dailyIssues(winter...), IssueSummerUTC: dailyIssues(summer...)},
 	}}
 }
 
@@ -134,7 +134,7 @@ func TestAWCClient_TafCacheOfAnOverdueForecast(t *testing.T) {
 			client := replacedClient(upstream, clock)
 			request := weather.FetchRequest{
 				StationICAO: "LZA1", Kind: weather.FetchKindTaf, TafDelay: 5 * time.Minute,
-				TafHours: &weather.TafHours{IssueUTC: tc.issues},
+				TafHours: &weather.TafHours{IssueUTC: dailyIssues(tc.issues...)},
 			}
 			fetch := func() {
 				_, errs := client.FetchBatch(context.Background(), []weather.FetchRequest{request})
@@ -149,4 +149,13 @@ func TestAWCClient_TafCacheOfAnOverdueForecast(t *testing.T) {
 			assert.Equal(t, tc.requests, upstream.requests())
 		})
 	}
+}
+
+// dailyIssues are issue times which apply on every day.
+func dailyIssues(times ...string) []weather.TafIssue {
+	var out []weather.TafIssue
+	for _, at := range times {
+		out = append(out, weather.TafIssue{At: at})
+	}
+	return out
 }
