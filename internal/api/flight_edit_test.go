@@ -92,7 +92,7 @@ func requireNoBriefing(t *testing.T, e jobsEnv, send sender, id uuid.UUID, state
 	assert.Nil(t, summary.LatestSnapshotId)
 	assert.Nil(t, summary.LatestSnapshotCreatedAt)
 	assert.Nil(t, summary.Overall)
-	assert.Nil(t, summary.EarliestGreenStaleAt)
+	assert.Nil(t, summary.EarliestStaleAt)
 	assert.False(t, summary.HasExceedsRed)
 	assert.Empty(t, summary.ChangedProfiles)
 	assert.False(t, summary.Refreshing)

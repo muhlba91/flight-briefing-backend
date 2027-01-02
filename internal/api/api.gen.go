@@ -1772,9 +1772,6 @@ type FlightSummary struct {
 	// Destination destination of a route flight, null for a quick check
 	Destination *RouteEnd `json:"destination"`
 
-	// EarliestGreenStaleAt earliest `stale_at` of the `green` check findings in the latest snapshot
-	EarliestGreenStaleAt *time.Time `json:"earliest_green_stale_at"`
-
 	// EarliestStaleAt earliest `stale_at` of the weather checks of the latest snapshot which have a rating other than `unknown`, so not of the daylight check; null when no check has a weather deadline
 	EarliestStaleAt         *time.Time          `json:"earliest_stale_at"`
 	EtdAfterMin             *int                `json:"etd_after_min"`

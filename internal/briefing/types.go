@@ -565,8 +565,6 @@ type FlightSummary struct {
 	AutoDirection *Direction
 	// OldestInputAt is the latest snapshot's oldest successful weather fetch time, if any.
 	OldestInputAt *time.Time
-	// EarliestGreenStaleAt is the earliest staleness deadline among green check findings in the latest snapshot.
-	EarliestGreenStaleAt *time.Time
 	// EarliestStaleAt is the earliest staleness deadline among the weather checks of the latest snapshot, nil without
 	// one.
 	EarliestStaleAt *time.Time

@@ -49,7 +49,7 @@ The input summary (`inputs_status.summary`) is stored and read later, so it neve
 The app shows a stored `green` as `purple` `stale` in these cases:
 
 - The latest known time is at or past `Finding.stale_at`, or `stale_at` is missing or unreadable. It is the later of the device clock and the server's clock, which moves with the time passed since its last answer, so that a wrong device clock does not keep a `green` longer.
-- No end of the `green` is known: a `green` overall or aerodrome rating has no `green` check, or a `green` list entry has no `earliest_green_stale_at`.
+- No end of the `green` is known: a `green` overall or aerodrome rating has no `green` check, or a `green` list entry has no `earliest_stale_at`.
 - A read of the briefing or of the flight list failed.
 - A run failed, apart from a refresh whose failure the server confirms in `refresh_failure` or the activity list reports first: the `green` then stays until its normal end. A refresh request changes no rating by itself: it stays when the request is refused for a cooldown (`refresh_cooldown`), a full queue (`briefing_queue_full`) or missing reference data (`reference_data_missing`), or is not sent because the app is offline. A refused session makes it `stale`, and in every other case what the next read of the flight reports counts.
 - A run has not been confirmed by the server for 2 minutes, or should have ended: 30 s after its `expires_at`, or at `expires_at` while offline.

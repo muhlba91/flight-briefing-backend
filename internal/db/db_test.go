@@ -1915,7 +1915,7 @@ func TestReferenceVersionPinnedQueriesAndFlightListSummary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, emptyStations)
 
-	// ListFlightsByUser returns exact earliest_green_stale_at and has_exceeds_red
+	// ListFlightsByUser returns exact earliest_stale_at and has_exceeds_red
 	userID := uuid.Must(uuid.NewV7())
 	_, err = queries.UpsertUser(ctx, sqlc.UpsertUserParams{
 		ID: userID, OidcSub: "sub-list-summary-test", Email: "summary@example.test",
@@ -2005,15 +2005,15 @@ func TestReferenceVersionPinnedQueriesAndFlightListSummary(t *testing.T) {
 	const expectedFlightCount = 2
 	require.Len(t, listed, expectedFlightCount)
 
-	// flightWithoutSnapshot is ordered first (later ETD) and has nil earliest_green_stale_at and false has_exceeds_red
+	// flightWithoutSnapshot is ordered first (later ETD) and has nil earliest_stale_at and false has_exceeds_red
 	assert.Equal(t, flightWithoutSnapshot.ID, listed[0].ID)
-	assert.Nil(t, listed[0].EarliestGreenStaleAt)
+	assert.Nil(t, listed[0].EarliestStaleAt)
 	assert.False(t, listed[0].HasExceedsRed)
 
-	// flightWithFindings returns minimum green check stale_at (ignoring earlier amber/note) and true has_exceeds_red
+	// flightWithFindings returns the minimum weather check stale_at, ignoring the earlier note, and true has_exceeds_red
 	assert.Equal(t, flightWithFindings.ID, listed[1].ID)
-	require.NotNil(t, listed[1].EarliestGreenStaleAt)
-	assert.Equal(t, greenEarlierStale, listed[1].EarliestGreenStaleAt.UTC())
+	require.NotNil(t, listed[1].EarliestStaleAt)
+	assert.Equal(t, amberStale, listed[1].EarliestStaleAt.UTC())
 	assert.True(t, listed[1].HasExceedsRed)
 }
 

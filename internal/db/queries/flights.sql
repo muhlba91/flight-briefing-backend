@@ -64,7 +64,6 @@ SELECT
     latest.overall AS latest_snapshot_overall,
     latest.auto_direction AS latest_snapshot_auto_direction,
     latest.oldest_input_at AS latest_snapshot_oldest_input_at,
-    earliest_green.stale_at AS earliest_green_stale_at,
     earliest_weather.stale_at AS earliest_stale_at,
     latest.computed AS latest_snapshot_computed,
     carried.fetched_at AS carried_fetched_at,
@@ -178,16 +177,6 @@ LEFT JOIN app.briefing_snapshot latest
        -- the snapshots up to the floor were made for values which the flight no longer has
        WHERE bs.flight_id = f.id AND bs.version_no > COALESCE(f.version_floor, 0)
    )
-LEFT JOIN LATERAL (
-    SELECT fn.stale_at
-    FROM app.finding fn
-    WHERE fn.snapshot_id = latest.id
-      AND fn.kind = 'check'
-      AND fn.rating = 'green'
-      AND fn.stale_at IS NOT NULL
-    ORDER BY fn.stale_at ASC
-    LIMIT 1
-) earliest_green ON true
 -- daylight is no weather check, and an unknown one rates nothing which could run out
 LEFT JOIN LATERAL (
     SELECT fn.stale_at
