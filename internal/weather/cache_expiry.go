@@ -54,7 +54,11 @@ func (c *AWCClient) tafExpiry(res FetchResult, request FetchRequest) (time.Time,
 	due := earlier(taf.ValidToUTC.Add(tafEndMargin), res.FetchedAt.Add(c.cfg.TafTTL))
 	replacedAt := request.ReplacedAt
 	if replacedAt.IsZero() {
-		station := Station{Hours: StationHours{Taf: request.TafHours}}
+		station := Station{Hours: StationHours{Taf: request.TafHours}, TafValidityH: request.TafValidityH}
+		// an overdue forecast is asked for again after the recheck time
+		if _, overdue := station.OverdueTafIssue(taf, res.FetchedAt, request.TafDelay); overdue {
+			return res.FetchedAt, true
+		}
 		if next, ok := station.NextTafDue(taf, res.FetchedAt, request.TafDelay); ok {
 			due = earlier(due, next)
 		}

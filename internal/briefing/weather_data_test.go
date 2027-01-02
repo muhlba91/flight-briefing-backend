@@ -177,10 +177,12 @@ func TestEvaluate_TafExpectedAtIssue(t *testing.T) {
 		raw   string
 		issue time.Time
 	}{
-		"without a TAF":                  {"", utcTime(2026, time.December, 26, 11, 15)},
-		"with a canceled TAF":            {"TAF LZA1 260900Z 2609/2618 CNL", utcTime(2026, time.December, 26, 11, 15)},
-		"after a TAF which ends early":   {"TAF LZA1 260500Z 2606/2614 31006KT CAVOK", utcTime(2026, time.December, 26, 11, 15)},
-		"after a TAF already sent early": {"TAF LZA1 261050Z 2612/2614 31006KT CAVOK", time.Time{}},
+		"without a TAF":                {"", utcTime(2026, time.December, 26, 11, 15)},
+		"with a canceled TAF":          {"TAF LZA1 260900Z 2609/2618 CNL", utcTime(2026, time.December, 26, 11, 15)},
+		"after a TAF which ends early": {"TAF LZA1 260500Z 2606/2614 31006KT CAVOK", utcTime(2026, time.December, 26, 11, 15)},
+		"after a TAF sent early which ends early": {
+			"TAF LZA1 261050Z 2612/2614 31006KT CAVOK", utcTime(2026, time.December, 26, 11, 15),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

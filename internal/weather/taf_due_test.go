@@ -114,3 +114,39 @@ func TestStation_NextTafDueAfterAnEarlyTaf(t *testing.T) {
 		})
 	}
 }
+
+// the forecast of 12:50 is overdue at 12:55, so the one of 12:15 is asked for again after the recheck time.
+func TestAWCClient_TafCacheOfAnOverdueForecast(t *testing.T) {
+	t.Parallel()
+
+	// the forecast of the upstream double is the one of 12:15
+	for name, tc := range map[string]struct {
+		issues   []string
+		requests int
+	}{
+		"overdue":     {issues: []string{"1215", "1250"}, requests: 2},
+		"not overdue": {issues: []string{"1215", "1500"}, requests: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			upstream := &replacedUpstream{}
+			clock := newCacheClock(0)
+			client := replacedClient(upstream, clock)
+			request := weather.FetchRequest{
+				StationICAO: "LZA1", Kind: weather.FetchKindTaf, TafDelay: 5 * time.Minute,
+				TafHours: &weather.TafHours{IssueUTC: tc.issues},
+			}
+			fetch := func() {
+				_, errs := client.FetchBatch(context.Background(), []weather.FetchRequest{request})
+				require.NoError(t, errs[0])
+			}
+
+			fetch()
+			// CacheRecheck of the double
+			clock.Advance(2 * time.Minute)
+			fetch()
+
+			assert.Equal(t, tc.requests, upstream.requests())
+		})
+	}
+}

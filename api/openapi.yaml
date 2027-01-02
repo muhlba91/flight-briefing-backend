@@ -3698,6 +3698,8 @@ components:
             the rating.", `hazards_only` for "Only hazards count.", and is absent without one.
             The note with `note_id` `distant_forecast` says that the forecast is the one of a distant pinned station, with
             `station_icao` and `distance_nm`.
+            The note with `note_id` `overdue_forecast` says that the forecast after a rated one has not arrived when it
+            was due; for a station other than the aerodrome it has `station_icao` and `distance_nm`.
             The note with `note_id` `after_window_hazard` names the hazards without a rating which are forecast shortly
             after the departure window, with `station_icao` and `issued_at_utc` (date-time) of the first report named, and
             `distance_nm` when its station is not the one of the aerodrome.

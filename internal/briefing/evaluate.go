@@ -300,6 +300,7 @@ func evaluateAerodrome(
 	notChecked = append(notChecked, listMissingSensors(&wctx, in.Minima.Data.TempDewpointSpreadGreenMinC)...)
 
 	endRatings(findings, &wctx, in)
+	notes = append(notes, noteOverdueForecasts(findings, &wctx, in)...)
 
 	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
 	findings = append(findings, notes...)

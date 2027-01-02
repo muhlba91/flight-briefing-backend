@@ -305,6 +305,13 @@ Destination and alternate are checked at their arrival time alone, not over the 
 
 A finding which rests on no report has none of the report ends. Notes and `daylight` are not affected.
 
+A forecast is overdue when the last listed issue which is due, its time plus the same delay, has not arrived. A note `overdue_forecast` per station and aerodrome says so when a rated check rests on a TAF of the station: `The 1115Z forecast is overdue.`, for a station other than the aerodrome with its name and distance. Ratings and ends stay.
+
+- It has arrived when the newest TAF is issued at most 30 minutes before that issue or later, however late.
+- An amendment, a correction and a TAF sent before the listed time must also start no earlier than the routine one, which is at the next full hour, and end no earlier than it would. Without `taf_validity_h` they start exactly where it would.
+- A [carried](#reports-of-a-failed-station) TAF counts as of its fetch.
+- A station without listed issue times has no note.
+
 For a client which shows when a briefing runs out, the API computes two values on every read:
 
 - `earliest_stale_at` of a flight is the earliest `stale_at` of the weather checks of its latest snapshot. `daylight` and `unknown` checks are left out, and it is null when no check has such a deadline.
