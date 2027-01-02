@@ -283,7 +283,8 @@ func otherTafNotes(wctx *aerodromeWeatherContext, in EvalInput) ([]*stationNote,
 			continue
 		}
 		// one from the future is not the latest issue, and is cited only for what the note takes from it
-		future := input.replaced && isIssuedInFuture(inputIssuedAt(wctx, report.inputID), in.NowUTC)
+		future := input.replaced && isIssuedInFuture(inputIssuedAt(wctx, report.inputID),
+			judgedAt(input.CarriedOver, input.FetchedAt, in.NowUTC))
 		n := noteFor(&notes, report)
 		if !future {
 			n.keepLatestIssue(inputIssuedAt(wctx, report.inputID))

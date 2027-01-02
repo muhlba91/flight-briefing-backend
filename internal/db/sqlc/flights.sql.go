@@ -478,6 +478,7 @@ SELECT
     earliest_green.stale_at AS earliest_green_stale_at,
     earliest_weather.stale_at AS earliest_stale_at,
     latest.computed AS latest_snapshot_computed,
+    carried.fetched_at AS carried_fetched_at,
     COALESCE(seq.seq, 0)::bigint AS sequence,
     job.id AS job_id,
     job.trigger AS job_trigger,
@@ -609,6 +610,15 @@ LEFT JOIN LATERAL (
     ORDER BY fn.stale_at ASC
     LIMIT 1
 ) earliest_weather ON true
+LEFT JOIN app.snapshot_input carried
+    ON carried.id = (
+        SELECT si.id
+        FROM app.snapshot_input si
+        WHERE si.snapshot_id = latest.id
+          AND si.payload ->> 'carried_over' = 'true'
+        ORDER BY si.fetched_at ASC
+        LIMIT 1
+    )
 LEFT JOIN app.briefing_job job
     ON job.id = (
         SELECT j.id
@@ -678,6 +688,7 @@ type ListFlightsByUserRow struct {
 	EarliestGreenStaleAt        *time.Time `json:"earliest_green_stale_at"`
 	EarliestStaleAt             *time.Time `json:"earliest_stale_at"`
 	LatestSnapshotComputed      []byte     `json:"latest_snapshot_computed"`
+	CarriedFetchedAt            *time.Time `json:"carried_fetched_at"`
 	Sequence                    int64      `json:"sequence"`
 	JobID                       *uuid.UUID `json:"job_id"`
 	JobTrigger                  *string    `json:"job_trigger"`
@@ -700,6 +711,7 @@ type ListFlightsByUserRow struct {
 
 // the detail of a flight reads the four changed flags here too, so that list and detail cannot differ
 // daylight is no weather check, and an unknown one rates nothing which could run out
+// the oldest report which the snapshot carried over from an earlier one
 func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserParams) ([]ListFlightsByUserRow, error) {
 	rows, err := q.db.Query(ctx, listFlightsByUser, arg.UserID, arg.Limit, arg.FlightID)
 	if err != nil {
@@ -744,6 +756,7 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.EarliestGreenStaleAt,
 			&i.EarliestStaleAt,
 			&i.LatestSnapshotComputed,
+			&i.CarriedFetchedAt,
 			&i.Sequence,
 			&i.JobID,
 			&i.JobTrigger,

@@ -3751,6 +3751,16 @@ components:
           nullable: true
         status:
           $ref: "#/components/schemas/InputStatus"
+        carried_over:
+          type: boolean
+          description: >-
+            true for the report of an earlier briefing, used as the request for a newer one failed; `fetched_at` is the
+            time it was fetched. Left out otherwise
+        held:
+          type: boolean
+          description: >-
+            true for a report kept from the earlier briefing for a check which still rests on it; it is not the report
+            of the station in this run. Left out otherwise
         issued_at:
           type: string
           format: date-time
@@ -4008,7 +4018,8 @@ components:
           type: boolean
           description: >-
             true when the snapshot was evaluated no earlier than the departure time of the flight minus the refresh
-            window, computed when it is read from the current departure time
+            window, computed when it is read from the current departure time, and no report carried over by it was
+            fetched before that
         overall:
           $ref: "#/components/schemas/Direction"
         auto_direction:
@@ -4493,7 +4504,8 @@ components:
           type: boolean
           description: >-
             true when the latest snapshot was evaluated no earlier than the departure time minus the refresh window,
-            computed when it is read from the current departure time; false without a snapshot
+            computed when it is read from the current departure time; false without a snapshot, and when a report carried
+            over by it was fetched before that
         has_exceeds_red:
           type: boolean
         briefing_job:

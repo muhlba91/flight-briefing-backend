@@ -67,6 +67,7 @@ SELECT
     earliest_green.stale_at AS earliest_green_stale_at,
     earliest_weather.stale_at AS earliest_stale_at,
     latest.computed AS latest_snapshot_computed,
+    carried.fetched_at AS carried_fetched_at,
     COALESCE(seq.seq, 0)::bigint AS sequence,
     job.id AS job_id,
     job.trigger AS job_trigger,
@@ -199,6 +200,16 @@ LEFT JOIN LATERAL (
     ORDER BY fn.stale_at ASC
     LIMIT 1
 ) earliest_weather ON true
+-- the oldest report which the snapshot carried over from an earlier one
+LEFT JOIN app.snapshot_input carried
+    ON carried.id = (
+        SELECT si.id
+        FROM app.snapshot_input si
+        WHERE si.snapshot_id = latest.id
+          AND si.payload ->> 'carried_over' = 'true'
+        ORDER BY si.fetched_at ASC
+        LIMIT 1
+    )
 LEFT JOIN app.briefing_job job
     ON job.id = (
         SELECT j.id

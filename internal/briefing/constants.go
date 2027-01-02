@@ -274,6 +274,7 @@ const (
 	maxValidETDYear           = 2100
 	valCodeInvalidETDWin      = "invalid_etd_window"
 	valKeyStationICAO         = "station_icao"
+	valKeyRunwayEnds          = "runway_ends"
 	valKeyIssuedAt            = "issued_at_utc"
 	valKeyStationCategory     = "station_category"
 	valKeyViaStation          = "via_station"

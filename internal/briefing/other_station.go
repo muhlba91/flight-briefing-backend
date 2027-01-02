@@ -30,7 +30,7 @@ func processOtherMetar(
 	thresholds weather.TafThresholds,
 ) {
 	var inputID uuid.UUID
-	reason, unread := capsApart(wctx, func() {
+	reason, unread, groups := capsApart(wctx, func() {
 		inputID = processStationMetar(wctx, sr, ad, nowUTC, mode, thresholds)
 		if slices.ContainsFunc(wctx.ratedMetars, func(pm preparedMetar) bool {
 			return pm.inputID == inputID && pm.hasUnknownToks
@@ -39,6 +39,7 @@ func processOtherMetar(
 		}
 	})
 	wctx.otherMetarCapReason = cmp.Or(wctx.otherMetarCapReason, reason)
+	wctx.otherMetarUnknownGroups = append(wctx.otherMetarUnknownGroups, groups...)
 	if stationMetarUse(ad.Role, sr.Selected, mode) != metarNote {
 		wctx.otherMetars = append(wctx.otherMetars, otherReport{
 			inputID: inputID, station: sr.Selected, unread: unread,
@@ -54,10 +55,11 @@ func processOtherTaf(
 	thresholds weather.TafThresholds,
 ) {
 	var inputIDs []uuid.UUID
-	reason, unread := capsApart(wctx, func() {
+	reason, unread, groups := capsApart(wctx, func() {
 		inputIDs = processStationTaf(wctx, sr, ad, nowUTC, thresholds)
 	})
 	wctx.otherTafCapReason = cmp.Or(wctx.otherTafCapReason, reason)
+	wctx.otherTafUnknownGroups = append(wctx.otherTafUnknownGroups, groups...)
 	for _, inputID := range inputIDs {
 		wctx.otherTafs = append(wctx.otherTafs,
 			otherReport{inputID: inputID, station: sr.Selected, unread: unread})
@@ -83,8 +85,8 @@ func processOwnTaf(
 }
 
 // capsApart runs process and returns why its report bars green, which it keeps from the aerodrome as a whole. It
-// also reports whether that is because a part of the report cannot be read or trusted.
-func capsApart(wctx *aerodromeWeatherContext, process func()) (string, bool) {
+// also reports whether that is because a part of the report cannot be read or trusted, and what a headline names.
+func capsApart(wctx *aerodromeWeatherContext, process func()) (string, bool, []string) {
 	unknown, failed, replaced := wctx.hasUnknownTokens, wctx.failedCapReason, wctx.replacedCapReason
 	groups := wctx.unknownGroups
 	wctx.unknownGroups = nil
@@ -95,11 +97,11 @@ func capsApart(wctx *aerodromeWeatherContext, process func()) (string, bool) {
 		reason = capReasonUnknownGroup
 	}
 	unread := reason != ""
-	wctx.otherUnknownGroups = append(wctx.otherUnknownGroups, wctx.unknownGroups...)
+	named := wctx.unknownGroups
 	wctx.unknownGroups = groups
 	reason = cmp.Or(reason, wctx.replacedCapReason)
 	wctx.hasUnknownTokens, wctx.failedCapReason, wctx.replacedCapReason = unknown, failed, replaced
-	return reason, unread
+	return reason, unread, named
 }
 
 // gapCapReason says why a green check is not to be trusted, or is empty.

@@ -1450,7 +1450,7 @@ type BriefingSnapshotDetail struct {
 	Aerodromes    *[]SnapshotAerodrome `json:"aerodromes,omitempty"`
 	AutoDirection Direction            `json:"auto_direction"`
 
-	// CheckedInTime true when the snapshot was evaluated no earlier than the departure time of the flight minus the refresh window, computed when it is read from the current departure time
+	// CheckedInTime true when the snapshot was evaluated no earlier than the departure time of the flight minus the refresh window, computed when it is read from the current departure time, and no report carried over by it was fetched before that
 	CheckedInTime bool            `json:"checked_in_time"`
 	Computed      *map[string]any `json:"computed"`
 	CreatedAt     time.Time       `json:"created_at"`
@@ -1762,7 +1762,7 @@ type FlightSummary struct {
 	// ChangedProfiles Profiles, cruise settings and reference data which differ from those of the latest snapshot, in the order `personal_minima`, `aircraft`, `reference_data`, `cruise_settings`; empty without a change or without a snapshot. Clients must not show a `green` of the flight while the list is not empty, also while a refresh runs. The list can change without a new `briefing_sequence`.
 	ChangedProfiles ChangedProfiles `json:"changed_profiles"`
 
-	// CheckedInTime true when the latest snapshot was evaluated no earlier than the departure time minus the refresh window, computed when it is read from the current departure time; false without a snapshot
+	// CheckedInTime true when the latest snapshot was evaluated no earlier than the departure time minus the refresh window, computed when it is read from the current departure time; false without a snapshot, and when a report carried over by it was fetched before that
 	CheckedInTime bool      `json:"checked_in_time"`
 	CreatedAt     time.Time `json:"created_at"`
 
@@ -2449,13 +2449,19 @@ type SnapshotChangeItem struct {
 
 // SnapshotInput defines model for SnapshotInput.
 type SnapshotInput struct {
-	BearingDeg *int     `json:"bearing_deg"`
-	DistanceNm *float64 `json:"distance_nm"`
-	ElevDiffFt *int     `json:"elev_diff_ft"`
+	BearingDeg *int `json:"bearing_deg"`
+
+	// CarriedOver true for the report of an earlier briefing, used as the request for a newer one failed; `fetched_at` is the time it was fetched. Left out otherwise
+	CarriedOver *bool    `json:"carried_over,omitempty"`
+	DistanceNm  *float64 `json:"distance_nm"`
+	ElevDiffFt  *int     `json:"elev_diff_ft"`
 
 	// ExpectedAt with `not_yet_available` the time the report is expected: the opening time of a station which has not opened yet, else for a TAF the issue time of the next routine one which serves the window, which can be past while that TAF is late; null when it is not known
-	ExpectedAt      *time.Time         `json:"expected_at"`
-	FetchedAt       *time.Time         `json:"fetched_at"`
+	ExpectedAt *time.Time `json:"expected_at"`
+	FetchedAt  *time.Time `json:"fetched_at"`
+
+	// Held true for a report kept from the earlier briefing for a check which still rests on it; it is not the report of the station in this run. Left out otherwise
+	Held            *bool              `json:"held,omitempty"`
 	Id              openapi_types.UUID `json:"id"`
 	IssuedAt        *time.Time         `json:"issued_at"`
 	Payload         *string            `json:"payload"`

@@ -232,7 +232,7 @@ func (s *Service) ListFlights(ctx context.Context, userID uuid.UUID, limit *int)
 		var computed map[string]any
 		// without a snapshot there is nothing to read, and what cannot be read was not checked in time
 		if jsonErr := json.Unmarshal(r.LatestSnapshotComputed, &computed); jsonErr == nil {
-			summary.CheckedInTime = checkedInTime(computed, r.EtdUtc, s.refreshWindow)
+			summary.CheckedInTime = checkedInTime(computed, r.CarriedFetchedAt, r.EtdUtc, s.refreshWindow)
 		}
 		items = append(items, summary)
 	}

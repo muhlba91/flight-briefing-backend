@@ -43,7 +43,7 @@ func readReplacedInput(
 ) (*weather.Taf, uuid.UUID, bool) {
 	icao := st.Station.ICAO
 	rec := newStationSnapshotInput(mustUUIDv7(), sourceTaf, ad.Aerodrome.ICAO, st, report.FetchedAt, nowUTC)
-	rec.replaced = true
+	rec.replaced, rec.CarriedOver = true, report.Carried
 	if report.Raw != "" {
 		raw := report.Raw
 		rec.Payload = &raw
@@ -52,6 +52,7 @@ func readReplacedInput(
 	if t != nil && !t.IsNil && !t.IsCanceled {
 		validFrom, validTo := t.ValidFromUTC.UTC(), t.ValidToUTC.UTC()
 		rec.IssuedAt, rec.ValidFrom, rec.ValidTo = issueTime(t.IssuedAtUTC), &validFrom, &validTo
+		rec.SameTime = tafTexts(t.SameTime)
 	}
 
 	fetchErr, parseErr := classifyReportErrors(report.FetchErr, report.ParseErr)
@@ -64,7 +65,8 @@ func readReplacedInput(
 
 	// as for the newest answer: what is skipped is listed, and a future issue time is not current data
 	recordSkippedTafs(wctx, icao, t)
-	if t != nil && isIssuedInFuture(t.IssuedAtUTC, nowUTC) {
+	judged := judgedAt(report.Carried, report.FetchedAt, nowUTC)
+	if t != nil && isIssuedInFuture(t.IssuedAtUTC, judged) {
 		recordFailedReport(wctx, icao, sourceTaf, capReasonFutureReport,
 			fmt.Sprintf("%s TAF issue time is in the future", icao))
 	}
@@ -79,7 +81,7 @@ func readReplacedInput(
 	}
 	// dates which cannot be confirmed can hide that it holds
 	if t != nil && !t.IsNil && !t.IsCanceled {
-		recordTafDateProblem(wctx, icao, t, nowUTC)
+		recordTafDateProblem(wctx, icao, t, judged)
 	}
 	rec.Status = InputStatusMissing
 	wctx.inputs = append(wctx.inputs, rec)
@@ -116,9 +118,8 @@ func recordReplacedFailure(wctx *aerodromeWeatherContext, icao string, fetchErr,
 }
 
 // coverAsPair reports whether a TAF and the newer one which replaces it can be trusted and cover the window together.
-func coverAsPair(old, newest *weather.Taf, from, to, nowUTC time.Time) bool {
-	return len(old.SameTime) == 0 && !isIssuedInFuture(old.IssuedAtUTC, nowUTC) && old.DateProblem(nowUTC) == "" &&
-		newest.DateProblem(nowUTC) == "" &&
+func coverAsPair(old, newest *weather.Taf, from, to, oldAt, newestAt time.Time) bool {
+	return isTrustedTaf(old, oldAt) && newest.DateProblem(newestAt) == "" &&
 		coverTogether([]*weather.Taf{cutTaf(old, newest.ValidFromUTC), newest}, from, to)
 }
 

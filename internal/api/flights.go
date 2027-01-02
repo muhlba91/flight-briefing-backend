@@ -948,6 +948,14 @@ func mapAPISnapshotAerodromes(s briefing.SnapshotDetail) (*[]SnapshotAerodrome, 
 	return &aerodromes, deciding
 }
 
+// optionalTrue leaves a false flag out of an answer.
+func optionalTrue(flag bool) *bool {
+	if !flag {
+		return nil
+	}
+	return &flag
+}
+
 func mapAPISnapshotInputs(src []briefing.SnapshotInput) []SnapshotInput {
 	inputs := make([]SnapshotInput, 0, len(src))
 	for _, inp := range src {
@@ -974,6 +982,8 @@ func mapAPISnapshotInputs(src []briefing.SnapshotInput) []SnapshotInput {
 			BearingDeg:      inp.BearingDeg,
 			ElevDiffFt:      inp.ElevDiffFt,
 			Payload:         inp.Payload,
+			CarriedOver:     optionalTrue(inp.CarriedOver),
+			Held:            optionalTrue(inp.Held),
 		})
 	}
 	return inputs

@@ -26,7 +26,7 @@
   - `adr/0017-only-named-proxies-set-the-client-address.md`: `X-Forwarded-For` counts only from `TRUSTED_PROXIES`, by default loopback, and one limit covers an IPv6 `/64`
   - `adr/0018-changed-reference-data-counts-as-a-change.md`: flight list and detail also report reference data other than that of the latest briefing
   - `adr/0019-default-station-pins-are-read-live.md`: default station pins are read from the current seed instead of copied to each user
-  - `adr/0020-a-failed-refresh-keeps-a-green.md`: a refresh during a weather outage keeps the briefing, and a failed refresh no longer ends its `green`
+  - `adr/0020-a-failed-refresh-keeps-a-green.md`: a refresh during a weather outage keeps the briefing, and a failed refresh no longer ends its `green`; 28 changes two of its points
   - `adr/0021-briefings-name-their-sources-on-read.md`: a briefing names its sources when it is read, and the public `GET /api/about`
   - `adr/0022-flights-keep-their-own-cruise-settings.md`: a route flight keeps its own copy of the cruise settings, and each briefing records it
   - `adr/0023-the-gpx-file-carries-the-route.md`: the `.gpx` file carries a route, and the `.flightplan` file only pre-fills
@@ -34,3 +34,4 @@
   - `adr/0025-own-reports-take-precedence.md`: while the own METAR or TAF is complete, other stations count only for dangerous weather and are noted
   - `adr/0026-a-replaced-taf-counts-until-the-new-one.md`: while a new TAF is not valid yet, the one before it rates too
   - `adr/0027-a-rating-expires-when-its-data-is-overtaken.md`: a weather rating of every color ends when its report is overtaken, replacing parts of 12
+  - `adr/0028-a-failed-station-keeps-its-last-report.md`: a report whose request failed is taken from the shown briefing until it expires, which changes 20

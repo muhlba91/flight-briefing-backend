@@ -532,10 +532,11 @@ func TestOutageRule_Basis(t *testing.T) {
 			o.shown.ETD = o.shownAt.Add(3*time.Hour + 10*time.Minute)
 			o.run.ETD = o.shown.ETD
 		}},
-		"METAR becomes primary": {change: func(o *outageCase) {
+		// the shown ratings ended with the start of the window, so the kept briefing does not pass for checked
+		"the run crossed into the refresh window": {change: func(o *outageCase) {
 			o.shown.ETD = o.shownAt.Add(2*time.Hour + 10*time.Minute)
 			o.run.ETD = o.shown.ETD
-		}},
+		}, want: true},
 		"METAR role stays": {change: func(o *outageCase) {
 			o.shown.ETD = o.shownAt.Add(5 * time.Hour)
 			o.run.ETD = o.shown.ETD

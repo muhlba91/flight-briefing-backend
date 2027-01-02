@@ -80,6 +80,8 @@ type jobFetcher struct {
 	down error
 	// missing names one report which fails, as kind:station
 	missing string
+	// unreachable holds the reports whose fetch fails as in an outage, as kind:station
+	unreachable []string
 	// empty holds the reports the source has none of, as kind:station
 	empty []string
 	// raw replaces the text of a report, by kind:station
@@ -95,6 +97,7 @@ func (f *jobFetcher) FetchBatch(
 	f.calls++
 	hook := f.hook
 	hookErr, missing, empty, texts := f.down, f.missing, f.empty, f.raw
+	unreachable := f.unreachable
 	f.mu.Unlock()
 
 	results := make([]weather.FetchResult, len(reqs))
@@ -103,12 +106,22 @@ func (f *jobFetcher) FetchBatch(
 		hookErr = errors.Join(hookErr, hook(ctx))
 	}
 	for i, req := range reqs {
+		// the request for the TAF valid now has a key of its own
+		kind := req.Kind
+		if !req.ReplacedAt.IsZero() {
+			kind = "replaced"
+		}
+		key := kind + ":" + req.StationICAO
 		if hookErr != nil {
 			errs[i] = hookErr
 			continue
 		}
 		if req.Kind+":"+req.StationICAO == missing {
 			errs[i] = errors.New("report unavailable")
+			continue
+		}
+		if slices.Contains(unreachable, key) {
+			errs[i] = weather.ErrUpstreamUnreachable
 			continue
 		}
 		if slices.Contains(empty, req.Kind+":"+req.StationICAO) {
@@ -124,7 +137,7 @@ func (f *jobFetcher) FetchBatch(
 		if req.Kind == weather.FetchKindTaf {
 			raw = fmt.Sprintf("TAF %s 260800Z 2609/2618 27007KT 9999 SCT045", req.StationICAO)
 		}
-		if text, ok := texts[req.Kind+":"+req.StationICAO]; ok {
+		if text, ok := texts[key]; ok {
 			raw = text
 		}
 		results[i] = weather.FetchResult{
