@@ -1217,7 +1217,23 @@ func validateSeedStation(st seedStation) error {
 	if st.TAFValidityH != nil && *st.TAFValidityH <= 0 {
 		return fmt.Errorf("%w: invalid taf_validity_h on station %q", ErrInvalidSeedData, st.ICAO)
 	}
-	return validateStationHours(st.ICAO, st.Hours)
+	if err := validateStationHours(st.ICAO, st.Hours); err != nil {
+		return err
+	}
+	return validateStationHolidays(st)
+}
+
+// validateStationHolidays refuses an issue time which skips public holidays of a country without a calendar.
+func validateStationHolidays(st seedStation) error {
+	if st.Hours == nil || st.Hours.TAF == nil || weather.HasHolidayCalendar(st.Country) {
+		return nil
+	}
+	issues := slices.Concat(st.Hours.TAF.IssueUTC, st.Hours.TAF.IssueSummerUTC)
+	if slices.ContainsFunc(issues, weather.TafIssue.SkipsPublicHolidays) {
+		return fmt.Errorf("%w: hours.taf on station %q skips public holidays, but country %q has no holiday calendar",
+			ErrInvalidSeedData, st.ICAO, st.Country)
+	}
+	return nil
 }
 
 func validateStationReports(icao string, reports []string) error {

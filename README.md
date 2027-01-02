@@ -31,6 +31,7 @@ The project is not affiliated with or endorsed by these providers.
 | --- | --- | --- |
 | METAR and TAF | [NOAA Aviation Weather Center](https://aviationweather.gov/) | [disclaimer](https://www.weather.gov/disclaimer), [API rules](https://aviationweather.gov/data/api/) |
 | Aerodromes, runways, stations | a file prepared by the operator and not part of the repository; for Austria compiled from the [electronic Aeronautical Information Publication (eAIP)](https://eaip.austrocontrol.at/) | on the same page; commercial use needs prior written consent |
+| Public holidays | [rickar/cal](https://github.com/rickar/cal), a Go library compiled into the server | [BSD-3-Clause](THIRD_PARTY_NOTICES.md) |
 | Legal limits | [Standardised European Rules of the Air (SERA), Regulation (EU) No 923/2012](https://eur-lex.europa.eu/eli/reg_impl/2012/923/oj), and the eAIP, ENR 1.2 | on the same pages |
 
 ## Route Import

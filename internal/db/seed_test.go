@@ -938,3 +938,30 @@ func TestLoadSeedBytes_TafIssueDays(t *testing.T) {
 		})
 	}
 }
+
+func TestCanonicalSeedHash_TafIssuePublicHolidays(t *testing.T) {
+	t.Parallel()
+
+	austrian := func(entry string) string {
+		return strings.Replace(tafHoursSeed("{issue_utc: ["+entry+"]}"),
+			"name: Alpha, country: ZZ, lat: 46.5, lon: 10.5, elevation_ft: 800, reports",
+			"name: Alpha, country: AT, lat: 46.5, lon: 10.5, elevation_ft: 800, reports", 1)
+	}
+	hash := func(seed string) string {
+		got, err := db.CanonicalSeedHash([]byte(seed))
+		require.NoError(t, err)
+		return got
+	}
+
+	assert.Equal(t, hash(austrian(`"0815"`)), hash(austrian(`{at: "0815", public_holidays: true}`)))
+	assert.NotEqual(t, hash(austrian(`"0815"`)), hash(austrian(`{at: "0815", public_holidays: false}`)))
+
+	_, err := db.CanonicalSeedHash([]byte(tafHoursSeed(`{issue_utc: [{at: "0815", public_holidays: false}]}`)))
+	require.ErrorIs(t, err, db.ErrInvalidSeedData)
+	require.ErrorContains(t, err, `country "ZZ" has no holiday calendar`)
+	_, err = db.CanonicalSeedHash([]byte(
+		tafHoursSeed(`{issue_utc: ["0815"], issue_summer_utc: [{at: "0715", public_holidays: false}]}`)))
+	require.ErrorIs(t, err, db.ErrInvalidSeedData, "in summer only")
+	// a station of a country without a calendar may still name that it issues on holidays
+	hash(tafHoursSeed(`{issue_utc: [{at: "0815", public_holidays: true}]}`))
+}

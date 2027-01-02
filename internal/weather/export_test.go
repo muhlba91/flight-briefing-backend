@@ -16,3 +16,10 @@ func PauseEndForTest(c *AWCClient) time.Time {
 func MergeCheckForTest(a, b CheckRating) CheckRating {
 	return mergeCheck(a, b)
 }
+
+// IsPublicHolidayForTest exposes isPublicHoliday to external tests.
+// country: The ISO 3166-1 alpha-2 code.
+// day: The time whose UTC date counts.
+func IsPublicHolidayForTest(country string, day time.Time) bool {
+	return isPublicHoliday(country, day)
+}

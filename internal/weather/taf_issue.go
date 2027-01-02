@@ -1,9 +1,68 @@
 package weather
 
 import (
+	"encoding/json"
 	"slices"
 	"time"
+
+	"go.yaml.in/yaml/v4"
 )
+
+// TafIssue is one listed issue time of the routine TAFs of a station. Without further keys it is written as "HHMM".
+type TafIssue struct {
+	// At is the issue time as HHMM in UTC.
+	At string `json:"at" yaml:"at"`
+	// Days is TafDaysMonFri, empty for every day. It counts by the UTC date of the issue.
+	Days string `json:"days,omitempty" yaml:"days"`
+	// PublicHolidays is false when the TAF is not issued on public holidays of the country of the station, by the UTC
+	// date of the issue, nil when it is.
+	PublicHolidays *bool `json:"public_holidays,omitempty" yaml:"public_holidays"`
+}
+
+// SkipsPublicHolidays reports whether the TAF of the issue time is not issued on public holidays.
+func (i TafIssue) SkipsPublicHolidays() bool {
+	return i.PublicHolidays != nil && !*i.PublicHolidays
+}
+
+// MarshalJSON writes an issue time without further keys as a string.
+func (i TafIssue) MarshalJSON() ([]byte, error) {
+	if !i.SkipsPublicHolidays() {
+		i.PublicHolidays = nil
+	}
+	if i == (TafIssue{At: i.At}) {
+		return json.Marshal(i.At)
+	}
+	type object TafIssue
+	return json.Marshal(object(i))
+}
+
+// UnmarshalJSON reads a string or an object.
+// data: The JSON value.
+func (i *TafIssue) UnmarshalJSON(data []byte) error {
+	var at string
+	if err := json.Unmarshal(data, &at); err == nil {
+		*i = TafIssue{At: at}
+		return nil
+	}
+	type object TafIssue
+	return json.Unmarshal(data, (*object)(i))
+}
+
+// UnmarshalYAML reads a string or an object without unknown keys.
+// node: The YAML value.
+func (i *TafIssue) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*i = TafIssue{At: node.Value}
+		return nil
+	}
+	type object TafIssue
+	var decoded object
+	if err := node.Load(&decoded, yaml.WithUniqueKeys(), yaml.WithKnownFields()); err != nil {
+		return err
+	}
+	*i = TafIssue(decoded)
+	return nil
+}
 
 // TafValidityStart is the start of validity of the routine TAF of an issue time, the next full hour after it.
 // issue: The listed issue time.
@@ -115,7 +174,7 @@ func (s Station) tafIssuesOn(date time.Time) []time.Time {
 		issue := date.Add(time.Duration(clock.Hour())*time.Hour + time.Duration(clock.Minute())*time.Minute)
 		season := s.tafIssueTimes(issue)
 		at := slices.IndexFunc(season, func(entry TafIssue) bool { return entry.At == hhmm })
-		if at >= 0 && isIssueDay(season[at], issue) {
+		if at >= 0 && s.isIssueDay(season[at], issue) {
 			out = append(out, issue)
 		}
 	}
@@ -123,9 +182,12 @@ func (s Station) tafIssuesOn(date time.Time) []time.Time {
 }
 
 // isIssueDay reports whether a listed issue time applies on the day of an issue.
-func isIssueDay(entry TafIssue, issue time.Time) bool {
+func (s Station) isIssueDay(entry TafIssue, issue time.Time) bool {
 	weekday := issue.UTC().Weekday()
-	return entry.Days != TafDaysMonFri || weekday != time.Saturday && weekday != time.Sunday
+	if entry.Days == TafDaysMonFri && (weekday == time.Saturday || weekday == time.Sunday) {
+		return false
+	}
+	return !entry.SkipsPublicHolidays() || !isPublicHoliday(s.Country, issue)
 }
 
 // tafIssueTimes are the issue times of the season of a time, the ones of the whole year without summer times.
@@ -134,10 +196,15 @@ func (s Station) tafIssueTimes(at time.Time) []TafIssue {
 	if hours == nil {
 		return nil
 	}
+	issues := hours.IssueUTC
 	if len(hours.IssueSummerUTC) > 0 && isSummerTime(at) {
-		return hours.IssueSummerUTC
+		issues = hours.IssueSummerUTC
 	}
-	return hours.IssueUTC
+	// an entry without a time stays when the hours of a station cannot be read in full
+	return slices.DeleteFunc(slices.Clone(issues), func(issue TafIssue) bool {
+		_, err := time.Parse(TafIssueLayout, issue.At)
+		return err != nil
+	})
 }
 
 // isIssueOf reports whether a TAF is the one of a listed issue. An amendment, a correction and a TAF sent before the

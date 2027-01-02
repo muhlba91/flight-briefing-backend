@@ -319,7 +319,9 @@ A forecast is overdue when the last listed issue which is due, its time plus the
 
 ### Days Without a Forecast
 
-A listed issue time applies every day, or with `days: mon_fri` from Monday to Friday, by the UTC date of the issue. On a day on which it does not apply, that forecast is neither expected nor overdue nor the next one due: the end of a rating moves to the next issue which applies, at the latest to the end of the TAF. Ratings do not change. A TAF gap is `not_yet_available` only when the next issue which applies serves the window, else it is `missing`. Issues are searched over 14 days.
+A listed issue time applies every day, or with `days: mon_fri` from Monday to Friday. With `public_holidays: false` it does not apply on a public holiday of the `country` of its station. Both count by the UTC date of the issue, and a holiday by its own day, not by an observed one. Holidays are the national ones of [`github.com/rickar/cal/v2`](https://github.com/rickar/cal) for AT, CH, CZ, DE, HU, IT, SI and SK ([`adr/0029-public-holidays-come-from-a-go-library.md`](adr/0029-public-holidays-come-from-a-go-library.md)).
+
+On a day on which it does not apply, that forecast is neither expected nor overdue nor the next one due: the end of a rating moves to the next issue which applies, at the latest to the end of the TAF. Ratings do not change. A TAF gap is `not_yet_available` only when the next issue which applies serves the window, else it is `missing`. Issues are searched over 14 days.
 
 For a client which shows when a briefing runs out, the API computes two values on every read:
 

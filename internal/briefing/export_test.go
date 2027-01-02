@@ -301,3 +301,10 @@ func jobRunForTest(shown SnapshotDetail, in EvalInput) (evaluatedFlight, EvalInp
 	out, err := s.evaluateLoaded(loaded, carryOver(shown, reports, in.NowUTC, in.Rules.MetarStaleAfterMin()))
 	return out, buildEvalInput(loaded, reports, in.Rules, DefaultMaxStations), err
 }
+
+// MapSeedStationsForTest exposes mapSeedStations to external tests.
+// logger: Logger of the service.
+// rows: Station rows of the reference data.
+func MapSeedStationsForTest(logger *slog.Logger, rows []sqlc.ReferenceStation) []weather.Station {
+	return mapSeedStations(context.Background(), logger, rows)
+}

@@ -35,3 +35,4 @@
   - `adr/0026-a-replaced-taf-counts-until-the-new-one.md`: while a new TAF is not valid yet, the one before it rates too
   - `adr/0027-a-rating-expires-when-its-data-is-overtaken.md`: a weather rating of every color ends when its report is overtaken, replacing parts of 12
   - `adr/0028-a-failed-station-keeps-its-last-report.md`: a report whose request failed is taken from the shown briefing until it expires, which changes 20
+  - `adr/0029-public-holidays-come-from-a-go-library.md`: the national public holidays come from `github.com/rickar/cal/v2`, without a fetch job or storage
