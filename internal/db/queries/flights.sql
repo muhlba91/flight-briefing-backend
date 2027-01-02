@@ -65,6 +65,8 @@ SELECT
     latest.auto_direction AS latest_snapshot_auto_direction,
     latest.oldest_input_at AS latest_snapshot_oldest_input_at,
     earliest_green.stale_at AS earliest_green_stale_at,
+    earliest_weather.stale_at AS earliest_stale_at,
+    latest.computed AS latest_snapshot_computed,
     COALESCE(seq.seq, 0)::bigint AS sequence,
     job.id AS job_id,
     job.trigger AS job_trigger,
@@ -185,6 +187,18 @@ LEFT JOIN LATERAL (
     ORDER BY fn.stale_at ASC
     LIMIT 1
 ) earliest_green ON true
+-- daylight is no weather check, and an unknown one rates nothing which could run out
+LEFT JOIN LATERAL (
+    SELECT fn.stale_at
+    FROM app.finding fn
+    WHERE fn.snapshot_id = latest.id
+      AND fn.kind = 'check'
+      AND fn.check_code <> 'daylight'
+      AND fn.rating <> 'unknown'
+      AND fn.stale_at IS NOT NULL
+    ORDER BY fn.stale_at ASC
+    LIMIT 1
+) earliest_weather ON true
 LEFT JOIN app.briefing_job job
     ON job.id = (
         SELECT j.id

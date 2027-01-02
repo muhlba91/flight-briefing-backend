@@ -2,6 +2,7 @@ package briefing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -227,7 +228,13 @@ func (s *Service) ListFlights(ctx context.Context, userID uuid.UUID, limit *int)
 		if labelErr != nil {
 			return nil, false, labelErr
 		}
-		items = append(items, mapListedFlightSummary(r, optionalText(regLabel)))
+		summary := mapListedFlightSummary(r, optionalText(regLabel))
+		var computed map[string]any
+		// without a snapshot there is nothing to read, and what cannot be read was not checked in time
+		if jsonErr := json.Unmarshal(r.LatestSnapshotComputed, &computed); jsonErr == nil {
+			summary.CheckedInTime = checkedInTime(computed, r.EtdUtc, s.refreshWindow)
+		}
+		items = append(items, summary)
 	}
 	return items, more, nil
 }
@@ -299,7 +306,7 @@ func (s *Service) MarkFlightBriefed(
 			return fmt.Errorf("failed to mark flight briefed: %w", markErr)
 		}
 		var loadErr error
-		detail, loadErr = loadFlightDetailInTx(txCtx, q, userID, updated)
+		detail, loadErr = loadFlightDetailInTx(txCtx, q, userID, updated, s.refreshWindow)
 		return loadErr
 	})
 	if err != nil {
@@ -338,7 +345,7 @@ func (s *Service) UnmarkFlightBriefed(ctx context.Context, userID, flightID uuid
 			return fmt.Errorf("failed to unmark flight: %w", unmarkErr)
 		}
 		var loadErr error
-		detail, loadErr = loadFlightDetailInTx(txCtx, q, userID, updated)
+		detail, loadErr = loadFlightDetailInTx(txCtx, q, userID, updated, s.refreshWindow)
 		return loadErr
 	})
 	if err != nil {

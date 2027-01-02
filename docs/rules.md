@@ -273,6 +273,11 @@ Destination and alternate are checked at their arrival time alone, not over the 
 
 A finding which rests on no report has none of the report ends. Notes and `daylight` are not affected.
 
+For a client which shows when a briefing runs out, the API computes two values on every read:
+
+- `earliest_stale_at` of a flight is the earliest `stale_at` of the weather checks of its latest snapshot. `daylight` and `unknown` checks are left out, and it is null when no check has such a deadline.
+- `checked_in_time` of a flight and of its snapshot is true when the briefing was evaluated at or after `etd_utc` minus the refresh window, with the departure time as it is at the read.
+
 If any UTC day of a checked window falls outside `[valid_from, valid_to]` of the active reference seed, or if the seed is missing or disabled, `not_checked` records the gap. Seed-dependent checks (`crosswind`, `tailwind`, `daylight` and a `ceiling` from another station) then cap at `purple` `incomplete` at best, while `red`, `amber` and non-seed weather checks remain unaffected.
 
 When a departure window has already ended (`etd_utc + etd_after_min < now_utc`), `POST /api/flights` rejects the request with HTTP 422 on `etd_utc`. Refreshing an existing past-window flight via `POST /api/flights/{id}/refresh` records `departure window has already ended` (`stale`) in `not_checked` and caps every `green` finding along with `auto_direction` and `overall` at `purple` `incomplete`, while `red`, `amber`, `purple` `judgement` and `unknown` stand.
@@ -319,7 +324,7 @@ A route flight rates its departure, destination and alternate, not the way betwe
 - The worst aerodrome sets `overall`, and `deciding` names it with its role. With equal ratings the first of departure, destination and alternate is named.
 - An aerodrome has data when the reference data has its code within 0.5 NM of its point. An alternate of which only the code is known matches by its code. Without data or without an arrival time it gets no findings, is listed in `not_checked` and counts so: departure and destination as `unknown`, which only `red` outranks, and the alternate as `purple` `incomplete`, which bars `green` and keeps every worse rating. No arrival time means that the aircraft has no usable cruise speed anymore.
 - Without an alternate nothing changes. An alternate which is the destination (same code or within 0.1 NM) is not rated again and is listed in `not_checked` without any effect on the rating.
-- A round trip rates its aerodrome twice, with findings, inputs and unchecked items of their own, told apart by `subject_role`. Stations are selected per aerodrome, `BRIEFING_MAX_STATIONS` applies to all of them together, and a shared station is fetched once.
+- A round trip rates its aerodrome twice, with findings, inputs and unchecked items of their own, told apart by `subject_role`. A gap in `inputs_status.missing_inputs` names its role the same way, except one of the reference data, and the summary sentence names a shared station once. Stations are selected per aerodrome, `BRIEFING_MAX_STATIONS` applies to all of them together, and a shared station is fetched once.
 - After the departure window has ended, every `green` of all aerodromes is capped as for a quick check, also while the arrival is still ahead.
 - Changes since the mark compare by aerodrome, role and check, and also name another cruise setting.
 

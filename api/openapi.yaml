@@ -3857,6 +3857,12 @@ components:
           type: string
         source:
           type: string
+        subject_role:
+          description: >-
+            what the aerodrome of `subject` is to the flight; left out for a gap of the reference data and in older
+            briefings
+          allOf:
+            - $ref: "#/components/schemas/SubjectRole"
         status:
           $ref: "#/components/schemas/InputStatus"
         expected_at:
@@ -3988,6 +3994,7 @@ components:
         - not_checked
         - references
         - sources
+        - checked_in_time
       properties:
         id:
           type: string
@@ -3997,6 +4004,11 @@ components:
           format: date-time
         trigger:
           $ref: "#/components/schemas/SnapshotTrigger"
+        checked_in_time:
+          type: boolean
+          description: >-
+            true when the snapshot was evaluated no earlier than the departure time of the flight minus the refresh
+            window, computed when it is read from the current departure time
         overall:
           $ref: "#/components/schemas/Direction"
         auto_direction:
@@ -4374,6 +4386,7 @@ components:
         - created_at
         - updated_at
         - has_exceeds_red
+        - checked_in_time
         - briefing_job
         - refreshing
         - refresh_failed
@@ -4469,6 +4482,18 @@ components:
           format: date-time
           nullable: true
           description: earliest `stale_at` of the `green` check findings in the latest snapshot
+        earliest_stale_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            earliest `stale_at` of the weather checks of the latest snapshot which have a rating other than `unknown`,
+            so not of the daylight check; null when no check has a weather deadline
+        checked_in_time:
+          type: boolean
+          description: >-
+            true when the latest snapshot was evaluated no earlier than the departure time minus the refresh window,
+            computed when it is read from the current departure time; false without a snapshot
         has_exceeds_red:
           type: boolean
         briefing_job:

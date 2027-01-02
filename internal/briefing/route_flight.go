@@ -145,7 +145,7 @@ func (w *JobWorker) CreateRouteFlight(
 		if _, _, sequence, createErr = w.queueJob(txCtx, q, userID, created.ID, TriggerCreate); createErr != nil {
 			return createErr
 		}
-		detail, createErr = loadFlightDetailInTx(txCtx, q, userID, created)
+		detail, createErr = loadFlightDetailInTx(txCtx, q, userID, created, s.refreshWindow)
 		return createErr
 	})
 	if err != nil {

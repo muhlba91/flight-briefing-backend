@@ -476,6 +476,8 @@ SELECT
     latest.auto_direction AS latest_snapshot_auto_direction,
     latest.oldest_input_at AS latest_snapshot_oldest_input_at,
     earliest_green.stale_at AS earliest_green_stale_at,
+    earliest_weather.stale_at AS earliest_stale_at,
+    latest.computed AS latest_snapshot_computed,
     COALESCE(seq.seq, 0)::bigint AS sequence,
     job.id AS job_id,
     job.trigger AS job_trigger,
@@ -596,6 +598,17 @@ LEFT JOIN LATERAL (
     ORDER BY fn.stale_at ASC
     LIMIT 1
 ) earliest_green ON true
+LEFT JOIN LATERAL (
+    SELECT fn.stale_at
+    FROM app.finding fn
+    WHERE fn.snapshot_id = latest.id
+      AND fn.kind = 'check'
+      AND fn.check_code <> 'daylight'
+      AND fn.rating <> 'unknown'
+      AND fn.stale_at IS NOT NULL
+    ORDER BY fn.stale_at ASC
+    LIMIT 1
+) earliest_weather ON true
 LEFT JOIN app.briefing_job job
     ON job.id = (
         SELECT j.id
@@ -663,6 +676,8 @@ type ListFlightsByUserRow struct {
 	LatestSnapshotAutoDirection []byte     `json:"latest_snapshot_auto_direction"`
 	LatestSnapshotOldestInputAt *time.Time `json:"latest_snapshot_oldest_input_at"`
 	EarliestGreenStaleAt        *time.Time `json:"earliest_green_stale_at"`
+	EarliestStaleAt             *time.Time `json:"earliest_stale_at"`
+	LatestSnapshotComputed      []byte     `json:"latest_snapshot_computed"`
 	Sequence                    int64      `json:"sequence"`
 	JobID                       *uuid.UUID `json:"job_id"`
 	JobTrigger                  *string    `json:"job_trigger"`
@@ -684,6 +699,7 @@ type ListFlightsByUserRow struct {
 }
 
 // the detail of a flight reads the four changed flags here too, so that list and detail cannot differ
+// daylight is no weather check, and an unknown one rates nothing which could run out
 func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserParams) ([]ListFlightsByUserRow, error) {
 	rows, err := q.db.Query(ctx, listFlightsByUser, arg.UserID, arg.Limit, arg.FlightID)
 	if err != nil {
@@ -726,6 +742,8 @@ func (q *Queries) ListFlightsByUser(ctx context.Context, arg ListFlightsByUserPa
 			&i.LatestSnapshotAutoDirection,
 			&i.LatestSnapshotOldestInputAt,
 			&i.EarliestGreenStaleAt,
+			&i.EarliestStaleAt,
+			&i.LatestSnapshotComputed,
 			&i.Sequence,
 			&i.JobID,
 			&i.JobTrigger,

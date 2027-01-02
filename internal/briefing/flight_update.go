@@ -103,7 +103,7 @@ func (w *JobWorker) updateFlightTx(
 			return flightEdit{}, err
 		}
 	}
-	edit.detail, err = loadFlightDetailInTx(ctx, q, userID, next)
+	edit.detail, err = loadFlightDetailInTx(ctx, q, userID, next, w.service.refreshWindow)
 	if err == nil && edit.detail.Route != nil {
 		if replaced {
 			warnReplaced(edit.detail.Route, "the aircraft is of another type, so the flight takes its cruise settings")

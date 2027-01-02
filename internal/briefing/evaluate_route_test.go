@@ -469,3 +469,59 @@ func TestComputeChangeSinceMark_CruiseSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluate_RouteMissingTafNamesTheRole(t *testing.T) {
+	t.Parallel()
+
+	// a round trip whose return lies beyond the TAF
+	in := routeInput(t, windGreen, windGreen, noAlternate)
+	in.Aerodromes[1] = routeAerodrome(t, briefing.RoleDestination, "LZX1", windGreen,
+		utcTime(2026, time.December, 26, 19, 0))
+
+	res, err := evaluateChecked(t, in)
+	require.NoError(t, err)
+
+	var roles []string
+	for _, item := range res.InputsStatus.MissingInputs {
+		if item.Source == "taf" {
+			require.NotNil(t, item.SubjectRole, item.Subject)
+			roles = append(roles, *item.SubjectRole)
+		}
+	}
+	assert.Equal(t, []string{briefing.RoleDestination}, roles)
+}
+
+// a station which two aerodromes share is listed for both roles and named once.
+func TestEvaluate_RouteNamesASharedMissingStationOnce(t *testing.T) {
+	t.Parallel()
+
+	in := routeInput(t, noReports, noReports, noAlternate)
+	in.Aerodromes[1] = routeAerodrome(t, briefing.RoleDestination, "LZX1", noReports,
+		utcTime(2026, time.December, 26, 11, 0))
+
+	res, err := evaluateChecked(t, in)
+	require.NoError(t, err)
+
+	var roles []string
+	for _, item := range res.InputsStatus.MissingInputs {
+		if item.Source == "taf" {
+			require.NotNil(t, item.SubjectRole, item.Subject)
+			roles = append(roles, *item.SubjectRole)
+		}
+	}
+	assert.Equal(t, []string{briefing.RoleDeparture, briefing.RoleDestination}, roles)
+	assert.Equal(t, 1, strings.Count(res.InputsStatus.Summary, "LZX1 TAF"), res.InputsStatus.Summary)
+}
+
+func TestEvaluate_RouteKeepsTheNamesOfWhatIsNeverChecked(t *testing.T) {
+	t.Parallel()
+
+	res, err := evaluateChecked(t, routeInput(t, windGreen, windGreen, noAlternate))
+	require.NoError(t, err)
+
+	for _, item := range []string{
+		"Weather between the aerodromes", "NOTAMs", "Official synoptic products (GAFOR, SWC, AUP) and advisory summary",
+	} {
+		assert.True(t, hasNotCheckedEntry(res.NotChecked, briefing.ReasonLaterPhase, item), item)
+	}
+}
