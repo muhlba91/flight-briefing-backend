@@ -96,7 +96,7 @@ func Evaluate(in EvalInput) (EvalResult, error) {
 	result := EvalResult{
 		Overall:       overall,
 		AutoDirection: overall,
-		InputsStatus:  buildInputsStatus(allFindings, missingItems, notChecked, allInputs),
+		InputsStatus:  buildInputsStatus(allFindings, missingItems, notChecked, allInputs, in.NowUTC),
 		OldestInputAt: computeOldestInputAt(allInputs),
 		Computed:      buildComputedMetadata(in),
 		Inputs:        allInputs,
@@ -300,6 +300,7 @@ func evaluateAerodrome(
 	notChecked = append(notChecked, listMissingSensors(&wctx, in.Minima.Data.TempDewpointSpreadGreenMinC)...)
 
 	endRatings(findings, &wctx, in)
+	markLimitedChecks(findings, &wctx)
 	notes = append(notes, noteOverdueForecasts(findings, &wctx, in)...)
 
 	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
@@ -604,22 +605,28 @@ func buildNotCheckedList(runtimeItems []NotCheckedItem, r *rules.Rules) []NotChe
 	return out
 }
 
+// carriedParts names in the summary each report which was carried over, once per station and type.
+func carriedParts(inputs []SnapshotInput) []string {
+	var parts []string
+	for _, input := range inputs {
+		if !input.CarriedOver {
+			continue
+		}
+		part := fmt.Sprintf("%s %s not fetched, earlier report used", *input.StationICAO, strings.ToUpper(input.Source))
+		if !slices.Contains(parts, part) {
+			parts = append(parts, part)
+		}
+	}
+	return parts
+}
+
 func buildInputsStatus(
 	findings []Finding,
 	missingItems []InputsStatusMissingItem,
 	notChecked []NotCheckedItem,
 	inputs []SnapshotInput,
+	now time.Time,
 ) InputsStatus {
-	var carried []string
-	for _, input := range inputs {
-		if input.CarriedOver {
-			part := fmt.Sprintf("%s %s not fetched, earlier report used", *input.StationICAO,
-				strings.ToUpper(input.Source))
-			if !slices.Contains(carried, part) {
-				carried = append(carried, part)
-			}
-		}
-	}
 	laterPhaseCount := 0
 	for _, item := range notChecked {
 		if item.Reason == ReasonLaterPhase {
@@ -628,12 +635,16 @@ func buildInputsStatus(
 	}
 
 	degraded := 0
+	limited := map[string]int{}
 	for _, f := range findings {
 		if f.Kind != KindCheck || f.Rating == nil {
 			continue
 		}
 		if *f.Rating == RatingUnknown || (f.SubType != nil && *f.SubType == SubTypeIncomplete) {
 			degraded++
+			if f.limitedBy != "" {
+				limited[f.limitedBy]++
+			}
 		}
 	}
 
@@ -644,20 +655,26 @@ func buildInputsStatus(
 			missing = append(missing, item)
 		}
 	}
+	further := append(carriedParts(inputs), limitedParts(limited)...)
 	return InputsStatus{
 		DegradedChecks:  degraded,
 		MissingInputs:   missing,
 		LaterPhaseCount: laterPhaseCount,
-		Summary:         formatInputsStatusSummary(missing, carried, laterPhaseCount),
+		Summary:         formatInputsStatusSummary(missing, further, laterPhaseCount, now),
 	}
 }
 
-func formatInputsStatusSummary(missing []InputsStatusMissingItem, carried []string, laterCount int) string {
+func formatInputsStatusSummary(
+	missing []InputsStatusMissingItem,
+	further []string,
+	laterCount int,
+	now time.Time,
+) string {
 	parts := make([]string, 0, len(missing)+1)
 	for _, m := range missing {
 		part := fmt.Sprintf("%s %s %s", m.Subject, strings.ToUpper(m.Source), strings.ReplaceAll(m.Status, "_", " "))
 		if m.ExpectedAt != nil {
-			part += " until " + m.ExpectedAt.UTC().Format("1504Z")
+			part += ", expected " + formatExpected(*m.ExpectedAt, now)
 		}
 		if m.Substitute != nil && *m.Substitute != "" {
 			part += fmt.Sprintf(" (using %s)", *m.Substitute)
@@ -667,7 +684,7 @@ func formatInputsStatusSummary(missing []InputsStatusMissingItem, carried []stri
 			parts = append(parts, part)
 		}
 	}
-	parts = append(parts, carried...)
+	parts = append(parts, further...)
 	if len(parts) == 0 {
 		parts = append(parts, "All active weather inputs current")
 	}

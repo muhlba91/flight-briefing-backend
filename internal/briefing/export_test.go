@@ -240,6 +240,13 @@ func CarryOverForTest(
 	return carryOver(shown, reports, nowUTC, loadedRules.MetarStaleAfterMin())
 }
 
+// SummaryForTest exposes formatInputsStatusSummary to external tests.
+// missing: The gaps of the briefing.
+// now: Injected UTC time of the evaluation.
+func SummaryForTest(missing []InputsStatusMissingItem, now time.Time) string {
+	return formatInputsStatusSummary(missing, nil, 0, now)
+}
+
 // CarriedRunForTest evaluates the answers of a run as a job does after the shown briefing, with its reports carried
 // over, and returns what the next run would be shown.
 // shown: The shown briefing, empty before the first run.

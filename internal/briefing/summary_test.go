@@ -77,3 +77,76 @@ func TestService_CheckedInTimeFollowsTheDeparture(t *testing.T) {
 	listed, detail = env.shown(t, flightID)
 	requireChecked(false, listed, detail)
 }
+
+// the summary is stored and read later, so it never names a time until which something holds.
+func TestInputsStatusSummary_ExpectedTime(t *testing.T) {
+	t.Parallel()
+
+	substitute := "LZR2"
+	for name, tc := range map[string]struct {
+		now, expected time.Time
+		want          string
+	}{
+		"ahead":        {atClock(9, 15), atClock(11, 15), "expected around 1115Z"},
+		"passed":       {atClock(11, 45), atClock(11, 15), "expected since 1115Z"},
+		"another date": {atClock(23, 0), atClock(32, 15), "expected around 0815Z on 27 Dec"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := briefing.SummaryForTest([]briefing.InputsStatusMissingItem{{
+				Subject: "LZZ3", Source: "taf", Status: briefing.InputStatusNotYetAvailable,
+				ExpectedAt: &tc.expected, Substitute: &substitute,
+			}}, tc.now)
+			assert.Equal(
+				t,
+				"LZZ3 TAF not yet available, "+tc.want+" (using LZR2); 0 planned checks not included yet",
+				got,
+			)
+		})
+	}
+}
+
+func TestEvaluate_SummaryNamesLimitedChecks(t *testing.T) {
+	t.Parallel()
+
+	const current = "All active weather inputs current"
+	for name, tc := range map[string]struct{ metar, taf, want string }{
+		"nothing": {taf: "31006KT 9999 FEW040"},
+		"unrecognized group": {
+			taf: "31006KT 9999 FEW040 FOOBAR", want: ` checks limited by an unreadable group`,
+		},
+		"value with slashes": {taf: "31006KT //// FEW040", want: `1 check limited by an unreadable group`},
+		"hazard without a check": {
+			taf: "31006KT 9999 GR FEW040", want: ` checks limited by an unrated group`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			now := atClock(9, 15)
+			res, err := evaluateChecked(t, quickCheckAt(t, now, atClock(14, 0), ownReport(t, now,
+				"METAR LZA1 260900Z 31006KT 9999 FEW040 04/M02 Q1022", "TAF LZA1 260800Z 2609/2618 "+tc.taf)))
+			require.NoError(t, err)
+			summary := res.InputsStatus.Summary
+			if tc.want == "" {
+				assert.Contains(t, summary, current)
+				return
+			}
+			assert.NotContains(t, summary, current)
+			assert.Contains(t, summary, tc.want)
+		})
+	}
+}
+
+// slashes limit the check of their element, not one which is degraded for another cause.
+func TestInputsStatusSummary_CountsTheChecksWhichAGroupLimits(t *testing.T) {
+	t.Parallel()
+
+	now := atClock(9, 15)
+	in := quickCheckAt(t, now, atClock(14, 0), tafReport(now, "TAF LZA1 260800Z 2609/2618 31006KT //// FEW040"))
+	in.Aircraft.TypeUnverified = true
+
+	res, err := briefing.Evaluate(in)
+
+	require.NoError(t, err)
+	assert.Contains(t, res.InputsStatus.Summary, "1 check limited by an unreadable group")
+}
