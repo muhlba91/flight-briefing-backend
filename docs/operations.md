@@ -48,7 +48,7 @@ Flags override environment variables; an empty or whitespace-only variable count
 | `AWC_METAR_CACHE_MAX` | `serve` | no | `20m` | Longest time a METAR is cached; at least `AWC_CACHE_RECHECK` |
 | `AWC_METAR_DEFAULT_INTERVAL` | `serve` | no | `30m` | METAR interval of a station without a known one |
 | `AWC_TAF_CACHE_TTL` | `serve` | no | `40m` | Longest time a TAF is cached; at least `AWC_CACHE_RECHECK` |
-| `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached, and the whole time for a `SPECI`, an answer without a usable current report, a TAF whose dates cannot be confirmed, or an answer with a skipped report (unreadable, from the future, a TAF without an issue time, or a further one with the same time) |
+| `AWC_CACHE_RECHECK` | `serve` | no | `1m` | Shortest time a weather answer is cached, and the whole time for a `SPECI`, an answer without a usable current report, a TAF whose dates cannot be confirmed or whose successor is overdue, or an answer with a skipped report (unreadable, from the future, a TAF without an issue time, or a further one with the same time) |
 | `AWC_MAX_CONCURRENCY` | `serve` | no | `8` | Global outbound NOAA AWC concurrency cap |
 | `AWC_REQUESTS_PER_MINUTE` | `serve` | no | `60` | NOAA AWC requests per minute and process, retries included; positive, and together with `AWC_REQUEST_BURST` at most 100 |
 | `AWC_REQUEST_BURST` | `serve` | no | `40` | Requests which may be sent at once; positive, and together with `AWC_REQUESTS_PER_MINUTE` at most 100 |

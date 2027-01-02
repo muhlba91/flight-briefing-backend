@@ -57,6 +57,8 @@ const (
 	NoteIDOtherStationForecast = "other_station_forecast"
 	// NoteIDDistantForecast is the awareness note that the forecast is the one of a distant pinned station.
 	NoteIDDistantForecast = "distant_forecast"
+	// NoteIDOverdueForecast is the awareness note that the forecast after the one which is rated has not arrived.
+	NoteIDOverdueForecast = "overdue_forecast"
 
 	// TriggerCreate identifies the initial snapshot created with a flight.
 	TriggerCreate = "create"

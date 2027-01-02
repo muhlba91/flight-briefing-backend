@@ -587,6 +587,8 @@ type FetchRequest struct {
 	ReplacedAt time.Time
 	// TafHours lists the issue times of the station, which end the cache time of a TAF when the next one is due.
 	TafHours *TafHours
+	// TafValidityH is the nominal TAF validity length of the station in hours, if any.
+	TafValidityH *int
 	// TafDelay is how long after its issue time a TAF is due.
 	TafDelay time.Duration
 }
