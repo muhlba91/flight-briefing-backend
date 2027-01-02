@@ -127,7 +127,7 @@ OIDC_TEST_DEX=1 make test
 pre-commit run --all-files
 ```
 
-`make test` targets the dedicated `flight_briefing_test` database via `DB_TEST_OWNER_URL` and `DB_TEST_APP_URL` (exported as `DB_OWNER_URL` and `DB_APP_URL` to `go test`); tests refuse to run against any database whose name does not end in `_test`. In CI (`CI=true`), PostgreSQL and Dex tests fail rather than skip if their services are unreachable.
+`make test` targets the dedicated `flight_briefing_test` database via `DB_TEST_OWNER_URL` and `DB_TEST_APP_URL` (exported as `DB_OWNER_URL` and `DB_APP_URL` to `go test`); tests refuse to run against any database whose name does not end in `_test`. PostgreSQL tests fail when the database of these URLs is unreachable, and skip only when the URLs are unset. In CI (`CI=true`), unset URLs and an unreachable Dex fail too.
 
 `internal/weather/testdata/mivek_golden.json` stores cross-check output generated offline from `metar-taf-parser-mivek` 1.13.1 (pinned in `scripts/requirements-mivek.txt`) for Go parser parity tests. To regenerate it after updating `internal/weather/testdata/mivek_fixtures.json`, run `scripts/generate_mivek_golden.py` inside a local Python virtual environment; Python is dev-only and never used at runtime or in CI.
 

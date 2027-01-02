@@ -651,12 +651,7 @@ func openReachablePool(ctx context.Context, t *testing.T, rawURL string) *pgxpoo
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
-	if err = db.Ping(ctx, pool); err != nil {
-		if os.Getenv("CI") == "true" {
-			require.NoError(t, err, "PostgreSQL must be reachable in CI")
-		}
-		t.Skipf("PostgreSQL is not reachable locally (%v); skipping integration test", err)
-	}
+	require.NoError(t, db.Ping(ctx, pool), "the database of a given URL must be reachable")
 	return pool
 }
 

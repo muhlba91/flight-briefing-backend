@@ -223,12 +223,7 @@ func newJobEnv(t *testing.T) *jobEnv {
 	owner, err := db.OpenPool(ctx, ownerURL)
 	require.NoError(t, err)
 	t.Cleanup(owner.Close)
-	if pingErr := db.Ping(ctx, owner); pingErr != nil {
-		if os.Getenv("CI") == "true" {
-			require.NoError(t, pingErr)
-		}
-		t.Skipf("PostgreSQL is not reachable locally (%v); skipping integration test", pingErr)
-	}
+	require.NoError(t, db.Ping(ctx, owner), "the database of a given URL must be reachable")
 	app, err := db.OpenPool(ctx, appURL)
 	require.NoError(t, err)
 	t.Cleanup(app.Close)

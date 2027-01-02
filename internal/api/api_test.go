@@ -227,12 +227,7 @@ func openIntegrationPools(t *testing.T) *pgxpool.Pool {
 	ownerPool, err := db.OpenPool(ctx, ownerURL)
 	require.NoError(t, err)
 	t.Cleanup(ownerPool.Close)
-	if pingErr := db.Ping(ctx, ownerPool); pingErr != nil {
-		if os.Getenv("CI") == "true" {
-			require.NoError(t, pingErr)
-		}
-		t.Skipf("PostgreSQL not reachable locally (%v); skipping API integration test", pingErr)
-	}
+	require.NoError(t, db.Ping(ctx, ownerPool), "the database of a given URL must be reachable")
 
 	appPool, err := db.OpenPool(ctx, appURL)
 	require.NoError(t, err)
