@@ -39,6 +39,11 @@ Where a `green` is capped, these causes replace the values of the check, which s
 - An unrecognized group: `Unrecognized group at LZZ1 (LZZ1 METAR): FOOBAR`.
 - A TAF for the window which is not out yet: `No TAF covers your window yet. Expected around 1115Z: refresh then.`, with `since` once that time has passed and `on 27 Dec` on another UTC date than the evaluation. An `unknown` check without any forecast says the same. Without a known time the wording stays as before.
 
+The input summary (`inputs_status.summary`) is stored and read later, so it never says until when a gap lasts:
+
+- A report which is not out yet reads `LZZ3 TAF not yet available, expected around 1115Z`, with `since` and the date as above.
+- It does not say that all weather inputs are current when a group limits a degraded check: `1 check limited by an unreadable group` for an unrecognized group or a value reported with slashes, and `limited by an unrated group` for a hazard without a check. Nor does it when a report is [carried over](#reports-of-a-failed-station).
+
 ## Stale in the App
 
 The app shows a stored `green` as `purple` `stale` in these cases:

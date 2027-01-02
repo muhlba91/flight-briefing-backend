@@ -129,6 +129,8 @@ type Finding struct {
 	StaleAt *time.Time `json:"stale_at,omitempty"`
 	// InputIDs lists the SnapshotInput IDs that contributed to this finding.
 	InputIDs []uuid.UUID `json:"input_ids"`
+	// limitedBy names the group which limits a degraded check, for the input summary of the run which made it.
+	limitedBy string
 }
 
 // NotCheckedItem records an unchecked runtime gap or planned feature.
