@@ -132,6 +132,32 @@ func TestEvaluate_OverdueForecastOfAnotherStation(t *testing.T) {
 	assert.InDelta(t, 14.0, values["distance_nm"], 0)
 }
 
+// the forecast of 17:15 of the day before is still missing shortly after midnight.
+func TestEvaluate_AnOverdueForecastOfAnotherDayNamesIt(t *testing.T) {
+	t.Parallel()
+
+	at := utcTime(2026, time.December, 27, 0, 30)
+	const afternoon = "TAF LZA1 261415Z 2615/2715 31006KT 9999 FEW040"
+	requireOverdue(t, at, overdueReport(t, at, afternoon), "The 1715Z forecast on 26 Dec is overdue.")
+
+	st := validityStation("LZC5")
+	st.Hours.Taf = &weather.TafHours{IssueUTC: dailyIssues("1415", "1715")}
+	report := makeStationReport(t, st, weather.StationCategoryReference, 14, 90, 0, at, "",
+		"TAF LZC5 261415Z 2615/2715 31006KT 9999 FEW040")
+	requireOverdue(t, at, report, "The 1715Z forecast of LZC5 (14 NM) on 26 Dec is overdue.")
+}
+
+// the date is compared with the evaluation, not with the fetch of the carried TAF on the day of the issue.
+func TestEvaluate_ACarriedForecastIsOverdueAcrossMidnight(t *testing.T) {
+	t.Parallel()
+
+	fetched, now := utcTime(2026, time.December, 26, 18, 30), utcTime(2026, time.December, 27, 0, 30)
+	report := overdueReport(t, fetched, "TAF LZA1 261415Z 2615/2715 31006KT 9999 FEW040")
+	report.TafCarried = true
+
+	requireOverdue(t, now, report, "The 1715Z forecast on 26 Dec is overdue.")
+}
+
 // a carried TAF says nothing about what was published after it was fetched.
 func TestEvaluate_ACarriedForecastIsOverdueAsOfItsFetch(t *testing.T) {
 	t.Parallel()

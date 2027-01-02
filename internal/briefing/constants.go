@@ -59,6 +59,9 @@ const (
 	NoteIDDistantForecast = "distant_forecast"
 	// NoteIDOverdueForecast is the awareness note that the forecast after the one which is rated has not arrived.
 	NoteIDOverdueForecast = "overdue_forecast"
+	// NoteIDOffDayForecast is the awareness note that no forecast is expected before a named issue, as the station does
+	// not issue on the days before.
+	NoteIDOffDayForecast = "off_day_forecast"
 
 	// TriggerCreate identifies the initial snapshot created with a flight.
 	TriggerCreate = "create"

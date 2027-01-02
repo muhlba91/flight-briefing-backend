@@ -302,6 +302,7 @@ func evaluateAerodrome(
 	endRatings(findings, &wctx, in)
 	markLimitedChecks(findings, &wctx)
 	notes = append(notes, noteOverdueForecasts(findings, &wctx, in)...)
+	notes = append(notes, noteOffDayForecasts(findings, &wctx, in)...)
 
 	findings = append(findings, evaluateAerodromeDaylight(ad, depAerodrome, in, seedInvalid, seedCapReason))
 	findings = append(findings, notes...)

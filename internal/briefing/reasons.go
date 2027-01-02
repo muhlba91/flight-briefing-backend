@@ -73,11 +73,16 @@ func formatExpected(expected, now time.Time) string {
 	if expected.Before(now) {
 		word = "since"
 	}
-	text := word + " " + expected.Format("1504Z")
-	if expected.Format(time.DateOnly) != now.Format(time.DateOnly) {
-		text += " on " + expected.Format("02 Jan")
+	return word + " " + expected.Format("1504Z") + dateSuffix(expected, now)
+}
+
+// dateSuffix names the UTC date of a time when it is another one than that of now, such as " on 02 Jan".
+func dateSuffix(at, now time.Time) string {
+	at = at.UTC()
+	if at.Format(time.DateOnly) == now.UTC().Format(time.DateOnly) {
+		return ""
 	}
-	return text
+	return " on " + at.Format("02 Jan")
 }
 
 // hazardGroups are the groups with a hazard of one forecast period, empty for the base forecast and a METAR.
